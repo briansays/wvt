@@ -503,6 +503,98 @@ void testReport() {
 
 }  // namespace
 
+void testDetect() {
+    printf("detection\n");
+    // Noise of -50 dBFS, a tone at +200 kHz all the time, a 40 kHz band at
+    // -150 kHz from 0.2 to 0.5 s, and a 10 ms tone at +350 kHz at 0.7 s.
+    const double fs = 1e6, fc = 100e6;
+    const int64_t n = 1 << 20;
+    cvec x((size_t)n);
+    std::mt19937 rng(11);
+    std::normal_distribution<double> g(0, std::sqrt(0.5e-5));
+    std::uniform_real_distribution<double> ph(0, 2 * M_PI);
+    std::vector<double> phases(41);
+    for (auto& v : phases) v = ph(rng);
+    auto gate = [&](double t, double a, double b) {  // 1 in [a, b), with 1 ms raised-cosine edges
+        const double r = 1e-3;
+        if (t < a - r || t >= b + r) return 0.0;
+        if (t < a) return 0.5 - 0.5 * std::cos(M_PI * (t - a + r) / r);
+        if (t >= b) return 0.5 + 0.5 * std::cos(M_PI * (t - b) / r);
+        return 1.0;
+    };
+    for (int64_t k = 0; k < n; ++k) {
+        const double t = k / fs;
+        std::complex<double> v(g(rng), g(rng));
+        v += std::polar(0.1, 2 * M_PI * 200e3 * t);
+        const double gb = gate(t, 0.2, 0.5);
+        if (gb > 0)
+            for (int i = 0; i < 41; ++i) v += gb * std::polar(0.003, 2 * M_PI * (-150e3 + (i - 20) * 1e3) * t + phases[i]);
+        const double gc = gate(t, 0.7, 0.71);
+        if (gc > 0) v += gc * std::polar(0.03, 2 * M_PI * 350e3 * t);
+        if (t >= 0.75 && t < 0.95) {  // a chirp from -450 to +450 kHz that crosses the tone
+            const double u = t - 0.75;
+            v += std::polar(0.01, 2 * M_PI * (-450e3 * u + 0.5 * 4.5e6 * u * u));
+        }
+        x[k] = std::complex<float>(v);
+    }
+    const Source s = writeFile("detect", x, fs, fc);
+    AnaReq q = request(AnaKind::Detect, s, n);
+    auto r = run(q);
+    const DetectRes& d = r->detect;
+    const double noise = 10 * std::log10(1e-5 * windowEnbw(q.detect.window, q.detect.nfft) / q.detect.nfft);
+    check(near(d.noiseDb, noise, 1.0), fmt("noise floor %.2f dBFS in a bin (%.2f)", d.noiseDb, noise));
+    // The chirp is cut where it crosses the tone; the tone is one signal.
+    size_t others = 0, chirp = 0;
+    for (const Detection& u : d.sig) (u.t0 >= 0.74 && u.t1 <= 0.96 && u.bw() > 50e3 ? chirp : others)++;
+    check(others == 3, fmt("%.0f signals and the pieces of the chirp (3)", (double)others));
+    check(chirp >= 1 && chirp <= 3, fmt("the chirp in %.0f pieces (1 to 3)", (double)chirp));
+    const Detection* tone = nullptr;
+    const Detection* band = nullptr;
+    const Detection* burst = nullptr;
+    for (const Detection& u : d.sig) {
+        if (near(u.fCenter, fc + 200e3, 2e3)) tone = &u;
+        if (near(u.fCenter, fc - 150e3, 3e3)) band = &u;
+        if (near(u.fCenter, fc + 350e3, 2e3)) burst = &u;
+    }
+    check(tone && tone->t0 < 0.005 && tone->t1 > n / fs - 0.005 && tone->bw() < 12e3,
+          tone ? fmt("the tone: %.4f to %.4f s", tone->t0, tone->t1) + fmt(", %.0f Hz wide", tone->bw()) : "the tone");
+    if (tone) check(near(tone->powerDb, -20, 1.0), fmt("the tone's power %.2f dBFS (-20)", tone->powerDb));
+    check(band && near(band->t0, 0.2, 0.005) && near(band->t1, 0.5, 0.005) && near(band->bw(), 44e3, 8e3),
+          band ? fmt("the band: %.4f to %.4f s", band->t0, band->t1) + fmt(", %.0f Hz wide (about 44 kHz)", band->bw())
+               : "the band");
+    check(burst && near(burst->t0, 0.7, 0.004) && near(burst->duration(), 0.01, 0.006),
+          burst ? fmt("the burst: at %.4f s, %.4f s long (0.7, 0.01)", burst->t0, burst->duration()) : "the burst");
+    check(d.imgW > 0 && d.imgH > 0 && d.img.size() == (size_t)d.imgW * d.imgH, "the spectrogram picture");
+
+    // A minimum duration leaves the burst out
+    q.detect.minDurS = 0.05;
+    {
+        auto rm = run(q);
+        bool burstOut = true;
+        for (const Detection& u : rm->detect.sig) burstOut &= !near(u.fCenter, fc + 350e3, 2e3);
+        check(burstOut, "a minimum duration of 50 ms leaves out the burst");
+    }
+    q.detect.minDurS = 0;
+
+    // Through the channel filter at the tone: only the tone, in the passband
+    q.reg.chanEnable = true;
+    q.reg.chanOffset = 200e3;
+    q.reg.chanBw = 100e3;
+    auto rc = run(q);
+    size_t inChan = 0;
+    bool toneOk = false;
+    for (const Detection& u : rc->detect.sig) {
+        if (u.t0 >= 0.74 && u.t1 <= 0.96) continue;  // the chirp, where it passes
+        ++inChan;
+        toneOk = near(u.fCenter, fc + 200e3, 1e3);
+    }
+    check(inChan == 1 && toneOk, fmt("through the channel filter: %.0f signal besides the chirp (1, the tone)", (double)inChan));
+
+    // The report
+    const std::string rep = analysisReport(*r);
+    check(rep.find("start_s,stop_s,duration_s,center_hz") != std::string::npos, "the report has the table");
+}
+
 int main() {
     char tmpl[] = "/tmp/wvt_analysis_XXXXXX";
     const char* d = mkdtemp(tmpl);
@@ -520,6 +612,7 @@ int main() {
     testSymbols();
     testCyclo();
     testDemod();
+    testDetect();
     testCursors();
     testReport();
     std::string cmd = "rm -rf '" + g_dir + "'";

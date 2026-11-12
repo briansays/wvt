@@ -168,6 +168,7 @@ void App::pollAnalysis() {
         if (rs.file != file_ || !(rs.fp == fp_) || rs.fs != fs_ || rs.fc != fc_) continue;
         const int k = (int)r->req.kind;
         if (k >= 0 && k < kAnaKinds) anRes_[k] = r;
+        if (r->req.kind == AnaKind::Detect) anDetSel_ = -1;
         // A new result can have the address of an old one.
         for (AnTex& t : anTex_) t.key = nullptr;
         anBitsFor_ = nullptr;
@@ -181,6 +182,8 @@ void App::clearAnalysis() {
     for (auto& r : anRes_) r.reset();
     anBitsFor_ = nullptr;
     anPulseSel_ = -1;
+    anDetSel_ = -1;
+    anDetHold_ = false;
     if (anWorker_) anWorker_->invalidate();
 }
 
@@ -304,7 +307,12 @@ JsonValue App::analysisToJson() const {
     j += ", \"demod\": {\"mode\": " + q(demodModeName((DemodMode)r.digital.mode)) + ", \"rate\": " + n(r.digital.rate) +
          ", \"auto\": " + b(r.digital.autoThreshold) + ", \"threshold\": " + n(r.digital.threshold) +
          ", \"differential\": " + b(r.digital.differential) + ", \"loop\": " + n(r.digital.loopGain) +
-         ", \"hex\": " + b(anBitsHex_) + ", \"file\": " + jsonQuote(anBitsPath_) + "}}";
+         ", \"hex\": " + b(anBitsHex_) + ", \"file\": " + jsonQuote(anBitsPath_) + "}";
+    j += ", \"detect\": {\"nfft\": " + i(r.detect.nfft) + ", \"window\": " + q(windowName((WindowType)r.detect.window)) +
+         ", \"resolution_s\": " + n(r.detect.resolutionS) + ", \"auto\": " + b(r.detect.autoThreshold) +
+         ", \"threshold_db\": " + n(r.detect.thresholdDb) + ", \"gap_s\": " + n(r.detect.gapS) + ", \"gap_hz\": " +
+         n(r.detect.gapHz) + ", \"min_bw_hz\": " + n(r.detect.minBwHz) + ", \"min_duration_s\": " + n(r.detect.minDurS) +
+         "}}";
     JsonValue v;
     std::string err;
     if (!parseJson(j, v, err)) LOG_ERROR("analysis", "session state is not JSON: %s", err.c_str());
@@ -402,6 +410,17 @@ void App::analysisFromJson(const JsonValue& v) {
         const std::string f = o->string("file");
         if (!f.empty()) snprintf(anBitsPath_, sizeof anBitsPath_, "%s", f.c_str());
     }
+    if (const JsonValue* o = v.get("detect")) {
+        r.detect.nfft = pow2(o, "nfft", def.detect.nfft, 64, 1 << 16);
+        r.detect.window = win(o, def.detect.window);
+        r.detect.resolutionS = num(o, "resolution_s", 0, 0, 1e6);
+        r.detect.autoThreshold = o->boolean("auto", true);
+        r.detect.thresholdDb = num(o, "threshold_db", def.detect.thresholdDb, -300, 300);
+        r.detect.gapS = num(o, "gap_s", 0, 0, 1e6);
+        r.detect.gapHz = num(o, "gap_hz", 0, 0, 1e12);
+        r.detect.minBwHz = num(o, "min_bw_hz", 0, 0, 1e12);
+        r.detect.minDurS = num(o, "min_duration_s", 0, 0, 1e6);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -478,7 +497,7 @@ void App::drawAnalysisWindow() {
     InputSI("##anmax", &anMaxSamples_, "", emW(8), 4);
     ImGui::SetItemTooltip("The most samples that the histogram, constellation, correlation, symbol,\n"
                           "cyclostationary and demodulation tabs hold in memory (8 bytes each).\n"
-                          "The measurement, spectrum and pulse tabs read the whole region in blocks.");
+                          "The measurement, spectrum, pulse and detection tabs read the whole region in blocks.");
 
     AnaRegion reg;
     std::string why;
@@ -549,7 +568,14 @@ void App::drawAnalysisWindow() {
         req.cons.symbolT0 = 0;
     }
     req = anaOnlyKind(req);
-    if (ready) {
+    anDetStale_ = false;
+    if (req.kind == AnaKind::Detect) {
+        // A change of the settings of the tab ends the hold.
+        const auto& cur = anRes_[shown];
+        if (anDetHold_ && (!cur || !(cur->req.detect == req.detect))) anDetHold_ = false;
+        anDetStale_ = anDetHold_ && cur && !(cur->req == req);
+    }
+    if (ready && !anDetStale_) {
         const auto& cur = anRes_[shown];
         if (!cur || !(cur->req == req)) anWorker_->submit(req);
     }
@@ -585,6 +611,7 @@ void App::drawAnalysisWindow() {
         case AnaKind::Symbols: drawAnSymbols(fresh ? res.get() : nullptr); break;
         case AnaKind::Cyclo: drawAnCyclo(fresh ? res.get() : nullptr); break;
         case AnaKind::Demod: drawAnDemod(fresh ? res.get() : nullptr); break;
+        case AnaKind::Detect: drawAnDetect(res && res->err.empty() && (ready || anDetStale_) ? res.get() : nullptr); break;
         default: break;
     }
     ImGui::End();
@@ -1477,4 +1504,177 @@ void App::drawAnDemod(const AnaRes* r) {
         ImPlot::EndPlot();
     }
     (void)gy;
+}
+
+// ---------------------------------------------------------------------------
+// Signal detection
+// ---------------------------------------------------------------------------
+void App::drawAnDetect(const AnaRes* r) {
+    DetectParams& p = anReq_.detect;
+    labelled("FFT size");
+    int nf = p.nfft;
+    if (nfftCombo("##andnfft", nf)) p.nfft = std::min(nf, 1 << 16);
+    ImGui::SetItemTooltip("The frequency resolution is the rate / this (up to 65536)");
+    ImGui::SameLine();
+    labelled("Window");
+    windowCombo("##andwin", p.window);
+    ImGui::SameLine();
+    labelled("Time resolution");
+    optionalSI("##andres", p.resolutionS, "s", 9, "auto");
+    ImGui::SetItemTooltip("The time of one row of the spectrogram. Empty: the region in up to 2048 rows,\n"
+                          "with at least 4 FFTs in each row when the region is long enough");
+    ImGui::Checkbox("Auto threshold##andauto", &p.autoThreshold);
+    ImGui::SetItemTooltip("On: the threshold is the value at the right over the noise floor.\n"
+                          "Off: the threshold is the value at the right, in dBFS in one bin.");
+    ImGui::SameLine();
+    labelled(p.autoThreshold ? "Over the noise" : "Threshold");
+    InputSI("##andthr", &p.thresholdDb, "dB", emW(7), 4);
+    ImGui::SameLine();
+    labelled("Join gaps");
+    optionalSI("##andgt", p.gapS, "s", 8, "2 rows");
+    ImGui::SameLine();
+    optionalSI("##andgf", p.gapHz, "Hz", 8, "3 bins");
+    ImGui::SetItemTooltip("Parts of a signal that are this close in time and in frequency are one signal");
+    ImGui::SameLine();
+    labelled("Min BW");
+    optionalSI("##andmbw", p.minBwHz, "Hz", 8, "none");
+    ImGui::SameLine();
+    labelled("Min duration");
+    optionalSI("##andmdur", p.minDurS, "s", 8, "none");
+    if (!r) return;
+    const DetectRes& d = r->detect;
+    ImGui::Text("%zu signals%s.  Noise %s, threshold %s.  Rows of %s (%d FFTs), RBW %s", d.sig.size(),
+                d.truncated ? " (the first only)" : "", dbText(d.noiseDb, "dBFS/bin").c_str(),
+                dbText(d.thresholdDb, "dBFS/bin").c_str(), fmtSI(d.rowS, "s", 4).c_str(), d.fftsPerRow,
+                fmtSI(d.rbwHz, "Hz", 4).c_str());
+    if (anDetStale_) {
+        ImGui::TextColored(kColWarn, "This list is for the region and channel before you selected a signal.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Update")) anDetHold_ = false;
+    }
+    const bool haveSel = anDetSel_ >= 0 && anDetSel_ < (int)d.sig.size();
+    auto select = [&](int i) {
+        anDetSel_ = i;
+        anDetHold_ = true;
+        const Detection& u = d.sig[i];
+        const double m = std::max(0.1 * u.duration(), d.rowS);
+        setView(u.t0 - m, u.t1 + m);
+    };
+    auto tune = [&](int i) {
+        const Detection& u = d.sig[i];
+        anDetHold_ = true;
+        setChannel(u.fCenter - fc_, std::max(1.2 * u.bw(), d.rbwHz));
+        status_ = "Channel set to " + fmtSI(u.fCenter, "Hz", 9) + ", " + fmtSI(std::max(1.2 * u.bw(), d.rbwHz), "Hz", 4) + " wide";
+    };
+    ImGui::BeginDisabled(!haveSel);
+    if (ImGui::Button("Tune channel")) tune(anDetSel_);
+    ImGui::SetItemTooltip("Set the viewer's channel filter to the selected signal (its bandwidth + 20 %%).\n"
+                          "The other tabs then analyze that signal alone. Double-click a row to do the same.");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(d.sig.empty());
+    if (ImGui::Button("Add as bookmarks##andbm")) {
+        const size_t n = std::min<size_t>(d.sig.size(), 1000);
+        for (size_t i = 0; i < n; ++i) {
+            const Detection& u = d.sig[i];
+            char name[80];
+            snprintf(name, sizeof name, "Signal %zu @ %s", i + 1, fmtSI(u.fCenter, "Hz", 7).c_str());
+            bookmarks_.push_back({name, u.t0, u.t1});
+        }
+        status_ = "Added " + std::to_string(n) + " signal bookmarks" + (d.sig.size() > n ? " (the first 1000)" : "");
+    }
+    ImGui::SetItemTooltip("A bookmark for the time of each signal (the first 1000)");
+    ImGui::SameLine();
+    if (ImGui::Button("Copy table##andcp")) ImGui::SetClipboardText(analysisReport(*r).c_str());
+    ImGui::SetItemTooltip("All the signals as CSV text");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("Click a signal to show it in the viewer.");
+
+    const float h = ImGui::GetContentRegionAvail().y;
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float sp = ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::BeginTable("##andtab", 7,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
+                          ImVec2(w * 0.45f, h))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        for (const char* c : {"#", "Start", "Duration", "Center", "Bandwidth", "Power", "SNR"}) ImGui::TableSetupColumn(c);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clip;
+        clip.Begin((int)d.sig.size());
+        while (clip.Step()) {
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const Detection& u = d.sig[i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                char id[32];
+                snprintf(id, sizeof id, "%d##d%d", i + 1, i);
+                if (ImGui::Selectable(id, anDetSel_ == i,
+                                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+                    select(i);
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) tune(i);
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(fmtSI(u.t0, "s", 7).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(fmtSI(u.duration(), "s", 4).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(fmtSI(u.fCenter, "Hz", 8).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(fmtSI(u.bw(), "Hz", 4).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(dbText(u.powerDb, "dBFS").c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(dbText(u.snrDb, "dB").c_str());
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::SameLine();
+    if (ImPlot::BeginPlot("##andplot", ImVec2(w * 0.55f - sp, h), ImPlotFlags_NoLegend)) {
+        const ImPlotCond cond = anFitFor_[(int)AnaKind::Detect] != r ? ImPlotCond_Always : ImPlotCond_Once;
+        anFitFor_[(int)AnaKind::Detect] = r;
+        ImPlot::SetupAxes("Time", "Frequency");
+        ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+        ImPlot::SetupAxisFormat(ImAxis_Y1, formatValueSI, (void*)"Hz");
+        ImPlot::SetupAxesLimits(d.tLo, d.tHi, d.fLo, d.fHi, cond);
+        if (d.imgW > 0) {
+            analysisTexture(3, &d, d.img, d.imgW, d.imgH, false, d.dispLo, d.dispHi);
+            ImPlot::PlotImage("##dimg", anTex_[3].id, ImPlotPoint(d.tLo, d.fLo), ImPlotPoint(d.tHi, d.fHi));
+        }
+        if (r->req.reg.chanEnable) {
+            const double band[2] = {d.searchLo, d.searchHi};
+            ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 0.35f));
+            ImPlot::PlotInfLines("Searched band", band, 2, ImPlotInfLinesFlags_Horizontal);
+        }
+        // The boxes of the signals (up to 5000), and a click on one selects it.
+        ImDrawList* dl = ImPlot::GetPlotDrawList();
+        ImPlot::PushPlotClipRect();
+        const size_t nb = std::min<size_t>(d.sig.size(), 5000);
+        for (size_t i = 0; i < nb; ++i) {
+            const Detection& u = d.sig[i];
+            const ImVec2 a = ImPlot::PlotToPixels(u.t0, u.fHi), b = ImPlot::PlotToPixels(u.t1, u.fLo);
+            const bool sel = (int)i == anDetSel_;
+            dl->AddRect(ImVec2(std::min(a.x, b.x - 2), a.y), ImVec2(std::max(b.x, a.x + 2), std::max(b.y, a.y + 2)),
+                        ImGui::GetColorU32(sel ? kColCursor : ImVec4(1, 1, 1, 0.8f)), 0, 0, sel ? 2.5f : 1.f);
+        }
+        ImPlot::PopPlotClipRect();
+        if (ImPlot::IsPlotHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+            ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x == 0 && ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).y == 0) {
+            const ImPlotPoint m = ImPlot::GetPlotMousePos();
+            int best = -1;
+            double area = INFINITY;
+            for (size_t i = 0; i < nb; ++i) {
+                const Detection& u = d.sig[i];
+                if (m.x >= u.t0 && m.x <= u.t1 && m.y >= u.fLo && m.y <= u.fHi && u.duration() * u.bw() < area) {
+                    area = u.duration() * u.bw();
+                    best = (int)i;
+                }
+            }
+            if (best >= 0) select(best);
+        }
+        snapNotePlot(SnapPlot::Analysis);
+        ImPlot::EndPlot();
+    }
 }

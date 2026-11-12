@@ -1427,6 +1427,497 @@ bool doDigital(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, 
     return !cancelled();
 }
 
+// --------------------------------------------------------------------------
+// Signal detection
+// --------------------------------------------------------------------------
+bool doDetect(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, AnaRes& res, const CancelFn& cancelled,
+              Progress* progress) {
+    DetectRes& d = res.detect;
+    const DetectParams& p = r.detect;
+    const int nfft = std::clamp(nextPow2(p.nfft), 64, 1 << 16);
+    if (n < nfft) {
+        res.err = "The region is shorter than the FFT size. Select a longer region or a smaller FFT size.";
+        return true;
+    }
+    const double rate = rd.rate(), binHz = rate / nfft;
+    const int64_t hop = nfft / 2;
+    const int64_t frames = (n - nfft) / hop + 1;
+    // Rows of F FFTs. Automatic: at least 4 FFTs in a row when the region
+    // has enough of them, so that the noise in a cell seldom crosses the
+    // threshold. The grid is at most 8 M cells.
+    const int64_t maxRows = std::clamp<int64_t>(p.maxRows, 16, std::max<int64_t>(16, (int64_t)(8 << 20) / nfft));
+    int64_t F = p.resolutionS > 0 ? std::max<int64_t>(1, (int64_t)std::llround(p.resolutionS * rate / (double)hop))
+                                  : std::min<int64_t>(4, std::max<int64_t>(1, frames / 16));
+    F = std::max(F, (frames + maxRows - 1) / maxRows);
+    const int64_t rows = (frames + F - 1) / F;
+    d.nfft = nfft;
+    d.fftsPerRow = (int)F;
+    d.rows = (int)rows;
+    d.rowS = (double)(F * hop) / rate;
+    const double enbw = windowEnbw(p.window, nfft);
+    d.rbwHz = enbw * binHz;
+
+    // Pass 1: the mean power of each bin (fftshifted) in each row.
+    std::vector<double> grid((size_t)(rows * nfft), 0.0);
+    {
+        const std::vector<float> w = makeWindow((WindowType)p.window, nfft);
+        const double norm = windowNorm(w);
+        const int64_t fpb = std::max<int64_t>(1, (1 << 21) / hop);  // FFTs in a block
+        std::vector<cf> buf;
+        bool gpu = false;
+        if (!forBlocks(rd, j0, n, fpb * hop, nfft, cancelled, progress, [&](const cf* y, int64_t, int64_t total, int64_t ja) {
+                const int64_t first = (ja - j0) / hop;  // block starts are multiples of hop
+                const int64_t inBlock = std::min(fpb, frames - first);
+                const int64_t fit = std::min(inBlock, total >= nfft ? (total - nfft) / hop + 1 : 0);
+                if (fit <= 0) return first + inBlock < frames;
+                buf.resize((size_t)(fit * nfft));
+                parallelFor((int)fit, [&](int b, int e) {
+                    for (int f = b; f < e; ++f)
+                        for (int i = 0; i < nfft; ++i) buf[(size_t)f * nfft + i] = y[(int64_t)f * hop + i] * w[i];
+                }, 16);
+                if (!fftBlocks(buf.data(), nfft, fit, false, cancelled, &gpu)) return false;
+                parallelFor(nfft, [&](int b, int e) {
+                    for (int64_t f = 0; f < fit; ++f) {
+                        double* row = &grid[(size_t)((first + f) / F * nfft)];
+                        const cf* X = &buf[(size_t)(f * nfft)];
+                        for (int i = b; i < e; ++i) row[i] += std::norm(X[(i + nfft / 2) % nfft]) * norm;
+                    }
+                }, 64);
+                return first + inBlock < frames;
+            }))
+            return false;
+        res.gpu = gpu;
+        for (int64_t rw = 0; rw < rows; ++rw) {
+            const double c = 1.0 / (double)std::min(F, frames - rw * F);
+            for (int i = 0; i < nfft; ++i) grid[(size_t)(rw * nfft + i)] *= c;
+        }
+    }
+
+    // The searched bins: the passband of the channel filter, or all of them.
+    int ka = 0, kb = nfft;
+    if (r.reg.chanEnable) {
+        const double half = 0.5 * std::min(rate, r.reg.chanBw) / binHz;
+        ka = std::clamp((int)std::ceil(nfft / 2 - half), 0, nfft - 1);
+        kb = std::clamp((int)std::floor(nfft / 2 + half) + 1, ka + 1, nfft);
+    }
+    const double center = rd.center();
+    auto binLo = [&](int k) { return center + (k - nfft / 2 - 0.5) * binHz; };
+    d.searchLo = binLo(ka);
+    d.searchHi = binLo(kb);
+
+    // The noise floor: the 20th percentile over time of each bin (a signal
+    // that is on for most of the region does not raise it), and of those the
+    // lowest quarter (the bins of signals that are always on do not raise it).
+    // Corrected like the pulse floor for the average of F FFTs.
+    {
+        const int64_t step = std::max<int64_t>(1, rows / 4096);
+        std::vector<double> nb((size_t)(kb - ka));
+        parallelFor(kb - ka, [&](int b, int e) {
+            std::vector<double> col;
+            for (int k = b; k < e; ++k) {
+                col.clear();
+                for (int64_t rw = 0; rw < rows; rw += step) col.push_back(grid[(size_t)(rw * nfft + ka + k)]);
+                nb[k] = percentile(std::move(col), 0.2);
+            }
+        }, 16);
+        const double kk = (double)F, z = -0.8416;
+        const double c = std::pow(1 - 1 / (9 * kk) + z * std::sqrt(1 / (9 * kk)), 3);
+        d.noiseDb = dB(percentile(nb, 0.25) / std::max(0.05, c));
+    }
+    d.thresholdDb = p.autoThreshold ? d.noiseDb + p.thresholdDb : p.thresholdDb;
+    const double thr = std::pow(10.0, d.thresholdDb / 10);
+    const double noiseLin = std::pow(10.0, d.noiseDb / 10);
+    if (cancelled()) return false;
+
+    // Pass 2: the runs of cells over the threshold in each row (joined across
+    // gaps of up to gapB bins), and the tracks that link them from row to row.
+    // A run continues the track (that ended up to gapR rows before) that it
+    // overlaps most, and each track continues into one run only. Thus where
+    // two signals cross, one track continues and the other ends; pass 3 joins
+    // that one again to its continuation after the crossing.
+    const int64_t gapR = p.gapS > 0 ? (int64_t)std::llround(p.gapS / d.rowS) : 2;
+    const int gapB = p.gapHz > 0 ? (int)std::min<double>(nfft, std::llround(p.gapHz / binHz)) : 3;
+    struct Acc {
+        int64_t r0 = INT64_MAX, r1 = -1;
+        int k0 = INT32_MAX, k1 = -1;
+        int64_t cells = 0;
+        double sum = 0, sumK = 0, peak = 0;
+        std::vector<int> occ;  // the rows in which each bin from k0 is on
+        void add(int64_t rw, int k, double v) {
+            r0 = std::min(r0, rw);
+            r1 = std::max(r1, rw);
+            if (occ.empty()) {
+                k0 = k1 = k;
+                occ.assign(1, 0);
+            } else if (k < k0) {
+                occ.insert(occ.begin(), (size_t)(k0 - k), 0);
+                k0 = k;
+            } else if (k > k1) {
+                occ.resize((size_t)(k - k0 + 1), 0);
+                k1 = k;
+            }
+            ++occ[(size_t)(k - k0)];
+            ++cells;
+            sum += v;
+            sumK += v * k;
+            peak = std::max(peak, v);
+        }
+        void merge(const Acc& o) {
+            if (o.occ.empty()) return;
+            if (occ.empty()) {
+                *this = o;
+                return;
+            }
+            const int nk0 = std::min(k0, o.k0), nk1 = std::max(k1, o.k1);
+            std::vector<int> m((size_t)(nk1 - nk0 + 1), 0);
+            for (size_t i = 0; i < occ.size(); ++i) m[(size_t)(k0 - nk0) + i] += occ[i];
+            for (size_t i = 0; i < o.occ.size(); ++i) m[(size_t)(o.k0 - nk0) + i] += o.occ[i];
+            occ.swap(m);
+            k0 = nk0;
+            k1 = nk1;
+            r0 = std::min(r0, o.r0);
+            r1 = std::max(r1, o.r1);
+            cells += o.cells;
+            sum += o.sum;
+            sumK += o.sumK;
+            peak = std::max(peak, o.peak);
+        }
+        // The band: the outermost bins that are on in at least 2 % as many
+        // rows as the busiest bin (the cells that another signal adds where
+        // it crosses or touches this one do not widen it).
+        void band(int& a, int& b) const {
+            const int need = std::max(1, (int)std::ceil(0.02 * *std::max_element(occ.begin(), occ.end())));
+            a = 0;
+            b = (int)occ.size() - 1;
+            while (a < b && occ[(size_t)a] < need) ++a;
+            while (b > a && occ[(size_t)b] < need) --b;
+            a += k0;
+            b += k0;
+        }
+    };
+    // A track keeps its band and the drift of its center (bins per row), so
+    // that a track that moves (a chirp) is looked for where it will be.
+    struct Track {
+        int64_t lastRow = 0;
+        double a = 0, b = 0;  // its band in its last row: bins [a, b)
+        double vel = 0;   // bins per row
+        int64_t rowsOn = 0;
+        int wide = 0;     // rows in a row in which its run was much wider than its band
+        bool split = false;  // it started from the cells out of a settled track's band
+        Acc acc;
+        double shift(int64_t rw) const { return vel * (double)(rw - lastRow); }
+        int pa(int64_t rw) const { return (int)std::lround(a + shift(rw)); }
+        int pb(int64_t rw) const { return (int)std::lround(b + shift(rw)); }
+    };
+    // Tracks with this many rows are signals, and keep going where they
+    // touch or cross another; shorter tracks there end.
+    constexpr int64_t kSettled = 8;
+    struct Run {
+        int a, b;
+    };
+    struct Pair {
+        int s, t, j;  // overlap (bins), track, run
+    };
+    std::vector<Track> tracks;
+    std::vector<int> active;
+    std::vector<std::vector<int>> runTracks;
+    std::vector<char> used;
+    std::vector<Run> cur;
+    std::vector<Pair> pairs;
+    int64_t totalRuns = 0;
+    for (int64_t rw = 0; rw < rows; ++rw) {
+        const double* row = &grid[(size_t)(rw * nfft)];
+        cur.clear();
+        for (int k = ka; k < kb;) {
+            if (!(row[k] > thr)) {
+                ++k;
+                continue;
+            }
+            const int a = k;
+            int b = k + 1, q = k + 1;
+            while (q < kb && q - b <= gapB) {
+                if (row[q] > thr) b = q + 1;
+                ++q;
+            }
+            cur.push_back({a, b});
+            k = q;
+        }
+        totalRuns += (int64_t)cur.size();
+        if (totalRuns > (16 << 20)) {
+            res.err = "Too many cells are over the threshold. Raise the threshold.";
+            return true;
+        }
+        active.erase(std::remove_if(active.begin(), active.end(),
+                                    [&](int t) { return tracks[(size_t)t].lastRow < rw - 1 - gapR; }),
+                     active.end());
+        std::sort(active.begin(), active.end(),
+                  [&](int x, int y) { return tracks[(size_t)x].pa(rw) < tracks[(size_t)y].pa(rw); });
+        pairs.clear();
+        size_t jp = 0;
+        for (int t : active) {
+            const Track& tr = tracks[(size_t)t];
+            const int ta = tr.pa(rw), tb = tr.pb(rw);
+            while (jp < cur.size() && cur[jp].b + gapB <= ta) ++jp;
+            for (size_t j = jp; j < cur.size() && cur[j].a < tb + gapB; ++j)
+                pairs.push_back({std::min(tb, cur[j].b) - std::max(ta, cur[j].a) + gapB, t, (int)j});
+        }
+        std::sort(pairs.begin(), pairs.end(), [](const Pair& x, const Pair& y) { return x.s != y.s ? x.s > y.s : x.t < y.t; });
+        // Each track continues into the run it overlaps most.
+        runTracks.assign(cur.size(), {});
+        for (const Pair& pp : pairs)
+            if (!used[(size_t)pp.t]) {
+                used[(size_t)pp.t] = 1;
+                runTracks[(size_t)pp.j].push_back(pp.t);
+            }
+        for (int t : active) used[(size_t)t] = 0;
+        for (size_t j = 0; j < cur.size(); ++j) {
+            std::vector<int>& ts = runTracks[j];
+            // Where tracks meet: the settled ones continue (all of them), or
+            // else the one that overlaps most (they are in that order).
+            if (ts.size() > 1) {
+                std::vector<int> settled;
+                for (int t : ts)
+                    if (tracks[(size_t)t].rowsOn >= kSettled) settled.push_back(t);
+                if (settled.size() > 1) ts.swap(settled);
+                else ts.resize(1);
+                if (settled.size() == 1) ts[0] = settled[0];
+            }
+            if (ts.empty()) {
+                ts.push_back((int)tracks.size());
+                Track nt;
+                nt.lastRow = rw;
+                nt.a = cur[j].a;
+                nt.b = cur[j].b;
+                tracks.push_back(std::move(nt));
+                active.push_back(ts[0]);
+                used.push_back(0);
+            }
+            if (ts.size() == 1) {
+                const size_t ti = (size_t)ts[0];
+                // A settled track whose run is suddenly much wider: another
+                // signal that is not a track (it passes in a row or two)
+                // touches it. The track keeps its band, and the cells out of
+                // it start new tracks. When the run stays wide, the signal
+                // got wider.
+                {
+                    Track& tr = tracks[ti];
+                    const double sh = tr.shift(rw), pa = tr.a + sh, pb = tr.b + sh;
+                    if (tr.rowsOn >= kSettled && cur[j].b - cur[j].a > 2 * (pb - pa) + 2 * gapB && ++tr.wide < 3) {
+                        const int lo = std::max(cur[j].a, (int)std::lround(pa) - gapB);
+                        const int hi = std::min(cur[j].b, (int)std::lround(pb) + gapB);
+                        for (int k = lo; k < hi; ++k)
+                            if (row[k] > thr) tr.acc.add(rw, k, row[k]);
+                        tr.a = pa;
+                        tr.b = pb;
+                        tr.lastRow = rw;
+                        ++tr.rowsOn;
+                        for (const Run& part : {Run{cur[j].a, lo}, Run{hi, cur[j].b}}) {
+                            int f0 = INT32_MAX, f1 = -1;
+                            for (int k = part.a; k < part.b; ++k)
+                                if (row[k] > thr) {
+                                    f0 = std::min(f0, k);
+                                    f1 = k;
+                                }
+                            if (f1 < 0) continue;
+                            Track nt;
+                            nt.lastRow = rw;
+                            nt.a = f0;
+                            nt.b = f1 + 1;
+                            nt.rowsOn = 1;
+                            nt.split = true;
+                            for (int k = f0; k <= f1; ++k)
+                                if (row[k] > thr) nt.acc.add(rw, k, row[k]);
+                            active.push_back((int)tracks.size());
+                            tracks.push_back(std::move(nt));
+                            used.push_back(0);
+                        }
+                        continue;
+                    }
+                }
+                Track& tr = tracks[ti];
+                if (tr.wide >= 3 || cur[j].b - cur[j].a <= 2 * (tr.b - tr.a) + 2 * gapB) tr.wide = 0;
+                if (tr.rowsOn > 0) {
+                    const double moved = 0.5 * (cur[j].a + cur[j].b - tr.a - tr.b) / (double)(rw - tr.lastRow);
+                    tr.vel = tr.rowsOn == 1 ? moved : 0.7 * tr.vel + 0.3 * moved;
+                }
+                tr.lastRow = rw;
+                tr.a = cur[j].a;
+                tr.b = cur[j].b;
+                ++tr.rowsOn;
+                for (int k = cur[j].a; k < cur[j].b; ++k)
+                    if (row[k] > thr) tr.acc.add(rw, k, row[k]);
+                continue;
+            }
+            // Signals that touch or cross: each one goes on along its
+            // predicted band, and each cell goes to the nearest band (inside
+            // two bands, the nearest center).
+            for (int k = cur[j].a; k < cur[j].b; ++k) {
+                if (!(row[k] > thr)) continue;
+                size_t best = 0;
+                double bd = INFINITY;
+                for (size_t i = 0; i < ts.size(); ++i) {
+                    const Track& tr = tracks[(size_t)ts[i]];
+                    const double pa = tr.a + tr.shift(rw), pb = tr.b + tr.shift(rw);
+                    const double dist = k < pa ? pa - k : k >= pb ? k - pb + 1 : 0;
+                    const double score = dist * 1e6 + std::abs(k - 0.5 * (pa + pb - 1));
+                    if (score < bd) {
+                        bd = score;
+                        best = i;
+                    }
+                }
+                tracks[(size_t)ts[best]].acc.add(rw, k, row[k]);
+            }
+            for (int t : ts) {
+                Track& tr = tracks[(size_t)t];
+                const double sh = tr.shift(rw);
+                tr.a += sh;
+                tr.b += sh;
+                tr.lastRow = rw;
+                ++tr.rowsOn;
+            }
+        }
+        if ((rw & 255) == 0 && cancelled()) return false;
+    }
+
+    // Pass 3: a track that ends where another signal crosses it, and a track
+    // that starts in the same band after the crossing, are one signal: the
+    // band of the first is over the threshold in each row between them, and
+    // they share at least half of the wider one's band.
+    // The cells out of a settled track's band that do not go on for 3 rows
+    // are a transient of that signal (a keying or phase step): not a signal.
+    for (Track& tr : tracks)
+        if (tr.split && tr.rowsOn < 3) tr.acc = Acc();
+    std::vector<size_t> parent(tracks.size());
+    std::iota(parent.begin(), parent.end(), size_t(0));
+    auto find = [&](size_t x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    {
+        std::vector<std::vector<int>> endsAt((size_t)rows);
+        for (size_t t = 0; t < tracks.size(); ++t)
+            if (tracks[t].acc.cells > 0) endsAt[(size_t)tracks[t].acc.r1].push_back((int)t);
+        const int64_t maxGap = 256;
+        for (size_t tb = 0; tb < tracks.size(); ++tb) {
+            const Acc& B = tracks[tb].acc;
+            if (B.cells == 0) continue;
+            for (int64_t e = B.r0 - 2 - gapR; e >= std::max<int64_t>(0, B.r0 - maxGap); --e) {
+                for (int ta : endsAt[(size_t)e]) {
+                    const Acc& A = tracks[(size_t)ta].acc;
+                    const int k0 = std::max(A.k0, B.k0), k1 = std::min(A.k1, B.k1);
+                    if (k1 - k0 + 1 < 0.5 * std::max(A.k1 - A.k0 + 1, B.k1 - B.k0 + 1)) continue;
+                    if (find((size_t)ta) == find(tb)) continue;
+                    bool hidden = true;
+                    for (int64_t rr = A.r1 + 1; rr < B.r0 && hidden; ++rr) {
+                        const double* row = &grid[(size_t)(rr * nfft)];
+                        int on = 0;
+                        for (int k = k0; k <= k1; ++k) on += row[k] > thr;
+                        hidden = 2 * on >= k1 - k0 + 1;
+                    }
+                    if (hidden) {
+                        const size_t x = find((size_t)ta), y = find(tb);
+                        parent[std::max(x, y)] = std::min(x, y);
+                    }
+                }
+            }
+        }
+    }
+    std::vector<int64_t> slot(tracks.size(), -1);
+    std::vector<Acc> acc;
+    for (size_t t = 0; t < tracks.size(); ++t) {
+        const size_t root = find(t);
+        if (slot[root] < 0) {
+            slot[root] = (int64_t)acc.size();
+            acc.emplace_back();
+        }
+        acc[(size_t)slot[root]].merge(tracks[t].acc);
+    }
+    auto rowTime = [&](int64_t rw) { return rd.timeOf((double)(j0 + std::min(n, rw * F * hop))); };
+    // A weak part that flickers inside a strong signal (the side lobes at its
+    // edges) is part of it: a group inside the time and band of one that is
+    // 20 dB stronger and that is on in those bins in 5 % of its rows or more.
+    // (A chirp is on in each bin of its box in a few rows only: it takes nothing.)
+    {
+        std::vector<size_t> ord;
+        for (size_t i = 0; i < acc.size(); ++i)
+            if (acc[i].cells > 0) ord.push_back(i);
+        auto pw = [&](const Acc& a) { return a.sum / (double)(a.r1 - a.r0 + 1); };
+        std::sort(ord.begin(), ord.end(), [&](size_t x, size_t y) { return pw(acc[x]) > pw(acc[y]); });
+        if (ord.size() <= 5000) {
+            std::vector<int> b0(acc.size()), b1(acc.size());
+            for (size_t i : ord) acc[i].band(b0[i], b1[i]);
+            for (size_t ii = ord.size(); ii-- > 1;) {
+                const size_t in = ord[ii];
+                Acc& a = acc[in];
+                for (size_t oo = 0; oo < ii; ++oo) {
+                    const size_t ou = ord[oo];
+                    Acc& o = acc[ou];
+                    if (o.cells == 0 || pw(a) * 100 > pw(o)) continue;
+                    if (a.r0 < o.r0 || a.r1 > o.r1 || a.k0 < b0[ou] || a.k1 > b1[ou]) continue;
+                    double fill = 0;
+                    for (int k = a.k0; k <= a.k1; ++k) fill += o.occ[(size_t)(k - o.k0)];
+                    if (fill < 0.05 * (double)(a.k1 - a.k0 + 1) * (double)(o.r1 - o.r0 + 1)) continue;
+                    o.merge(a);
+                    a = Acc();
+                    break;
+                }
+            }
+        }
+    }
+    for (const Acc& a : acc) {
+        if (a.cells < 2) continue;  // one cell: most likely the noise
+        Detection s;
+        int bk0 = 0, bk1 = 0;
+        a.band(bk0, bk1);
+        s.t0 = rowTime(a.r0);
+        s.t1 = rowTime(a.r1 + 1);
+        s.fLo = binLo(bk0);
+        s.fHi = binLo(bk1 + 1);
+        if (s.bw() < p.minBwHz || s.duration() < p.minDurS) continue;
+        s.fCenter = center + (a.sumK / a.sum - nfft / 2) * binHz;
+        s.powerDb = dB(a.sum / (double)(a.r1 - a.r0 + 1) / enbw);
+        s.peakDb = dB(a.peak);
+        s.snrDb = dB(a.sum / (double)a.cells / noiseLin);
+        s.cells = a.cells;
+        d.sig.push_back(s);
+    }
+    std::sort(d.sig.begin(), d.sig.end(), [](const Detection& x, const Detection& y) {
+        return x.t0 != y.t0 ? x.t0 < y.t0 : x.fLo < y.fLo;
+    });
+    const size_t maxS = (size_t)std::clamp(p.maxSignals, 1, 10'000'000);
+    if (d.sig.size() > maxS) {
+        d.sig.resize(maxS);
+        d.truncated = true;
+    }
+
+    // The picture: the grid max-pooled to at most 2048 x 1024.
+    d.imgW = (int)std::min<int64_t>(rows, 2048);
+    d.imgH = std::min(nfft, 1024);
+    d.img.assign((size_t)d.imgW * d.imgH, -200.f);
+    parallelFor(d.imgW, [&](int b, int e) {
+        std::vector<double> mx((size_t)d.imgH);
+        for (int x = b; x < e; ++x) {
+            std::fill(mx.begin(), mx.end(), 0.0);
+            const int64_t ra = (int64_t)x * rows / d.imgW, re = std::max(ra + 1, (int64_t)(x + 1) * rows / d.imgW);
+            for (int64_t rw = ra; rw < re; ++rw) {
+                const double* row = &grid[(size_t)(rw * nfft)];
+                for (int k = 0; k < nfft; ++k) {
+                    double& m = mx[(size_t)((int64_t)k * d.imgH / nfft)];
+                    m = std::max(m, row[k]);
+                }
+            }
+            for (int yy = 0; yy < d.imgH; ++yy) d.img[(size_t)(d.imgH - 1 - yy) * d.imgW + x] = (float)dB(mx[yy]);
+        }
+    }, 8);
+    d.tLo = rowTime(0);
+    d.tHi = rd.timeOf((double)(j0 + rows * F * hop));
+    d.fLo = binLo(0);
+    d.fHi = binLo(nfft);
+    d.dispLo = (float)(d.noiseDb - 5);
+    d.dispHi = (float)std::max(d.thresholdDb + 20, percentileOf(d.img, 0.999));
+    return !cancelled();
+}
+
 }  // namespace
 
 // --------------------------------------------------------------------------
@@ -1539,12 +2030,12 @@ double strongestLine(const std::vector<float>& v, double fs, double lo, double h
 
 const char* anaKindName(AnaKind k) {
     static const char* n[] = {"measure", "spectrum", "histogram", "constellation", "pulses",
-                              "correlation", "symbols", "cyclo", "demod"};
+                              "correlation", "symbols", "cyclo", "demod", "detect"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 const char* anaKindLabel(AnaKind k) {
     static const char* n[] = {"Measurements", "Spectrum", "Histograms", "Constellation", "Pulses",
-                              "Correlation", "Symbols", "Cyclostationary", "Demodulation"};
+                              "Correlation", "Symbols", "Cyclostationary", "Demodulation", "Detection"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 bool anaKindFromName(const std::string& s, AnaKind& out) {
@@ -1584,7 +2075,8 @@ const char* analysisOptionHelp() {
            "max-samples=N  bins=N  carrier=none|mean|power|HZ  power=2|4|8  threshold=X\n"
            "hysteresis=DB  min-width=S  smooth=N  absolute=0|1  template=T0:T1  search=T0:T1\n"
            "method=envelope|envchange|frequency  rate=BD  t0=S  trace=i|q|am|fm|pm  np=N  blocks=N\n"
-           "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G";
+           "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G\n"
+           "resolution=S  gap-time=S  gap-freq=HZ  min-bw=HZ  min-duration=S";
 }
 
 bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, std::string& err) {
@@ -1624,10 +2116,11 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
     if (key == "nfft") {
         if (!needNum(64, 1 << 20)) return false;
         r.measure.nfft = r.spectrum.nfft = nextPow2((int64_t)v);
+        r.detect.nfft = std::min(1 << 16, nextPow2((int64_t)v));
     } else if (key == "window") {
         int w;
         if (!pick({"rect", "hann", "hamming", "blackman", "bh", "flattop"}, w)) return false;
-        r.measure.window = r.spectrum.window = w;
+        r.measure.window = r.spectrum.window = r.detect.window = w;
     } else if (key == "overlap") {
         if (!needNum(0, 95)) return false;
         r.spectrum.overlap = v / 100;
@@ -1663,12 +2156,12 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
         r.cons.power = r.sym.power = (int)v;
     } else if (key == "threshold") {
         if (!needNum(-300, 1e12)) return false;
-        r.pulse.thresholdDb = v;
+        r.pulse.thresholdDb = r.detect.thresholdDb = v;
         r.corr.threshold = std::clamp(v, 0.05, 1.0);
         r.digital.autoThreshold = false;
         r.digital.threshold = v;
     } else if (key == "absolute") {
-        r.pulse.autoThreshold = value == "0";
+        r.pulse.autoThreshold = r.detect.autoThreshold = value == "0";
     } else if (key == "hysteresis") {
         if (!needNum(0, 60)) return false;
         r.pulse.hysteresisDb = v;
@@ -1713,6 +2206,21 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
     } else if (key == "loop") {
         if (!needNum(0, 0.5)) return false;
         r.digital.loopGain = v;
+    } else if (key == "resolution") {
+        if (!needNum(0, 1e6)) return false;
+        r.detect.resolutionS = v;
+    } else if (key == "gap-time") {
+        if (!needNum(0, 1e6)) return false;
+        r.detect.gapS = v;
+    } else if (key == "gap-freq") {
+        if (!needNum(0, 1e12)) return false;
+        r.detect.gapHz = v;
+    } else if (key == "min-bw") {
+        if (!needNum(0, 1e12)) return false;
+        r.detect.minBwHz = v;
+    } else if (key == "min-duration") {
+        if (!needNum(0, 1e6)) return false;
+        r.detect.minDurS = v;
     } else {
         err = "unknown --analyze-opt key '" + key + "'";
         return false;
@@ -1752,6 +2260,7 @@ AnaReq anaOnlyKind(const AnaReq& r) {
         case AnaKind::Symbols: o.sym = r.sym; break;
         case AnaKind::Cyclo: o.cyclo = r.cyclo; break;
         case AnaKind::Demod: o.digital = r.digital; break;
+        case AnaKind::Detect: o.detect = r.detect; break;
         default: break;
     }
     return o;
@@ -1777,7 +2286,8 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
         res->err = "The region is too short. Select a longer region.";
         return res;
     }
-    const bool streams = r.kind == AnaKind::Measure || r.kind == AnaKind::Spectrum || r.kind == AnaKind::Pulses;
+    const bool streams = r.kind == AnaKind::Measure || r.kind == AnaKind::Spectrum || r.kind == AnaKind::Pulses ||
+                         r.kind == AnaKind::Detect;
     const int64_t n = streams ? res->wanted : std::min(res->wanted, std::max<int64_t>(16, g.maxSamples));
     res->used = n;
     bool ok = true;
@@ -1794,6 +2304,7 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
         case AnaKind::Symbols: ok = doSymbols(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::Cyclo: ok = doCyclo(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::Demod: ok = doDigital(r, rd, j0, n, *res, cancelled, progress); break;
+        case AnaKind::Detect: ok = doDetect(r, rd, j0, n, *res, cancelled, progress); break;
         default: res->err = "Unknown analysis."; break;
     }
     if (!ok) return nullptr;
@@ -1941,6 +2452,16 @@ std::string analysisReport(const AnaRes& r) {
             bits.reserve(d.bits.size());
             for (uint8_t b : d.bits) bits += (char)('0' + b);
             for (size_t i = 0; i < bits.size(); i += 64) o.s += bits.substr(i, 64) + "\n";
+            break;
+        }
+        case AnaKind::Detect: {
+            const DetectRes& d = r.detect;
+            o.line("# signals=%zu%s noise_dbfs_bin=%.2f threshold_dbfs_bin=%.2f rbw_hz=%.6g row_s=%.9g ffts_per_row=%d",
+                   d.sig.size(), d.truncated ? " (truncated)" : "", d.noiseDb, d.thresholdDb, d.rbwHz, d.rowS, d.fftsPerRow);
+            o.line("start_s,stop_s,duration_s,center_hz,low_hz,high_hz,bandwidth_hz,power_dbfs,peak_dbfs_bin,snr_db");
+            for (const Detection& s : d.sig)
+                o.line("%.9f,%.9f,%.9g,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f", s.t0, s.t1, s.duration(), s.fCenter, s.fLo,
+                       s.fHi, s.bw(), s.powerDb, s.peakDb, s.snrDb);
             break;
         }
         default: break;
