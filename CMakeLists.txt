@@ -146,6 +146,7 @@ add_executable(wvt
   src/dsp/measure.cpp
   src/app/app_measure.cpp
   src/dsp/analysis.cpp
+  src/dsp/detect.cpp
   src/app/app_analysis.cpp
   src/app/file_dialog.cpp
   ${FONT_CPP})
@@ -911,7 +912,7 @@ target_link_libraries(extract_check PRIVATE wvt_gpu imgui_implot Threads::Thread
 target_compile_options(extract_check PRIVATE ${WVT_WARNINGS})
 
 # GPU self-test and benchmark (CPU times; GPU vs CPU once a GPU backend exists)
-add_executable(gpu_check tools/gpu_check.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/dsp/analysis.cpp src/io/iq_file.cpp
+add_executable(gpu_check tools/gpu_check.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/dsp/analysis.cpp src/dsp/detect.cpp src/io/iq_file.cpp
   src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(gpu_check PRIVATE src)
 target_link_libraries(gpu_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
@@ -938,7 +939,7 @@ target_include_directories(measure_check PRIVATE src)
 target_compile_options(measure_check PRIVATE ${WVT_WARNINGS})
 
 # Analysis self-test (issue #111): each kind of the Analysis window on known signals
-add_executable(analysis_check tools/analysis_check.cpp src/dsp/analysis.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
+add_executable(analysis_check tools/analysis_check.cpp src/dsp/analysis.cpp src/dsp/detect.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
   src/io/iq_file.cpp src/siggen/siggen.cpp src/io/recorder.cpp src/common/json.cpp
   src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(analysis_check PRIVATE src)

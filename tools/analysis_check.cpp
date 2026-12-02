@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dsp/analysis.h"
+#include "dsp/detect.h"
 #include "io/iq_file.h"
 #include "siggen/siggen.h"
 
@@ -595,6 +596,173 @@ void testDetect() {
     check(rep.find("start_s,stop_s,duration_s,center_hz") != std::string::npos, "the report has the table");
 }
 
+// The stages of detection on made-up spectrograms (issue #121): each one
+// apart, with values that are known exactly.
+void testDetectStages() {
+    printf("detection stages\n");
+    std::mt19937 rng(5);
+    // A grid of noise: each cell the mean of F exponential values of mean m,
+    // as in a spectrogram whose rows average F FFTs.
+    auto noiseGrid = [&](int64_t rows, int nfft, int F, double m) {
+        DetectGrid g;
+        g.rows = rows;
+        g.nfft = nfft;
+        g.cell.resize((size_t)(rows * nfft));
+        std::exponential_distribution<double> e(1 / m);
+        for (double& c : g.cell) {
+            double s = 0;
+            for (int i = 0; i < F; ++i) s += e(rng);
+            c = s / F;
+        }
+        return g;
+    };
+    auto nonEmpty = [](const std::vector<DetectGroup>& gs) {
+        std::vector<const DetectGroup*> v;
+        for (const DetectGroup& g : gs)
+            if (g.cells >= 2) v.push_back(&g);
+        return v;
+    };
+    const auto never = [] { return false; };
+
+    // The noise floor: the mean of the noise, also with signals that are on
+    // all the time in 20 % of the bins, or most of the time in all of them.
+    {
+        const double m = 1e-4;
+        DetectGrid g = noiseGrid(500, 512, 4, m);
+        const double f0 = detectNoiseFloor(g, 0, 512, 4);
+        check(near(f0, m, 0.15 * m), fmt("noise floor %.3g (%.3g)", f0, m));
+        for (int64_t r = 0; r < g.rows; ++r)
+            for (int k = 100; k < 200; ++k) g.row(r)[k] += 1e-2;
+        const double f1 = detectNoiseFloor(g, 0, 512, 4);
+        check(near(f1, m, 0.15 * m), fmt("with tones in 20 %% of the bins: %.3g (%.3g)", f1, m));
+        DetectGrid h = noiseGrid(500, 512, 4, m);
+        for (int64_t r = 0; r < h.rows; r += 10)
+            for (int k = 0; k < 512; ++k) h.row(r)[k] += 1e-2;  // a wideband burst in every 10th row
+        const double f2 = detectNoiseFloor(h, 0, 512, 4);
+        check(near(f2, m, 0.15 * m), fmt("with bursts in 10 %% of the rows: %.3g (%.3g)", f2, m));
+        const double f3 = detectNoiseFloor(g, 300, 400, 4);  // only bins without the tones
+        check(near(f3, m, 0.15 * m), fmt("in bins 300 to 400: %.3g (%.3g)", f3, m));
+    }
+
+    // Groups: a carrier, and a chirp that crosses it, stay two signals.
+    {
+        DetectGrid g = noiseGrid(400, 512, 4, 1e-6);
+        for (int64_t r = 0; r < 400; ++r)
+            for (int k = 250; k < 254; ++k) g.row(r)[k] = 1e-2;
+        for (int64_t r = 100; r < 300; ++r) {
+            const int c = 50 + (int)((r - 100) * 400 / 200);  // bin 50 to 450
+            for (int k = c; k < c + 3; ++k) g.row(r)[k] = 1e-2;
+        }
+        DetectGroupParams p;
+        p.ka = 0;
+        p.kb = 512;
+        p.thr = 1e-4;
+        std::vector<DetectGroup> out;
+        check(detectGroups(g, p, never, out) == DetectGroupStatus::Ok, "groups: ok");
+        const auto v = nonEmpty(out);
+        const DetectGroup* carrier = nullptr;
+        const DetectGroup* chirp = nullptr;
+        for (const DetectGroup* x : v) {
+            int a = 0, b = 0;
+            x->band(a, b);
+            if (x->r0 == 0 && x->r1 == 399 && a == 250 && b == 253) carrier = x;
+            if (x->r0 == 100 && x->r1 == 299 && a <= 52 && b >= 448) chirp = x;
+        }
+        check(v.size() == 2, fmt("a carrier and a chirp that crosses it: %.0f groups (2)", (double)v.size()));
+        check(carrier != nullptr, "the carrier: rows 0 to 399, bins 250 to 253");
+        check(chirp != nullptr, "the chirp: rows 100 to 299, bins 50 to 450, one group across the carrier");
+    }
+
+    // A carrier with a gap: one signal across a gap of gapRows, two across a longer one.
+    {
+        auto gapped = [&](int64_t gap) {
+            DetectGrid g = noiseGrid(200, 256, 4, 1e-6);
+            for (int64_t r = 0; r < 200; ++r)
+                if (r < 100 || r >= 100 + gap)
+                    for (int k = 60; k < 64; ++k) g.row(r)[k] = 1e-2;
+            DetectGroupParams p;
+            p.ka = 0;
+            p.kb = 256;
+            p.thr = 1e-4;
+            p.gapRows = 2;
+            std::vector<DetectGroup> out;
+            detectGroups(g, p, never, out);
+            return nonEmpty(out).size();
+        };
+        check(gapped(2) == 1, fmt("a gap of 2 rows (gapRows 2): %.0f signal (1)", (double)gapped(2)));
+        check(gapped(10) == 2, fmt("a gap of 10 rows: %.0f signals (2)", (double)gapped(10)));
+    }
+
+    // Too many cells over the threshold, and cancelling.
+    {
+        DetectGrid g = noiseGrid(300, 256, 4, 1e-4);
+        DetectGroupParams p;
+        p.ka = 0;
+        p.kb = 256;
+        p.thr = 1e-4;  // about a third of the noise cells
+        p.maxRuns = 1000;
+        std::vector<DetectGroup> out;
+        check(detectGroups(g, p, never, out) == DetectGroupStatus::TooManyCells, "a threshold in the noise: too many cells");
+        p.maxRuns = 16 << 20;
+        check(detectGroups(g, p, [] { return true; }, out) == DetectGroupStatus::Cancelled, "cancelled");
+    }
+
+    // The measurements of one group of 10 rows x 10 bins, each cell 1e-2.
+    {
+        DetectGroup a;
+        for (int64_t r = 10; r < 20; ++r)
+            for (int k = 500; k < 510; ++k) a.add(r, k, 1e-2);
+        DetectGroup b;  // one cell: noise
+        b.add(50, 100, 1.0);
+        DetectScale s;
+        s.center = 1e6;
+        s.binHz = 1000;
+        s.enbw = 2;
+        s.noiseLin = 1e-4;
+        s.rowTime = [](int64_t r) { return 0.001 * (double)r; };
+        DetectParams p;
+        std::vector<Detection> out;
+        bool trunc = true;
+        detectMeasure({b, a}, 1024, s, p, out, trunc);
+        check(out.size() == 1 && !trunc, fmt("one signal (the one-cell group is left out): %.0f", (double)out.size()));
+        if (out.size() == 1) {
+            const Detection& d = out[0];
+            check(near(d.t0, 0.010, 1e-12) && near(d.t1, 0.020, 1e-12), fmt("time %.4f to %.4f s (0.010 to 0.020)", d.t0, d.t1));
+            // Bin k spans center + (k - 512 - 0.5 ... k - 512 + 0.5) * binHz.
+            check(near(d.fLo, 987500, 1e-6) && near(d.fHi, 997500, 1e-6), fmt("band %.0f to %.0f Hz (987500 to 997500)", d.fLo, d.fHi));
+            check(near(d.fCenter, 992500, 1e-6), fmt("center %.1f Hz (992500)", d.fCenter));
+            // 10 cells of 1e-2 in each row, over an ENBW of 2 bins: 0.05.
+            check(near(d.powerDb, 10 * std::log10(0.05), 1e-9), fmt("power %.3f dBFS (%.3f)", d.powerDb, 10 * std::log10(0.05)));
+            check(near(d.peakDb, -20, 1e-9) && near(d.snrDb, 20, 1e-9), fmt("peak %.1f dBFS (-20), SNR %.1f dB (20)", d.peakDb, d.snrDb));
+            check(d.cells == 100, "100 cells");
+        }
+        p.minBwHz = 20e3;
+        detectMeasure({a}, 1024, s, p, out, trunc);
+        check(out.empty(), "a minimum bandwidth of 20 kHz leaves out the 10 kHz signal");
+        p.minBwHz = 0;
+        p.maxSignals = 1;
+        DetectGroup c = a;
+        c.r0 += 100;
+        c.r1 += 100;
+        detectMeasure({c, a}, 1024, s, p, out, trunc);
+        check(out.size() == 1 && trunc && near(out[0].t0, 0.010, 1e-12), "maxSignals 1: the first signal in time, truncated");
+    }
+
+    // The picture: max-pooled, and the largest frequency in row 0.
+    {
+        DetectGrid g;
+        g.rows = 4096;
+        g.nfft = 2048;
+        g.cell.assign((size_t)(g.rows * g.nfft), 1e-6);
+        g.row(4095)[2047] = 1.0;
+        DetectRes d;
+        detectImage(g, d);
+        check(d.imgW == 2048 && d.imgH == 1024, fmt("%.0f x %.0f (2048 x 1024)", d.imgW, d.imgH));
+        check(near(d.img[(size_t)d.imgW - 1], 0, 1e-6), "the last row's top bin is at the top right");
+        check(near(d.img[0], -60, 1e-6), "the noise elsewhere: -60 dB");
+    }
+}
+
 int main() {
     char tmpl[] = "/tmp/wvt_analysis_XXXXXX";
     const char* d = mkdtemp(tmpl);
@@ -613,6 +781,7 @@ int main() {
     testCyclo();
     testDemod();
     testDetect();
+    testDetectStages();
     testCursors();
     testReport();
     std::string cmd = "rm -rf '" + g_dir + "'";

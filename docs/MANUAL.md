@@ -3107,7 +3107,8 @@ setting change shows its effect immediately, and the UI does not stop.
 ### How the analysis works
 
 This chapter tells you how the tabs of the Analysis window calculate their results. The code is in
-`src/dsp/analysis.cpp`. It has no UI code. Thus the window, `--analyze-out` and the self-check use
+`src/dsp/analysis.cpp`, and the stages of detection after the spectrogram are in
+`src/dsp/detect.cpp`. It has no UI code. Thus the window, `--analyze-out` and the self-check use
 the same code.
 
 #### The channel samples
@@ -3243,7 +3244,9 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
 - `build/analysis_check` tests each tool on signals with known values. Most of the signals come
   from the signal generator. The signals are tones with DC offset and I/Q imbalance, pulse trains
   with LFM and stagger, Barker codes, FSK, OOK and QPSK. For detection: a tone, a band of
-  tones, a short burst and a chirp that crosses the tone.
+  tones, a short burst and a chirp that crosses the tone. It also tests each stage of detection
+  apart, on spectrograms that it makes: the noise floor with tones and bursts, a carrier and a chirp
+  that crosses it, a gap in a carrier, the measurements of a known signal, and the picture.
 - The CTest `analysis_cli` runs each `--analyze` kind through wvt, and the refusals.
 - The CTest `analysis_window` opens each tab in the window and takes a screenshot. It needs an X
   server. Without one, CTest skips it.
