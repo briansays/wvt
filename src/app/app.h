@@ -254,6 +254,7 @@ private:
     void drawAnSymbols(const AnaRes* r);
     void drawAnCyclo(const AnaRes* r);
     void drawAnDemod(const AnaRes* r);
+    void drawAnDetect(const AnaRes* r);
     // The Symbols tab's cursors on a time plot of the viewer: drag S0 to move
     // the timing, and the second handle to change the rate.
     void drawSymbolCursors();
@@ -525,13 +526,17 @@ private:
         int cmap = -1;
         float lo = 0, hi = 0;
     };
-    AnTex anTex_[3];  // constellation density, eye, spectral correlation
+    AnTex anTex_[4];  // constellation density, eye, spectral correlation, detection spectrogram
     bool anSpecMax_ = true, anSpecMin_ = false;
     const AnaRes* anFitFor_[kAnaKinds] = {};  // the result each plot was last fitted to (issue #112)
     int anHistQty_ = 0;
     bool anHistLog_ = false;
     bool anConsSymbols_ = false, anConsDensity_ = true;
     int anPulseSel_ = -1;
+    int anDetSel_ = -1;
+    // The detection list stays after a click on a signal moves the view or the
+    // channel (which change the region); anDetStale_: the region is not the list's.
+    bool anDetHold_ = false, anDetStale_ = false;
     int anTmplSrc_ = 0, anTmplBookmark_ = 0;  // correlation template: time markers or a bookmark
     bool anSearchView_ = false;               // search the view, else the whole segment
     double anCycloRange_ = 40;

@@ -6,7 +6,7 @@
 #                each tab draws its result. Needs an X server (Xvfb in CI);
 #                prints "skipped" without one.
 # -DWVT=<wvt> -DDIR=<scratch folder> -DMODE=cli|window
-set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod)
+set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect)
 if(MODE STREQUAL "window" AND NOT DEFINED ENV{DISPLAY})
   message("no DISPLAY: skipped")
   return()
@@ -39,6 +39,11 @@ if(MODE STREQUAL "cli")
   file(READ ${DIR}/pulses.csv text)
   if(NOT text MATCHES "# pulses=99 ")
     message(FATAL_ERROR "--analyze pulses: not 99 pulses (the first starts at sample 0):\n${text}")
+  endif()
+  # detection: the pulse train is one signal of 10 ms
+  file(READ ${DIR}/detect.csv text)
+  if(NOT text MATCHES "\n0\\.000000000,0\\.010000000,0\\.01,")
+    message(FATAL_ERROR "--analyze detect: the pulse train is not one signal of 10 ms:\n${text}")
   endif()
   # the template: the second pulse (100 us to 110 us)
   execute_process(COMMAND ${WVT} --no-log-file --no-config ${meta} --analyze correlation

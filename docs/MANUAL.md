@@ -17,8 +17,8 @@ wvt has these other functions:
 - **Audio:** wvt demodulates one channel and plays it through the speakers or writes it to a WAV
   file.
 - **Region export:** wvt writes a time range, and as an option a frequency band, to a new file.
-- **Signal analysis:** wvt measures a part of a recording, finds and measures pulses, finds the
-  symbol rate, and demodulates OOK, FSK, BPSK and QPSK to bits.
+- **Signal analysis:** wvt measures a part of a recording, finds the signals in it, finds and
+  measures pulses, finds the symbol rate, and demodulates OOK, FSK, BPSK and QPSK to bits.
 - **GPU processing:** wvt can do the signal processing on an NVIDIA GPU (CUDA) or an Apple GPU
   (Metal).
 
@@ -1337,11 +1337,56 @@ Without **Differential**, the BPSK and QPSK bits can have a phase ambiguity. Thu
 the opposite value, or the I bits and the Q bits can change places. Use **Differential** if the signal uses
 differential coding, or compare the bits with a known preamble.
 
+#### Signal detection
+
+The **Detection** tab finds the signals in the region and lists them, each with its time and its
+band. Use it on a wide recording to see what it contains. Then select a signal and tune the
+channel to it for the other tabs.
+
+| Control | Function |
+|---|---|
+| **FFT size** | The frequency resolution is the rate divided by this value (up to 65536) |
+| **Window** | The FFT window |
+| **Time resolution** | The time of one row of the spectrogram. Empty: wvt divides the region into up to 2048 rows, with at least 4 FFTs in each row when the region is long enough |
+| **Auto threshold** | On: a cell is on when its power is the noise floor plus the value in **Over the noise**. Off: the threshold is the value in **Threshold**, in dBFS in one bin |
+| **Join gaps** | Parts of a signal that are this near in time (first box) and in frequency (second box) are one signal. Empty: 2 rows and 3 bins |
+| **Min BW**, **Min duration** | wvt ignores signals that are narrower or shorter |
+
+The line over the table shows the number of signals, the noise floor and the threshold, the time
+of a row and the RBW. The table has one row for each signal, in time order:
+
+| Column | Description |
+|---|---|
+| **Start**, **Duration** | The time of the signal, to the time of one row |
+| **Center** | The mean frequency of the signal, weighted by the power |
+| **Bandwidth** | From the lowest to the highest bin that is on in at least 2 % as many rows as the signal's busiest bin |
+| **Power** | The mean power of the signal in its rows |
+| **SNR** | The mean power of its cells over the noise floor |
+
+The plot shows the spectrogram of the region, with a box on each signal. Click a row or a box to
+show the signal in the file viewer. **Tune channel** (or a double-click on a row) sets the
+viewer's channel filter to the selected signal, with 20 % more than its bandwidth. **Add as
+bookmarks** adds a bookmark for the time of each signal. **Copy table** copies the list as CSV.
+
+When you click a signal, the view or the channel changes, and with them the region. The tab keeps
+the list. A line tells you that the list is for the region before. Click **Update** to find the
+signals in the new region.
+
+Notes:
+
+- When the channel filter is on, wvt looks for signals in the passband of the filter only.
+- Where two signals cross (for example, a chirp across a carrier), wvt keeps each one separate.
+  A signal that crosses in one or two rows only is part of the other signal.
+- The side lobes of a signal with sharp edges can show as short, weak signals next to it. Raise
+  the threshold, or set **Min duration**.
+- Each start and end time is to the time of one row. To measure the edges of a pulse, use the
+  **Pulses** tab.
+
 #### Analysis on the command line
 
 | Option | Function |
 |---|---|
-| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo` or `demod` |
+| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod` or `detect` |
 | `--analyze-out F` | With `--analyze`: do not open a window. Write the result to `F` as text, then stop. `-` writes it to the terminal |
 | `--analyze-opt K=V,...` | The settings of the tab. Refer to the table below |
 
@@ -1350,16 +1395,17 @@ wvt does not replace a file that exists.
 
 | Key | Tab | Value |
 |---|---|---|
-| `nfft` | Measurements, Spectrum | The FFT size (64 to 1048576) |
-| `window` | Measurements, Spectrum | `rect`, `hann`, `hamming`, `blackman`, `bh` or `flattop` |
+| `nfft` | Measurements, Spectrum, Detection | The FFT size (64 to 1048576; Detection: up to 65536) |
+| `window` | Measurements, Spectrum, Detection | `rect`, `hann`, `hamming`, `blackman`, `bh` or `flattop` |
 | `overlap` | Spectrum | The overlap in percent |
 | `band` | Spectrum | `LO:HI` in absolute Hz: the channel power and the ACPR |
 | `max-samples` | All | As **Max samples** |
 | `bins` | Histograms, Constellation | The number of bins |
 | `carrier` | Constellation | `none`, `mean`, `power` or a frequency in Hz |
 | `power` | Constellation, Symbols | N of x^N: 2, 4 or 8 |
-| `threshold` | Pulses, Correlation, Demodulation | The threshold of the tab |
-| `absolute`, `hysteresis`, `min-width`, `smooth` | Pulses | As the controls. `absolute=1` sets the threshold in dBFS |
+| `threshold` | Pulses, Correlation, Demodulation, Detection | The threshold of the tab |
+| `absolute` | Pulses, Detection | `absolute=1` sets the threshold in dBFS |
+| `hysteresis`, `min-width`, `smooth` | Pulses | As the controls |
 | `template`, `search` | Correlation | `T0:T1` in seconds. `template` selects the template search |
 | `method` | Symbols | `envelope`, `envchange` or `frequency` |
 | `rate` | Symbols, Demodulation | The symbol rate |
@@ -1369,6 +1415,9 @@ wvt does not replace a file that exists.
 | `mode` | Demodulation | `ook`, `fsk`, `bpsk` or `qpsk` |
 | `differential` | Demodulation | `0` or `1` |
 | `loop` | Demodulation | The gain of the timing loop |
+| `resolution` | Detection | The time of one row, in seconds |
+| `gap-time`, `gap-freq` | Detection | As **Join gaps**, in seconds and in Hz |
+| `min-bw`, `min-duration` | Detection | As **Min BW** and **Min duration** |
 
 The output starts with lines that start with `#`. These lines give the kind, the sample rate, the
 channel center, the first time and the number of samples, and the summary values. CSV rows follow.
@@ -1378,6 +1427,7 @@ wvt cap.sigmf-meta --analyze pulses --analyze-out pulses.csv
 wvt cap.sigmf-meta --view 2:2.5 --chan 300k:150k --analyze measure --analyze-out -
 wvt cap.sigmf-meta --analyze correlation --analyze-opt template=1.2:1.201,threshold=0.8 --analyze-out hits.csv
 wvt cap.sigmf-meta --analyze demod --analyze-opt mode=fsk,rate=9600 --analyze-out bits.txt
+wvt cap.sigmf-meta --analyze detect --analyze-opt nfft=4096,min-duration=5m --analyze-out signals.csv
 ```
 
 ### Plot snapshots
@@ -3066,8 +3116,8 @@ filter is off, it gives the samples of the file. Output `j` is at input sample `
 samples of a tool are at the same times as the time plots. A tool can also read each part of the
 region separately.
 
-The tools that read all the samples (measurements, spectrum and pulses) read blocks of 4 M
-samples. The other tools read the first **Max samples** of the region into memory.
+The tools that read all the samples (measurements, spectrum, pulses and detection) read blocks of
+4 M samples (detection: 2 M). The other tools read the first **Max samples** of the region into memory.
 
 #### The measurement calculations
 
@@ -3105,6 +3155,32 @@ relative to the mean.
    crossings of that amplitude, with linear interpolation.
 4. **Frequency and chirp.** wvt calculates the instantaneous frequency in the center 80 % of the
    pulse. The frequency is its mean, weighted by the power. The chirp is the least-squares slope.
+
+#### The detection calculations
+
+1. **Spectrogram.** wvt calculates FFTs at an overlap of 50 % over the region (on the GPU when it
+   is usable), and the mean power of each bin over each row of FFTs. The grid has at most 8 M
+   cells: thus a large FFT size gives fewer rows.
+2. **Noise floor.** For each bin of the searched band, wvt takes the 20th percentile of its power
+   over the rows. The noise floor is the 25th percentile of these values, corrected for the
+   number of FFTs in a row as for the pulses. Thus a signal that is always on, or that fills up to
+   three quarters of the band, does not raise it.
+3. **Runs.** In each row, the cells over the threshold make runs. Runs with gaps of up to the
+   frequency gap are one run.
+4. **Tracks.** wvt links the runs from row to row into tracks. Each track continues into the run
+   that overlaps its predicted band the most, across gaps of up to the time gap. The predicted
+   band is the last band, moved by the drift of the track's center. A run that touches two
+   tracks of 8 rows or more continues both: each one goes on along its predicted band, and each
+   cell goes to the nearest band. When a track of 8 rows or more gets a run more than twice as wide
+   as its band, it keeps its band, and the cells out of the band start new tracks. If those tracks
+   end within 3 rows, they are a transient of the signal, and wvt drops them.
+5. **Joins.** A track that ends, and a track that starts in the same band (half of the wider one's
+   band or more) within 256 rows, are one signal if the cells between them are on in every row:
+   another signal hid it. A weak part (20 dB or more under a signal) inside the time and band of
+   that signal is part of it, if the signal is on in those bins in 5 % of its rows or more.
+6. **Results.** A signal needs two cells or more. The band is from the lowest to the highest bin
+   that is on in at least 2 % as many rows as the busiest bin. The power is the sum of its cells over its rows,
+   divided by the ENBW of the window.
 
 #### The correlation calculations
 
@@ -3164,7 +3240,8 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
 
 - `build/analysis_check` tests each tool on signals with known values. Most of the signals come
   from the signal generator. The signals are tones with DC offset and I/Q imbalance, pulse trains
-  with LFM and stagger, Barker codes, FSK, OOK and QPSK.
+  with LFM and stagger, Barker codes, FSK, OOK and QPSK. For detection: a tone, a band of
+  tones, a short burst and a chirp that crosses the tone.
 - The CTest `analysis_cli` runs each `--analyze` kind through wvt, and the refusals.
 - The CTest `analysis_window` opens each tab in the window and takes a screenshot. It needs an X
   server. Without one, CTest skips it.

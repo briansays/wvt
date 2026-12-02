@@ -6,7 +6,7 @@
 // command line use the same code as the window.
 //
 // The kinds that look at every sample (measurements, spectrum, pulses, the
-// correlation search) read the range in blocks, so a range can be the whole
+// correlation search, signal detection) read the range in blocks, so a range can be the whole
 // file. The others hold the samples in memory, and use at most maxSamples of
 // them (AnaRes::used says how many).
 #include <cstdint>
@@ -16,7 +16,7 @@
 
 #include "dsp/engine.h"
 
-enum class AnaKind : int { Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Count };
+enum class AnaKind : int { Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, Count };
 constexpr int kAnaKinds = (int)AnaKind::Count;
 // "measure", "spectrum", ... (the --analyze names), and the tab labels.
 const char* anaKindName(AnaKind k);
@@ -249,6 +249,49 @@ struct DigitalRes {
     bool truncated = false;
 };
 
+// --- signal detection ------------------------------------------------------
+// A spectrogram of the region (rows of averaged FFTs), a threshold over the
+// noise floor on each cell, and the cells over it linked from row to row into
+// tracks (signals that cross stay apart): one detection for each signal, with
+// its time and frequency extent. docs/MANUAL.md, "The detection calculations".
+struct DetectParams {
+    int nfft = 1024;
+    int window = (int)WindowType::BlackmanHarris;
+    double resolutionS = 0;     // the time of one row; 0 = automatic
+    bool autoThreshold = true;
+    double thresholdDb = 10;    // auto: dB over the noise floor; else dBFS in one bin
+    double gapS = 0, gapHz = 0;  // join signals across gaps up to this; 0 = automatic (2 rows, 3 bins)
+    double minBwHz = 0, minDurS = 0;  // smaller signals are ignored
+    int maxRows = 2048;
+    int maxSignals = 10000;
+    bool operator==(const DetectParams&) const = default;
+};
+struct Detection {
+    double t0 = 0, t1 = 0;          // s (file time), to the row resolution
+    double fLo = 0, fHi = 0;        // absolute Hz, the edges of the outermost bins
+    double fCenter = 0;             // the power-weighted mean frequency (absolute Hz)
+    double powerDb = -200;          // the mean power of the signal in its rows (dBFS)
+    double peakDb = -200;           // the largest cell (dBFS in one bin)
+    double snrDb = 0;               // the mean of its cells over the noise floor
+    int64_t cells = 0;
+    double bw() const { return fHi - fLo; }
+    double duration() const { return t1 - t0; }
+};
+struct DetectRes {
+    std::vector<Detection> sig;  // in time order
+    bool truncated = false;      // more than maxSignals
+    double noiseDb = -200, thresholdDb = -200;  // dBFS in one bin
+    double rbwHz = 0, rowS = 0;
+    int fftsPerRow = 0, rows = 0, nfft = 0;
+    double searchLo = 0, searchHi = 0;  // the band that was searched (absolute Hz): the channel's passband
+    // The spectrogram, max-pooled to at most 2048 x 1024: imgW time columns,
+    // imgH frequency rows, row 0 = top (the largest frequency). dBFS in one bin.
+    int imgW = 0, imgH = 0;
+    double tLo = 0, tHi = 0, fLo = 0, fHi = 0;  // its extent (s, absolute Hz)
+    std::vector<float> img;
+    float dispLo = -100, dispHi = 0;  // a color range for it
+};
+
 // --- the request -----------------------------------------------------------
 struct AnaReq {
     AnaKind kind = AnaKind::Measure;
@@ -262,6 +305,7 @@ struct AnaReq {
     SymbolParams sym;
     CycloParams cyclo;
     DigitalParams digital;
+    DetectParams detect;
     bool operator==(const AnaReq&) const = default;
 };
 
@@ -273,7 +317,7 @@ struct AnaRes {
     int64_t wanted = 0, used = 0;  // outputs in the region, and outputs the kind used
     double t0 = 0;                 // file time of the first output used
     double seconds = 0;            // time taken
-    bool gpu = false;              // FFTs ran on the GPU (the template search and the cyclostationary analysis)
+    bool gpu = false;              // FFTs ran on the GPU (the template search, the cyclostationary analysis, the detection)
     MeasureRes measure;
     SpectrumRes spectrum;
     HistogramRes hist;
@@ -283,6 +327,7 @@ struct AnaRes {
     SymbolRes sym;
     CycloRes cyclo;
     DigitalRes digital;
+    DetectRes detect;
 };
 
 // r with only the settings of r.kind (the others at their defaults), so that
