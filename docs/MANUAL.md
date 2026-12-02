@@ -353,7 +353,9 @@ from the Signal Hound SDK. Refer to [Signal Hound BB60](#signal-hound-bb60).
 - CMake looks for `bb_api.h` and the library in that folder. It uses the library for the
   CPU of the build: Linux x86-64 (the newest version 5 library), Linux ARM64, or macOS ARM.
 - CMake copies the library into `build/bb_api/` under its run-time name. wvt finds it there
-  through its rpath. On Linux x86-64, CMake also copies `libftd2xx.so`.
+  through a relative rpath (`$ORIGIN/bb_api` on Linux, `@loader_path/bb_api` on macOS), so you
+  can move or copy the build folder if `bb_api/` stays next to `wvt`. On Linux x86-64, CMake also
+  copies `libftd2xx.so`.
 - An x86-64 macOS build cannot use the ARM library. CMake then tells you to configure with
   `-DCMAKE_OSX_ARCHITECTURES=arm64`.
 - Without this backend, the device list does not show BB60 devices.
