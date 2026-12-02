@@ -28,6 +28,19 @@ if(WVT_SAN_FLAGS)
   message(STATUS "wvt: sanitizers enabled (${WVT_SANITIZE}: ${WVT_SAN_FLAGS})")
 endif()
 
+# Keep the build folder's absolute path out of __FILE__ strings (issue #121):
+# libzmq's assertions held one for each of its sources. Paths in the source
+# folder become relative to it, and paths in the build folder start with
+# build/. This changes only __FILE__, not the debug information, so a
+# debugger still finds the sources. The last matching map wins, and the build
+# folder is often inside the source folder, so it comes second. It applies to
+# the targets of this folder and its subfolders (libzmq is one).
+include(CheckCCompilerFlag)
+check_c_compiler_flag("-fmacro-prefix-map=/a=b" WVT_HAVE_MACRO_PREFIX_MAP)
+if(WVT_HAVE_MACRO_PREFIX_MAP)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=;-fmacro-prefix-map=${CMAKE_BINARY_DIR}/=build/>")
+endif()
+
 # Warnings for wvt's own code (not third_party/). WVT_WERROR makes them errors;
 # CI uses it.
 option(WVT_WERROR "Treat compiler warnings in wvt's own code as errors" OFF)
@@ -338,6 +351,7 @@ else()
       configure_file("${BB_API_LIBRARY}" "${_bb_lib}" COPYONLY)
       execute_process(COMMAND install_name_tool -id "@rpath/libbb_api.${_major}.dylib" "${_bb_lib}" RESULT_VARIABLE _r)
       execute_process(COMMAND codesign --force --sign - "${_bb_lib}" OUTPUT_QUIET ERROR_QUIET)
+      file(CREATE_LINK "libbb_api.${_major}.dylib" "${_bb_dir}/libbb_api.dylib" SYMBOLIC)
     else()
       set(_bb_lib "${_bb_dir}/libbb_api.so.${_ver}")
       configure_file("${BB_API_LIBRARY}" "${_bb_lib}" COPYONLY)
@@ -345,9 +359,19 @@ else()
         file(CREATE_LINK "libbb_api.so.${_ver}" "${_bb_dir}/${_n}" SYMBOLIC)
       endforeach()
     endif()
-    add_library(bb_api SHARED IMPORTED)
-    set_target_properties(bb_api PROPERTIES IMPORTED_LOCATION "${_bb_lib}"
-      INTERFACE_INCLUDE_DIRECTORIES "${BB_API_INCLUDE_DIR}")
+    # Linked with -L/-l, not as an imported library by its path: CMake would put
+    # the absolute path of build/bb_api into wvt's rpath (issue #121). wvt finds
+    # it through a relative rpath instead, so the build folder can move.
+    add_library(bb_api INTERFACE)
+    target_include_directories(bb_api INTERFACE "${BB_API_INCLUDE_DIR}")
+    target_link_libraries(bb_api INTERFACE "-L${_bb_dir}" -lbb_api)
+    if(APPLE)
+      set(_bb_rpath "@loader_path/bb_api")
+    else()
+      set(_bb_rpath "\$ORIGIN/bb_api")
+      # Lets the linker find libftd2xx, which libbb_api needs; not stored in wvt.
+      target_link_options(bb_api INTERFACE "LINKER:-rpath-link,${_bb_dir}")
+    endif()
     # The x86-64 Linux library needs FTDI's libftd2xx, which the SDK ships next to it.
     # libbb_api has no RUNPATH of its own, and a RUNPATH on wvt applies only to wvt's
     # own NEEDED entries, so wvt gets an old-style RPATH, which the loader also uses for
@@ -361,7 +385,7 @@ else()
     set(WVT_BB_TARGET bb_api)
     set(WVT_BB_OK TRUE)
     set(WVT_BB_WHAT "bb_api ${_ver}, ${BB_API_LIBRARY}")
-    set_property(TARGET wvt APPEND PROPERTY BUILD_RPATH "${_bb_dir}")
+    set_property(TARGET wvt APPEND PROPERTY BUILD_RPATH "${_bb_rpath}")
   elseif(NOT WVT_BB_WHY)
     set(WVT_BB_WHY "bb_api not found; download the Signal Hound SDK and set -DSIGNALHOUND_SDK_DIR=...")
   endif()
