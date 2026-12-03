@@ -214,6 +214,10 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
              fmtSI(fs_, "S/s", 6).c_str(), fmtSI(fc_, "Hz", 9).c_str(), fmtSI((double)f->sizeBytes(), "B", 4).c_str(), metaNote_.c_str());
     bookmarks_.clear();
     bookmarkSel_ = -1;
+    annotations_ = std::move(g.annotations);
+    annMaxCount_ = 0;
+    for (const SigmfAnnotation& a : annotations_) annMaxCount_ = std::max(annMaxCount_, a.count);
+    if (!annotations_.empty()) LOG_INFO("app", "%zu SigMF annotations", annotations_.size());
     segS0_ = segS1_ = -1;  // a new file: log the segment it gets
     const std::string segNote = onSourceChanged(true);
     status_ = "Opened " + g.dataPath + " (" + metaNote_ + ")";
@@ -860,6 +864,81 @@ void App::drawChannelOverlay(bool /*vertical*/) {
     if (ImPlot::DragLineX(12, &hi, edge, 1.f)) demod_.chanBw = std::max(1.0, 2 * (hi - c));
 }
 
+// The SigMF annotations in the view: a box over the band of each one, or a
+// band across the plot for one without frequency edges; a line for one
+// without a sample count. Its label goes inside the box when it fits, and a
+// tooltip shows the one under the mouse.
+void App::drawAnnotations() {
+    if (!showAnnotations_ || annotations_.empty() || liveMode_ || fs_ <= 0) return;
+    const ImPlotRect lim = ImPlot::GetPlotLimits();
+    const double tLo = std::min(lim.Y.Min, lim.Y.Max), tHi = std::max(lim.Y.Min, lim.Y.Max);
+    // annotations_ is in start order: from the first one that can reach into
+    // the view (the longest one starts at most annMaxCount_ before it) to the
+    // first one that starts after it.
+    const int64_t sLo = (int64_t)std::floor(tLo * fs_) - annMaxCount_, sHi = (int64_t)std::ceil(tHi * fs_);
+    auto byStart = [](const SigmfAnnotation& a, int64_t s) { return a.start < s; };
+    auto it = std::lower_bound(annotations_.begin(), annotations_.end(), sLo, byStart);
+    const auto end = std::lower_bound(it, annotations_.end(), sHi + 1, byStart);
+    constexpr int kMaxDrawn = 2000;  // a view of more is a texture of boxes; the rest are skipped
+    const ImU32 fill = IM_COL32(255, 170, 40, 28), edge = IM_COL32(255, 170, 40, 210), text = IM_COL32(255, 210, 140, 255);
+    ImDrawList* dl = ImPlot::GetPlotDrawList();
+    const bool hovered = ImPlot::IsPlotHovered();
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const SigmfAnnotation* hit = nullptr;
+    float hitArea = INFINITY;
+    int drawn = 0;
+    ImPlot::PushPlotClipRect();
+    for (; it != end && drawn < kMaxDrawn; ++it) {
+        const SigmfAnnotation& a = *it;
+        const double t0 = (double)a.start / fs_, t1 = (double)(a.start + std::max<int64_t>(a.count, 0)) / fs_;
+        if (t1 < tLo) continue;
+        const bool band = std::isfinite(a.fLo);
+        const double x0 = band ? a.fLo : lim.X.Min, x1 = band ? a.fHi : lim.X.Max;
+        const ImVec2 p = ImPlot::PlotToPixels(x0, t0), q = ImPlot::PlotToPixels(x1, t1);
+        ImVec2 lo(std::min(p.x, q.x), std::min(p.y, q.y)), hi(std::max(p.x, q.x), std::max(p.y, q.y));
+        if (a.count <= 0) {  // a point in time: a line
+            dl->AddLine(ImVec2(lo.x, lo.y), ImVec2(hi.x, lo.y), edge, 1.5f);
+            hi.y = lo.y + 3;
+            lo.y -= 3;
+        } else {
+            hi.x = std::max(hi.x, lo.x + 1);
+            hi.y = std::max(hi.y, lo.y + 1);
+            dl->AddRectFilled(lo, hi, fill);
+            dl->AddRect(lo, hi, edge);
+            const float fh = ImGui::GetFontSize();
+            if (!a.label.empty() && hi.y - lo.y > fh + 2 && hi.x - lo.x > 2 * fh) {
+                const ImVec4 clip(lo.x + 2, lo.y, hi.x - 2, hi.y);
+                dl->AddText(ImGui::GetFont(), fh, ImVec2(lo.x + 3, lo.y + 1), text, a.label.c_str(), nullptr, 0, &clip);
+            }
+        }
+        ++drawn;
+        if (hovered && mouse.x >= lo.x && mouse.x <= hi.x && mouse.y >= lo.y && mouse.y <= hi.y) {
+            const float area = (hi.x - lo.x) * (hi.y - lo.y);  // the smallest one under the mouse
+            if (area < hitArea) {
+                hitArea = area;
+                hit = &a;
+            }
+        }
+    }
+    ImPlot::PopPlotClipRect();
+    if (hit) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted(hit->label.empty() ? "Annotation" : hit->label.c_str());
+        const double t0 = (double)hit->start / fs_;
+        if (hit->count > 0)
+            ImGui::Text("%s to %s (%s)", fmtSI(t0, "s", 6).c_str(), fmtSI(t0 + (double)hit->count / fs_, "s", 6).c_str(),
+                        fmtSI((double)hit->count / fs_, "s", 4).c_str());
+        else
+            ImGui::Text("at %s", fmtSI(t0, "s", 6).c_str());
+        if (std::isfinite(hit->fLo))
+            ImGui::Text("%s to %s (%s)", fmtSI(hit->fLo, "Hz", 9).c_str(), fmtSI(hit->fHi, "Hz", 9).c_str(),
+                        fmtSI(hit->fHi - hit->fLo, "Hz", 4).c_str());
+        if (!hit->comment.empty()) ImGui::TextUnformatted(hit->comment.c_str());
+        if (!hit->generator.empty()) ImGui::TextDisabled("from %s", hit->generator.c_str());
+        ImGui::EndTooltip();
+    }
+}
+
 void App::drawFreqMarkers() {
     if (!fMarkers_) return;
     ImPlot::DragLineX(20, &fm1_, kColF, 1.f);
@@ -1074,6 +1153,7 @@ void App::drawLeft() {
             // to keep texture row 0 (earliest time) at the top.
             ImPlot::PlotImage("##wf", wfTex_, ImPlotPoint(wf_->f0, wf_->t0), ImPlotPoint(wf_->f1, wf_->t1),
                               ImVec2(0, 1), ImVec2(1, 0));
+        drawAnnotations();
         drawChannelOverlay(true);
         drawAudioOverlay();
         drawFreqMarkers();

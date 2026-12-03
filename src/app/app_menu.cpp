@@ -129,6 +129,12 @@ void App::drawMenuBar() {
             ImGui::MenuItem("AM plot", nullptr, &showAM_);
             ImGui::MenuItem("FM plot", nullptr, &showFM_);
             ImGui::MenuItem("PM plot", nullptr, &showPM_);
+            ImGui::Separator();
+            char annLabel[64];
+            snprintf(annLabel, sizeof annLabel, "Annotations (%zu)", annotations_.size());
+            ImGui::MenuItem(annLabel, nullptr, &showAnnotations_, !annotations_.empty());
+            ImGui::SetItemTooltip("The SigMF annotations of the recording on the waterfall: a box for a band,\n"
+                                  "or a band across the plot for an annotation without one.");
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Show everything", "A")) showAll();

@@ -97,7 +97,7 @@ std::string sessionToJson(const Session& s) {
          ", \"show_peak\": " + b(s.showPeak) + "},\n";
     j += "  \"layout\": {\"left_frac\": " + n(s.leftFrac) + ", \"spectrum_frac\": " + n(s.specFrac) + ", \"plot_height\": " +
          n(s.plotH) + ", \"overview\": " + b(s.showOverview) + ", \"iq\": " + b(s.showIQ) + ", \"am\": " + b(s.showAM) +
-         ", \"fm\": " + b(s.showFM) + ", \"pm\": " + b(s.showPM) + ",\n             \"auto_y\": [" + b(s.autoY[0]) + ", " +
+         ", \"fm\": " + b(s.showFM) + ", \"pm\": " + b(s.showPM) + ", \"annotations\": " + b(s.showAnnotations) + ",\n             \"auto_y\": [" + b(s.autoY[0]) + ", " +
          b(s.autoY[1]) + ", " + b(s.autoY[2]) + ", " + b(s.autoY[3]) + "]},\n";
     j += "  \"channel\": {\"enabled\": " + b(s.chanEnable) + ", \"offset_hz\": " + n(s.chanOffset) + ", \"bandwidth_hz\": " +
          n(s.chanBw) + ", \"taps\": " + std::to_string(s.taps) + ", \"decim\": " + std::to_string(s.decim) +
@@ -207,6 +207,7 @@ bool sessionFromJson(const std::string& text, const std::string& sessionPath, Se
         o.specFrac = l->number("spectrum_frac", o.specFrac);
         o.plotH = l->number("plot_height", o.plotH);
         o.showOverview = l->boolean("overview", o.showOverview);
+        o.showAnnotations = l->boolean("annotations", o.showAnnotations);
         o.showIQ = l->boolean("iq", o.showIQ);
         o.showAM = l->boolean("am", o.showAM);
         o.showFM = l->boolean("fm", o.showFM);

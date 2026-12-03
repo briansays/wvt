@@ -429,6 +429,11 @@ int main(int argc, char** argv) {
                   "metadata has datatype, frequency and generator settings");
             auto g = guessMeta(st.rec.metaPath);
             check(g.haveRate && g.rate == 2e6 && g.haveFc && g.fc == 915e6, "wvt reads the file back");
+            bool pulsesOk = g.annotations.size() == 5;
+            for (size_t i = 0; pulsesOk && i < 5; ++i)
+                pulsesOk = g.annotations[i].start == (int64_t)i * 2000 && g.annotations[i].count > 0 &&
+                           g.annotations[i].label.rfind("pulse ", 0) == 0;
+            check(pulsesOk, "wvt reads the 5 pulse annotations back, in order", fmt("%g", (double)g.annotations.size()));
             remove(st.rec.dataPath.c_str());
             remove(st.rec.metaPath.c_str());
         }
@@ -1151,6 +1156,28 @@ int main(int argc, char** argv) {
                   g.startTime == parseIsoTime("2026-10-21T12:00:00Z") && g.source == "SigMF metadata",
               "SigMF: global datatype and rate, frequency and time of the first capture",
               fmt("rate %g fc %g", g.rate, g.fc));
+        check(g.annotations.size() == 1 && g.annotations[0].start == 0 && g.annotations[0].count == -1 &&
+                  !std::isfinite(g.annotations[0].fLo),
+              "SigMF: an annotation without a count or band is a point in time");
+
+        // Annotations (issue #121): sorted by start, band edges in order, bad ones skipped.
+        g = guess(R"({"global": {"core:datatype": "cf32_le"}, "annotations": [
+            {"core:sample_start": 500, "core:sample_count": 100, "core:freq_lower_edge": 2e6, "core:freq_upper_edge": 1e6,
+             "core:label": "b", "core:comment": "note", "core:generator": "wvt detect"},
+            {"core:sample_start": 10, "core:sample_count": 5, "core:label": "a", "core:freq_lower_edge": 1e6},
+            {"core:sample_count": 5}, {"core:sample_start": -1}, {"core:sample_start": 1.5}, 7,
+            {"core:sample_start": 20, "core:sample_count": "many", "core:freq_lower_edge": "x", "core:freq_upper_edge": 3}]})");
+        const auto& an = g.annotations;
+        check(an.size() == 3 && an[0].start == 10 && an[1].start == 20 && an[2].start == 500,
+              "SigMF annotations: 3 of 7 read, by start", fmt("%g", (double)an.size()));
+        if (an.size() == 3) {
+            check(an[0].count == 5 && an[0].label == "a" && !std::isfinite(an[0].fLo),
+                  "an annotation with one band edge has no band");
+            check(an[1].count == -1 && !std::isfinite(an[1].fLo), "a count or edge that is not a number is left out");
+            check(an[2].count == 100 && an[2].fLo == 1e6 && an[2].fHi == 2e6 && an[2].label == "b" &&
+                      an[2].comment == "note" && an[2].generator == "wvt detect",
+                  "count, band (edges swapped into order), label, comment and generator");
+        }
         g = guess(R"({"global": {"core:sample_rate": "fast"}, "captures": []})");
         check(!g.haveRate && !g.haveFc && g.source.rfind("SigMF metadata", 0) == 0, "SigMF: a string rate and no captures give no values");
         check(!g.haveFmt && g.badType.empty() && g.source.find("cf32 assumed") != std::string::npos,

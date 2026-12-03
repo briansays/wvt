@@ -322,6 +322,48 @@ double parseIsoTime(const std::string& s) {
     return t == (time_t)-1 ? 0 : (double)t + sec;
 }
 
+// The SigMF annotations of `meta` (issue #121). An annotation without a
+// whole core:sample_start is skipped; a count or band edge that is not a
+// number is left out.
+static void readAnnotations(const JsonValue& meta, FileMetaGuess& g) {
+    const JsonValue* anns = meta.get("annotations");
+    if (!anns || anns->type != JsonValue::Type::Array) return;
+    constexpr int64_t kMaxSample = (int64_t)1 << 62;  // (double)INT64_MAX rounds up out of range
+    size_t bad = 0;
+    for (const JsonValue& a : anns->arr) {
+        if (a.type != JsonValue::Type::Object) {
+            ++bad;
+            continue;
+        }
+        SigmfAnnotation x;
+        int64_t start = -1, count = -1;
+        if (!a.integer("core:sample_start", 0, kMaxSample, -1, start) || start < 0) {
+            ++bad;
+            continue;
+        }
+        x.start = start;
+        if (a.integer("core:sample_count", 0, kMaxSample, -1, count)) x.count = count;
+        const JsonValue* lo = a.get("core:freq_lower_edge");
+        const JsonValue* hi = a.get("core:freq_upper_edge");
+        if (lo && hi && lo->type == JsonValue::Type::Number && hi->type == JsonValue::Type::Number &&
+            std::isfinite(lo->num) && std::isfinite(hi->num)) {
+            x.fLo = std::min(lo->num, hi->num);
+            x.fHi = std::max(lo->num, hi->num);
+        }
+        x.label = a.string("core:label");
+        x.comment = a.string("core:comment");
+        x.generator = a.string("core:generator");
+        if (g.annotations.size() < FileMetaGuess::kMaxAnnotations) g.annotations.push_back(std::move(x));
+        else ++g.annotationsDropped;
+    }
+    std::stable_sort(g.annotations.begin(), g.annotations.end(),
+                     [](const SigmfAnnotation& x, const SigmfAnnotation& y) { return x.start < y.start; });
+    if (bad) LOG_WARN("file", "SigMF metadata: %zu annotations without a valid core:sample_start were skipped", bad);
+    if (g.annotationsDropped)
+        LOG_WARN("file", "SigMF metadata: %zu annotations over %zu were not read", g.annotationsDropped,
+                 FileMetaGuess::kMaxAnnotations);
+}
+
 static FileMetaGuess guessMetaImpl(const std::string& path) {
     FileMetaGuess g;
     g.dataPath = path;
@@ -375,6 +417,7 @@ static FileMetaGuess guessMetaImpl(const std::string& path) {
                     g.haveFc = true;
                 }
                 if (const JsonValue* v = find("core:datetime", T::String)) g.startTime = parseIsoTime(v->str);
+                readAnnotations(meta, g);
                 g.source = "SigMF metadata";
                 if (!g.haveFmt && g.badType.empty()) {
                     LOG_WARN("file", "SigMF metadata %s has no core:datatype; reading it as cf32", metaPath.c_str());

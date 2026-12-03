@@ -125,6 +125,7 @@ private:
     void endTimePlot(SnapPlot p);
     void plotHeader(const char* name, bool* show, const ImVec4& col, const char* readout);
     void drawChannelOverlay(bool vertical);
+    void drawAnnotations();  // the SigMF annotations of the file on the waterfall (issue #121)
     void drawFreqMarkers();
     void drawTimeMarkersVertical();
     void drawTimeMarkersHorizontal();
@@ -403,6 +404,10 @@ private:
     };
     std::vector<Bookmark> bookmarks_;
     int bookmarkSel_ = -1;
+    // The SigMF annotations of the file (by sample_start), and View > Annotations.
+    std::vector<SigmfAnnotation> annotations_;
+    bool showAnnotations_ = true;
+    int64_t annMaxCount_ = 0;  // the largest sample_count, to find the ones in the view
 
     // results
     std::shared_ptr<WaterfallRes> wf_;

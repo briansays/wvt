@@ -55,6 +55,7 @@ Session App::sessionFromState() const {
     s.specFrac = tidy(specFrac_);
     s.plotH = tidy(plotH_);
     s.showOverview = showOverview_;
+    s.showAnnotations = showAnnotations_;
     s.showIQ = showIQ_;
     s.showAM = showAM_;
     s.showFM = showFM_;
@@ -138,6 +139,7 @@ bool App::openSession(const std::string& path) {
     specFrac_ = (float)std::clamp(s.specFrac, 0.05, 0.9);
     plotH_ = (float)std::max(0.0, s.plotH);
     showOverview_ = s.showOverview;
+    showAnnotations_ = s.showAnnotations;
     showIQ_ = s.showIQ;
     showAM_ = s.showAM;
     showFM_ = s.showFM;
