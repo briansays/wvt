@@ -45,6 +45,28 @@ if(MODE STREQUAL "cli")
   if(NOT text MATCHES "\n0\\.000000000,0\\.010000000,0\\.01,")
     message(FATAL_ERROR "--analyze detect: the pulse train is not one signal of 10 ms:\n${text}")
   endif()
+  # --analyze-annotate writes the signals into the recording's metadata, and a
+  # second run replaces them (issue #121)
+  foreach(run 1 2)
+    execute_process(COMMAND ${WVT} --no-log-file --no-config ${meta} --analyze detect --analyze-out -
+                            --analyze-annotate
+                    RESULT_VARIABLE rc OUTPUT_VARIABLE rep ERROR_VARIABLE err)
+    if(rc OR NOT rep MATCHES "# signals=([0-9]+) ")
+      message(FATAL_ERROR "--analyze-annotate failed (run ${run}): ${err}${rep}")
+    endif()
+    set(nsig ${CMAKE_MATCH_1})
+  endforeach()
+  # one annotation for each signal (not two: the second run replaced the first),
+  # and the pulse train of 10 ms
+  file(READ ${meta} mtext)
+  string(REGEX MATCHALL "\"core:generator\": \"wvt detect\"" gens "${mtext}")
+  list(LENGTH gens ngens)
+  if(NOT ngens EQUAL nsig OR NOT mtext MATCHES "\"core:sample_start\": 0, \"core:sample_count\": 100000,")
+    message(FATAL_ERROR "--analyze-annotate: ${ngens} annotations for ${nsig} signals, or no 10 ms one at 0:\n${mtext}")
+  endif()
+  if(NOT err MATCHES "\\(${nsig} replaced\\)")
+    message(FATAL_ERROR "--analyze-annotate: the second run did not replace the ${nsig} of the first: ${err}")
+  endif()
   # the template: the second pulse (100 us to 110 us)
   execute_process(COMMAND ${WVT} --no-log-file --no-config ${meta} --analyze correlation
                           --analyze-opt template=98u:112u,threshold=0.9 --analyze-out -

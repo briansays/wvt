@@ -18,10 +18,12 @@
 
 #include "app/app.h"
 #include "dsp/analysis.h"
+#include "dsp/detect.h"
 #include "common/build_info.h"
 #include "app/cli.h"
 #include "app/config.h"
 #include "dsp/extract.h"
+#include "io/sigmf_annotate.h"
 #include "gpu/gpu.h"
 #include "imgui.h"
 #include "implot.h"
@@ -322,8 +324,13 @@ static int runAudioExport(const std::string& path, const CliOverrides& ov, bool 
 // --chan when it is given.
 static int runAnalyze(const std::string& path, const CliOverrides& ov, double seg0, double seg1, bool haveView, double t0,
                       double t1, bool haveChan, double chanOff, double chanBw, AnaKind kind, const std::string& opts,
-                      const std::string& out, GpuMode gpuMode, int gpuDevice) {
+                      const std::string& out, bool annotate, GpuMode gpuMode, int gpuDevice) {
     FileMetaGuess g = guessMeta(path);
+    const std::string meta = annotate ? sigmfMetaPath(g.dataPath) : std::string();
+    if (annotate && meta.empty()) {
+        LOG_ERROR("analysis", "--analyze-annotate needs a SigMF recording (.sigmf-meta)");
+        return 2;
+    }
     std::string err;
     if (!ov.haveFmt && !metaReadable(g, err)) {
         LOG_ERROR("analysis", "%s; -f FMT reads it anyway", err.c_str());
@@ -405,6 +412,15 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
     if (kind == AnaKind::Correlation && !res->corr.err.empty()) {
         LOG_ERROR("analysis", "%s", res->corr.err.c_str());
         return 1;
+    }
+    if (annotate) {
+        const auto add = detectAnnotations(res->detect.sig, src.fs);
+        int removed = 0;
+        if (!sigmfReplaceAnnotations(meta, kDetectGenerator, add, removed, err)) {
+            LOG_ERROR("analysis", "%s", err.c_str());
+            return 1;
+        }
+        logStatus("analysis", "%zu signals written as annotations into %s (%d replaced)", add.size(), meta.c_str(), removed);
     }
     return 0;
 }
@@ -551,7 +567,7 @@ int main(int argc, char** argv) {
     CliOverrides ov;
     std::string path, shotPath, sessionOut;
     std::string analyzeOut, analyzeOpts;
-    bool haveAnalyze = false;
+    bool haveAnalyze = false, analyzeAnnotate = false;
     AnaKind analyzeKind = AnaKind::Measure;
     bool software = false, showHelp = false;
     bool haveChan = false, haveView = false, haveSeg = false;
@@ -764,6 +780,10 @@ int main(int argc, char** argv) {
             });
     cli.add(nullptr, "--analyze-out", "F", "write the --analyze result to F as text and CSV (- = the terminal) and exit",
             text(analyzeOut));
+    cli.add(nullptr, "--analyze-annotate", nullptr,
+            "with --analyze detect: also write the signals into the recording's\n"
+            ".sigmf-meta as annotations (replaces the ones wvt wrote before)",
+            flag(analyzeAnnotate));
     static const std::string analyzeOptHelp = std::string("settings of the analysis, e.g. nfft=65536,band=10k:20k:\n") + analysisOptionHelp();
     cli.add(nullptr, "--analyze-opt", "K=V,...", analyzeOptHelp.c_str(), text(analyzeOpts));
     cli.add(nullptr, "--gpu", "auto|on|off", "GPU processing, CUDA or Metal (default auto, or $WVT_GPU);\non = stop if no GPU can be used",
@@ -1573,8 +1593,12 @@ int main(int argc, char** argv) {
             LOG_ERROR("main", "--analyze-out needs --analyze KIND and a file");
             return 2;
         }
+        if (analyzeAnnotate && analyzeKind != AnaKind::Detect) {
+            LOG_ERROR("main", "--analyze-annotate needs --analyze detect");
+            return 2;
+        }
         return runAnalyze(path, ov, seg0, seg1, haveView, view0, view1, haveChan, chanOff, chanBw, analyzeKind,
-                          analyzeOpts, analyzeOut, gpuMode, gpuDevice);
+                          analyzeOpts, analyzeOut, analyzeAnnotate, gpuMode, gpuDevice);
     }
     if (!extractOut.empty()) {
         if (path.empty()) {

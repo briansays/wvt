@@ -748,6 +748,26 @@ void testDetectStages() {
         check(out.size() == 1 && trunc && near(out[0].t0, 0.010, 1e-12), "maxSignals 1: the first signal in time, truncated");
     }
 
+    // The signals as SigMF annotations: samples at the file rate, the band, label and comment.
+    {
+        Detection d1, d2;
+        d1.t0 = 0.0100004;  // rounds to sample 10000 at 1 MS/s
+        d1.t1 = 0.0200004;
+        d1.fLo = 99e6;
+        d1.fHi = 99.5e6;
+        d1.fCenter = 99.25e6;
+        d1.powerDb = -20;
+        d1.snrDb = 30;
+        d2.t0 = 0.5;
+        d2.t1 = 0.5;  // shorter than a sample: one sample
+        const auto an = detectAnnotations({d1, d2}, 1e6);
+        check(an.size() == 2 && an[0].start == 10000 && an[0].count == 10000 && an[0].fLo == 99e6 && an[0].fHi == 99.5e6 &&
+                  an[0].label == "signal 1" && an[0].comment == "center 99.250000 MHz, power -20.0 dBFS, SNR 30.0 dB",
+              "annotations: sample 10000, 10000 samples, the band, the label and the comment");
+        check(an.size() == 2 && an[1].start == 500000 && an[1].count == 1 && an[1].label == "signal 2",
+              "a signal shorter than a sample is one sample long");
+    }
+
     // The picture: max-pooled, and the largest frequency in row 0.
     {
         DetectGrid g;

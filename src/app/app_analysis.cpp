@@ -14,7 +14,9 @@
 #include "app/app.h"
 #include "app/platform_x11.h"
 #include "common/log.h"
+#include "dsp/detect.h"
 #include "io/recorder.h"
+#include "io/sigmf_annotate.h"
 
 namespace {
 const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
@@ -1509,6 +1511,25 @@ void App::drawAnDemod(const AnaRes* r) {
 // ---------------------------------------------------------------------------
 // Signal detection
 // ---------------------------------------------------------------------------
+void App::saveDetectAnnotations(const AnaRes& r) {
+    const std::string meta = r.req.reg.src.file ? sigmfMetaPath(r.req.reg.src.file->path()) : std::string();
+    if (meta.empty()) return;
+    int removed = 0;
+    std::string err;
+    const auto add = detectAnnotations(r.detect.sig, r.req.reg.src.fs);
+    if (!sigmfReplaceAnnotations(meta, kDetectGenerator, add, removed, err)) {
+        LOG_ERROR("analysis", "%s", err.c_str());
+        status_ = "Annotations not saved: " + err;
+        return;
+    }
+    LOG_INFO("analysis", "%zu signals saved as annotations in %s (%d replaced)", add.size(), meta.c_str(), removed);
+    status_ = "Saved " + std::to_string(add.size()) + " signals as annotations in " + meta +
+              (removed ? " (replaced " + std::to_string(removed) + ")" : "");
+    // Show them: read the file back, as when it is opened.
+    if (file_ && sigmfMetaPath(file_->path()) == meta) setAnnotations(guessMeta(meta).annotations);
+    showAnnotations_ = true;
+}
+
 void App::drawAnDetect(const AnaRes* r) {
     DetectParams& p = anReq_.detect;
     labelled("FFT size");
@@ -1587,7 +1608,27 @@ void App::drawAnDetect(const AnaRes* r) {
     ImGui::SameLine();
     if (ImGui::Button("Copy table##andcp")) ImGui::SetClipboardText(analysisReport(*r).c_str());
     ImGui::SetItemTooltip("All the signals as CSV text");
+    ImGui::SameLine();
+    const std::string meta = r->req.reg.src.file ? sigmfMetaPath(r->req.reg.src.file->path()) : std::string();
+    ImGui::BeginDisabled(meta.empty());
+    if (ImGui::Button("Save as annotations##andan")) ImGui::OpenPopup("Save as annotations?##andanq");
     ImGui::EndDisabled();
+    ImGui::SetItemTooltip(meta.empty() ? "Only for a SigMF recording (.sigmf-meta)"
+                                       : "Write the signals into the recording's .sigmf-meta as SigMF annotations.\n"
+                                         "The viewer shows them, also when you open the recording again.");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopupModal("Save as annotations?##andanq", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Write %zu signals as annotations into", d.sig.size());
+        ImGui::TextUnformatted(meta.c_str());
+        ImGui::TextDisabled("The signals that wvt saved there before are replaced. Other annotations stay.");
+        if (ImGui::Button("Save")) {
+            saveDetectAnnotations(*r);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
     ImGui::TextDisabled("Click a signal to show it in the viewer.");
 

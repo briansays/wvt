@@ -214,9 +214,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
              fmtSI(fs_, "S/s", 6).c_str(), fmtSI(fc_, "Hz", 9).c_str(), fmtSI((double)f->sizeBytes(), "B", 4).c_str(), metaNote_.c_str());
     bookmarks_.clear();
     bookmarkSel_ = -1;
-    annotations_ = std::move(g.annotations);
-    annMaxCount_ = 0;
-    for (const SigmfAnnotation& a : annotations_) annMaxCount_ = std::max(annMaxCount_, a.count);
+    setAnnotations(std::move(g.annotations));
     if (!annotations_.empty()) LOG_INFO("app", "%zu SigMF annotations", annotations_.size());
     segS0_ = segS1_ = -1;  // a new file: log the segment it gets
     const std::string segNote = onSourceChanged(true);
@@ -862,6 +860,12 @@ void App::drawChannelOverlay(bool /*vertical*/) {
     edge.w = 0.6f;
     if (ImPlot::DragLineX(11, &lo, edge, 1.f)) demod_.chanBw = std::max(1.0, 2 * (c - lo));
     if (ImPlot::DragLineX(12, &hi, edge, 1.f)) demod_.chanBw = std::max(1.0, 2 * (hi - c));
+}
+
+void App::setAnnotations(std::vector<SigmfAnnotation> a) {
+    annotations_ = std::move(a);
+    annMaxCount_ = 0;
+    for (const SigmfAnnotation& x : annotations_) annMaxCount_ = std::max(annMaxCount_, x.count);
 }
 
 // The SigMF annotations in the view: a box over the band of each one, or a

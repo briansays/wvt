@@ -24,6 +24,7 @@
 
 #include "dsp/dsp.h"
 #include "io/iq_file.h"
+#include "io/sigmf_annotate.h"
 #include "common/json.h"
 #include "siggen/siggen.h"
 #include "siggen/siggen_out.h"
@@ -1177,6 +1178,56 @@ int main(int argc, char** argv) {
             check(an[2].count == 100 && an[2].fLo == 1e6 && an[2].fHi == 2e6 && an[2].label == "b" &&
                       an[2].comment == "note" && an[2].generator == "wvt detect",
                   "count, band (edges swapped into order), label, comment and generator");
+        }
+        // Writing annotations (issue #121): the generator's are replaced, the rest of the file stays.
+        {
+            std::ofstream(meta) << R"({"global": {"core:datatype": "ci16_le", "core:sample_rate": 1e6, "x:custom": {"a": [1, 2]}},
+                "captures": [{"core:sample_start": 0, "core:frequency": 1e8}],
+                "annotations": [{"core:sample_start": 300, "core:label": "keep", "x:k": true},
+                                {"core:sample_start": 50, "core:generator": "wvt detect", "core:label": "old"}],
+                "x:after": "end"})";
+            SigmfAnnotation a1, a2;
+            a1.start = 200;
+            a1.count = 10;
+            a1.fLo = 99.9e6;
+            a1.fHi = 100.1e6;
+            a1.label = "signal 1";
+            a1.comment = "c \"q\"";
+            a2.start = 400;
+            a2.count = 5;
+            a2.label = "signal 2";
+            int removed = -1;
+            std::string werr;
+            const bool w = sigmfReplaceAnnotations(meta, "wvt detect", {a2, a1}, removed, werr);
+            check(w && removed == 1, "sigmfReplaceAnnotations: writes, and removes the 1 earlier wvt annotation", werr);
+            g = guessMeta(meta);
+            const auto& wa = g.annotations;
+            check(g.haveFmt && g.fmt == SampleFormat::CI16 && g.rate == 1e6 && g.fc == 1e8 && wa.size() == 3,
+                  "the file reads back: format, rate, frequency and 3 annotations", fmt("%g", (double)wa.size()));
+            if (wa.size() == 3)
+                check(wa[0].start == 200 && wa[0].count == 10 && wa[0].fLo == 99.9e6 && wa[0].fHi == 100.1e6 &&
+                          wa[0].label == "signal 1" && wa[0].comment == "c \"q\"" && wa[0].generator == "wvt detect" &&
+                          wa[1].label == "keep" && wa[1].generator.empty() && wa[2].start == 400 && !std::isfinite(wa[2].fLo),
+                      "the new annotations, in start order with the one kept, and their values");
+            const std::string text = readFile(meta);
+            check(text.find("\"x:custom\": {\"a\": [1, 2]}") != std::string::npos && text.find("\"x:k\": true") != std::string::npos &&
+                      text.find("\"x:after\": \"end\"") != std::string::npos && text.find("\"old\"") == std::string::npos &&
+                      text.find("\"global\"") < text.find("\"captures\"") && text.find("\"annotations\"") < text.find("\"x:after\""),
+                  "unknown keys and their order stay; the old annotation is gone");
+            check(sigmfReplaceAnnotations(meta, "wvt detect", {}, removed, werr) && removed == 2 && guessMeta(meta).annotations.size() == 1,
+                  "writing none removes the 2 wvt annotations, and keeps the other one");
+            std::ofstream(meta) << "{\"global\": ";
+            const std::string bad = readFile(meta);
+            check(!sigmfReplaceAnnotations(meta, "wvt detect", {a1}, removed, werr) && readFile(meta) == bad,
+                  "invalid JSON is refused, and the file is unchanged", werr);
+            std::ofstream(meta) << R"({"annotations": 5})";
+            check(!sigmfReplaceAnnotations(meta, "wvt detect", {a1}, removed, werr), "annotations that are not an array are refused", werr);
+            std::ofstream(meta) << R"({"global": {}})";
+            check(sigmfReplaceAnnotations(meta, "wvt detect", {a1}, removed, werr) && guessMeta(meta).annotations.size() == 1,
+                  "a file without annotations gets them");
+            check(sigmfMetaPath("/a/b.sigmf-data") == "/a/b.sigmf-meta" && sigmfMetaPath("b.sigmf-meta") == "b.sigmf-meta" &&
+                      sigmfMetaPath("b.cf32").empty(),
+                  "sigmfMetaPath");
         }
         g = guess(R"({"global": {"core:sample_rate": "fast"}, "captures": []})");
         check(!g.haveRate && !g.haveFc && g.source.rfind("SigMF metadata", 0) == 0, "SigMF: a string rate and no captures give no values");

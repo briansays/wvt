@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 
 namespace {
@@ -441,4 +442,26 @@ void detectImage(const DetectGrid& g, DetectRes& d) {
             for (int yy = 0; yy < d.imgH; ++yy) d.img[(size_t)(d.imgH - 1 - yy) * d.imgW + x] = (float)dB(mx[yy]);
         }
     }, 8);
+}
+
+// --------------------------------------------------------------------------
+// SigMF annotations
+// --------------------------------------------------------------------------
+std::vector<SigmfAnnotation> detectAnnotations(const std::vector<Detection>& sig, double fs) {
+    std::vector<SigmfAnnotation> out;
+    out.reserve(sig.size());
+    for (size_t i = 0; i < sig.size(); ++i) {
+        const Detection& d = sig[i];
+        SigmfAnnotation a;
+        a.start = std::max<int64_t>(0, std::llround(d.t0 * fs));
+        a.count = std::max<int64_t>(1, std::llround(d.t1 * fs) - a.start);
+        a.fLo = d.fLo;
+        a.fHi = d.fHi;
+        a.label = "signal " + std::to_string(i + 1);
+        char c[160];
+        snprintf(c, sizeof c, "center %.6f MHz, power %.1f dBFS, SNR %.1f dB", d.fCenter / 1e6, d.powerDb, d.snrDb);
+        a.comment = c;
+        out.push_back(std::move(a));
+    }
+    return out;
 }
