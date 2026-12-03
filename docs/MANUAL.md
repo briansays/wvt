@@ -728,7 +728,8 @@ order:
 4. The file extension, for example `.cu8`, `.cs8`, `.cs16`, `.cf32`, `.cfile` or `.raw`.
 
 From SigMF, wvt reads `core:datatype` from `global`. It reads `core:sample_rate`,
-`core:frequency` and `core:datetime` from `global` or from the first capture.
+`core:frequency` and `core:datetime` from `global` or from the first capture. It also reads the
+annotations (refer to [SigMF annotations](#sigmf-annotations)).
 
 - The datatype must be a complex type in the table above (`_le` or `_be`).
 - wvt does not open a SigMF file with a different datatype (for example `ri16_le`, real
@@ -808,6 +809,21 @@ To start with the filter on, use `--chan OFFSET:BW`, for example `--chan 300k:15
 a time range, use `--view T0:T1`, for example `--view 0.5:0.52`.
 
 Each time plot has options. To see them, click its ⚙ button, or right-click the plot.
+
+#### SigMF annotations
+
+wvt shows the annotations of a SigMF recording on the waterfall:
+
+- An annotation with `core:freq_lower_edge` and `core:freq_upper_edge` is an orange box over that
+  band and time. Its `core:label` is in the box when the box is large enough.
+- An annotation without the two band edges is a band across the plot for its time.
+- An annotation without `core:sample_count` is a line at its time.
+- Hold the mouse over one to see its label, time, band, `core:comment` and `core:generator`.
+
+**View → Annotations** shows or hides them, and shows the number in the file. A file session keeps
+the setting. wvt reads up to 1,000,000 annotations, and draws up to 2,000 in the view. It skips an
+annotation that has no whole `core:sample_start`. The gaps that wvt records and the pulses of the
+signal generator (`--gen-annotate`) are annotations too.
 
 #### Bookmarks and markers
 
@@ -3383,7 +3399,7 @@ A session file keeps these items:
 | The recording | Its path, the sample format, the header, I/Q swap, the sample rate, the center frequency and the segment |
 | The view | The time span, the frequency span and relative frequency |
 | The waterfall | The FFT size, the window, the overlap, the averages, the size limits, the dB range, Auto, the colormap and peak hold |
-| The layout | The panel sizes, the overview strip, and which time plots show and fit their Y axis |
+| The layout | The panel sizes, the overview strip, the annotations, and which time plots show and fit their Y axis |
 | The channel | On or off, the offset, the bandwidth, the taps, the decimation, and the AM, FM and PM settings and the squelch |
 | Markers and bookmarks | The time and frequency markers, the point markers (P1 and P2), and all the bookmarks |
 | The Analysis window | Open or closed, the open tab, the region, the channel filter switch, **Max samples**, and the settings of each tab. Not the results: wvt calculates them again |

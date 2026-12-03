@@ -39,6 +39,7 @@ struct Session {
     // The layout and the plots.
     double leftFrac = 0.45, specFrac = 0.25, plotH = 0;
     bool showOverview = true, showIQ = true, showAM = true, showFM = true, showPM = true;
+    bool showAnnotations = true;  // the SigMF annotations on the waterfall
     bool autoY[4] = {true, true, true, true};
 
     // The channel and the demodulators.

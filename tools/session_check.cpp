@@ -39,6 +39,7 @@ Session sample(const std::string& file) {
     s.f0 = 914.5e6;
     s.f1 = 915.7e6;
     s.relFreq = true;
+    s.showAnnotations = false;  // not the default, so the round trip tests it
     s.nfft = 4096;
     s.window = "Hann";
     s.overlapPct = 75;
@@ -93,7 +94,8 @@ bool same(const Session& a, const Session& b) {
               a.maxCols == b.maxCols && a.dbMin == b.dbMin && a.dbMax == b.dbMax && a.autoDb == b.autoDb &&
               a.colormap == b.colormap && a.showPeak == b.showPeak && a.leftFrac == b.leftFrac &&
               a.specFrac == b.specFrac && a.plotH == b.plotH && a.showOverview == b.showOverview && a.showIQ == b.showIQ &&
-              a.showAM == b.showAM && a.showFM == b.showFM && a.showPM == b.showPM && a.chanEnable == b.chanEnable &&
+              a.showAM == b.showAM && a.showFM == b.showFM && a.showPM == b.showPM &&
+              a.showAnnotations == b.showAnnotations && a.chanEnable == b.chanEnable &&
               a.chanOffset == b.chanOffset && a.chanBw == b.chanBw && a.taps == b.taps && a.decim == b.decim &&
               a.amMode == b.amMode && a.amSmooth == b.amSmooth && a.fmSmooth == b.fmSmooth && a.fmRelative == b.fmRelative &&
               a.pmMode == b.pmMode && a.pmSmooth == b.pmSmooth && a.pmDegrees == b.pmDegrees && a.squelch == b.squelch &&

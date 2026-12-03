@@ -1,9 +1,11 @@
 #pragma once
 #include <atomic>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 enum class SampleFormat : int { CF32 = 0, CI16, CI8, CU8, CF64, CI32, Count };
 
@@ -62,6 +64,15 @@ private:
     friend struct MapGuard;
 };
 
+// A SigMF annotation (issue #121): a time span of the recording, and as an
+// option a frequency band, with a label.
+struct SigmfAnnotation {
+    int64_t start = 0;   // core:sample_start
+    int64_t count = -1;  // core:sample_count; -1 = none (a point in time)
+    double fLo = NAN, fHi = NAN;  // core:freq_lower_edge / core:freq_upper_edge (Hz); NaN = none
+    std::string label, comment, generator;  // core:label, core:comment, core:generator
+};
+
 // Metadata inferred from a SigMF sidecar, gqrx-style filename, or extension.
 struct FileMetaGuess {
     std::string dataPath;  // file to actually open (e.g. .sigmf-meta -> .sigmf-data)
@@ -75,6 +86,11 @@ struct FileMetaGuess {
     double startTime = 0;  // SigMF core:datetime of the first capture (s since 1970, UTC); 0 = unknown
     std::string source;  // human-readable note of where the guess came from
     std::string badType;  // SigMF core:datatype that wvt cannot read (e.g. "ri16_le"); empty = none
+    // SigMF annotations, by core:sample_start; at most kMaxAnnotations (the
+    // rest are counted in annotationsDropped).
+    static constexpr size_t kMaxAnnotations = 1'000'000;
+    std::vector<SigmfAnnotation> annotations;
+    size_t annotationsDropped = 0;
 };
 FileMetaGuess guessMeta(const std::string& path);
 // False, with a message in `err`, if the file has a SigMF datatype that wvt
