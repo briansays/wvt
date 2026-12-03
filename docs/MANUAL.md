@@ -822,8 +822,9 @@ wvt shows the annotations of a SigMF recording on the waterfall:
 
 **View → Annotations** shows or hides them, and shows the number in the file. A file session keeps
 the setting. wvt reads up to 1,000,000 annotations, and draws up to 2,000 in the view. It skips an
-annotation that has no whole `core:sample_start`. The gaps that wvt records and the pulses of the
-signal generator (`--gen-annotate`) are annotations too.
+annotation that has no whole `core:sample_start`. The gaps that wvt records, the pulses of the
+signal generator (`--gen-annotate`) and the signals that the Detection tab saves (**Save as
+annotations**) are annotations too.
 
 #### Bookmarks and markers
 
@@ -1386,6 +1387,18 @@ show the signal in the file viewer. **Tune channel** (or a double-click on a row
 viewer's channel filter to the selected signal, with 20 % more than its bandwidth. **Add as
 bookmarks** adds a bookmark for the time of each signal. **Copy table** copies the list as CSV.
 
+**Save as annotations** writes the signals into the recording's `.sigmf-meta` as
+[SigMF annotations](#sigmf-annotations), after you confirm. The viewer then shows them on the
+waterfall, also when you open the recording again, and other SigMF tools can read them. Each one
+has the time and the band of the signal, the label `signal N`, a comment with the center, the power
+and the SNR, and `core:generator` `wvt detect`.
+
+- The signals that wvt saved before (`core:generator` `wvt detect`) are replaced. The other
+  annotations, and the other values in the file, stay.
+- wvt writes the file again, with its own layout (two levels indented). It writes a temporary
+  file, then renames it.
+- The button works only for a SigMF recording.
+
 When you click a signal, the view or the channel changes, and with them the region. The tab keeps
 the list. A line tells you that the list is for the region before. Click **Update** to find the
 signals in the new region.
@@ -1407,6 +1420,7 @@ Notes:
 | `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod` or `detect` |
 | `--analyze-out F` | With `--analyze`: do not open a window. Write the result to `F` as text, then stop. `-` writes it to the terminal |
 | `--analyze-opt K=V,...` | The settings of the tab. Refer to the table below |
+| `--analyze-annotate` | With `--analyze detect` and `--analyze-out`: also write the signals into the recording's `.sigmf-meta` as annotations, as **Save as annotations** does. A SigMF recording only |
 
 Without a window, the region is `--view`, or the full segment. `--chan` sets the channel filter.
 wvt does not replace a file that exists.
@@ -1446,6 +1460,7 @@ wvt cap.sigmf-meta --view 2:2.5 --chan 300k:150k --analyze measure --analyze-out
 wvt cap.sigmf-meta --analyze correlation --analyze-opt template=1.2:1.201,threshold=0.8 --analyze-out hits.csv
 wvt cap.sigmf-meta --analyze demod --analyze-opt mode=fsk,rate=9600 --analyze-out bits.txt
 wvt cap.sigmf-meta --analyze detect --analyze-opt nfft=4096,min-duration=5m --analyze-out signals.csv
+wvt cap.sigmf-meta --analyze detect --analyze-out - --analyze-annotate
 ```
 
 ### Plot snapshots
@@ -3034,7 +3049,7 @@ The chapter of each function has the full table of its options:
 | Logging | `-v`, `--log-dir`, `--no-log-file` | [Console output](#console-output) |
 | Configuration file | `--config`, `--write-config`, `--show-config` and related options | [Configuration file options](#configuration-file-options) |
 | File sessions | `--session-out F` | [Save a session](#save-a-session) |
-| Signal analysis | `--analyze`, `--analyze-out`, `--analyze-opt` | [Analysis on the command line](#analysis-on-the-command-line) |
+| Signal analysis | `--analyze`, `--analyze-out`, `--analyze-opt`, `--analyze-annotate` | [Analysis on the command line](#analysis-on-the-command-line) |
 
 #### Environment variables
 

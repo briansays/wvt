@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dsp/analysis.h"
+#include "io/iq_file.h"
 
 // The spectrogram: rows x nfft cells of the mean power in each bin (linear,
 // fftshifted: bin nfft / 2 is the center frequency), row-major.
@@ -78,3 +79,11 @@ void detectMeasure(const std::vector<DetectGroup>& groups, int nfft, const Detec
 
 // The grid max-pooled to at most 2048 x 1024 into d.img (dBFS in one bin).
 void detectImage(const DetectGrid& g, DetectRes& d);
+
+// The core:generator of the annotations that wvt writes for detected signals.
+inline constexpr const char* kDetectGenerator = "wvt detect";
+
+// The signals as SigMF annotations: their samples at the file's sample rate
+// fs (file time 0 is sample 0), their band, the label "signal N" (N from 1,
+// in time order) and a comment with the center, power and SNR.
+std::vector<SigmfAnnotation> detectAnnotations(const std::vector<Detection>& sig, double fs);

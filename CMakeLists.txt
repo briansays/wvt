@@ -147,6 +147,7 @@ add_executable(wvt
   src/app/app_measure.cpp
   src/dsp/analysis.cpp
   src/dsp/detect.cpp
+  src/io/sigmf_annotate.cpp
   src/app/app_analysis.cpp
   src/app/file_dialog.cpp
   ${FONT_CPP})
@@ -879,6 +880,7 @@ target_compile_options(iqgen PRIVATE ${WVT_WARNINGS})
 
 # Signal generator self-test (DSP and file output; no device needed)
 add_executable(siggen_check tools/siggen_check.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/io/recorder.cpp
+  src/io/sigmf_annotate.cpp
   src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/io/iq_file.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(siggen_check PRIVATE src)
 target_link_libraries(siggen_check PRIVATE imgui_implot Threads::Threads)
