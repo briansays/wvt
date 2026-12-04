@@ -49,7 +49,9 @@ versionOk() {
     [ "$2" = - ] || dpkg --compare-versions "$1" ge "$2"
 }
 
-# installedVersion PKG: the installed version, or nothing.
+# installedVersion PKG: the installed version, or nothing. It always
+# succeeds: dpkg-query fails for a package that it does not know, and with
+# pipefail that would end a caller that runs under set -e.
 installedVersion() {
-    dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' "$1" 2>/dev/null | awk '$1 == "ii" { print $2; exit }'
+    { dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' "$1" 2>/dev/null || true; } | awk '$1 == "ii" { print $2; exit }'
 }

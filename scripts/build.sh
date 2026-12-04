@@ -6,7 +6,9 @@
 # The build folder is build.<arch> at the top of the source tree (for
 # example build.arm64 or build.x86_64), or build.<arch>.<sanitizer> for a
 # sanitizer build. Run scripts/build.sh --help for the options.
-set -euo pipefail
+set -Eeuo pipefail
+# A command that fails without its own message: say where.
+trap 'echo "build.sh: line $LINENO: a command failed (exit $?)" >&2' ERR
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -243,7 +245,10 @@ offlineInstall() {
             inList "$g" "$want" || continue
             [ "$g" = zmq ] && continue
             have=""
-            for alt in ${pkg//|/ }; do have=$(installedVersion "$alt"); [ -n "$have" ] && break; done
+            for alt in ${pkg//|/ }; do
+                have=$(installedVersion "$alt")
+                if [ -n "$have" ]; then break; fi
+            done
             if [ -z "$have" ] || ! versionOk "$have" "$min"; then bad="$bad $pkg${have:+ ($have < $min)}"; fi
         done < <(manifestRows "$b/deps.manifest")
         [ -z "$bad" ] || die "still missing or too old after the install:$bad"

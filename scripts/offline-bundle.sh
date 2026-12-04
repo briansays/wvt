@@ -8,7 +8,9 @@
 #   scripts/build.sh --offline-install FOLDER
 #
 # Run scripts/offline-bundle.sh --help for the options.
-set -euo pipefail
+set -Eeuo pipefail
+# A command that fails without its own message: say where.
+trap 'echo "offline-bundle.sh: line $LINENO: a command failed (exit $?)" >&2' ERR
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=offline-common.sh
@@ -116,7 +118,7 @@ done < <(manifestRows "$manifest")
 # All their dependencies, down to the base system: the computer that builds
 # can have fewer packages than this one. Recommended packages are left out, as
 # build.sh --offline-install installs without them.
-echo "offline-bundle.sh: resolving the dependencies of$(echo "$top" | wc -w | tr -d ' ') packages"
+echo "offline-bundle.sh: resolving the dependencies of $(echo "$top" | wc -w | tr -d ' ') packages"
 # shellcheck disable=SC2086
 all=$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces \
           --no-enhances $top | grep -v '^[[:space:]<]' | sort -u)
