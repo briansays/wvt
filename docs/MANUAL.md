@@ -105,6 +105,79 @@ Do these steps in the top folder of the repository:
 The build puts the `wvt` program and the self-check programs in `build/`. To build for one CPU
 architecture with one command, use [the build script](#the-build-script).
 
+#### Build without network access
+
+On Debian and Ubuntu, you can build wvt on a computer that has no network access. First, on a
+computer that has network access, download the packages into a folder (a bundle). Then copy the
+folder and the source tree to the other computer, and build there:
+
+1. On a computer with network access, of the **same release and architecture** (for example
+   Ubuntu 24.04 on x86-64), make the bundle. It needs root or `sudo` for `apt-get update`:
+
+   ```sh
+   scripts/offline-bundle.sh -o wvt-offline           # or: --no-cuda, --no-devices ...
+   ```
+
+   Or make it in a container of that release, on any computer with Docker:
+
+   ```sh
+   docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 scripts/offline-bundle.sh -o wvt-offline
+   ```
+
+2. Copy the source tree and the `wvt-offline` folder to the computer without network access.
+3. On that computer, install the missing packages from the bundle and build:
+
+   ```sh
+   scripts/build.sh --offline-install wvt-offline --test
+   ```
+
+The bundle has these items:
+
+- The packages of `scripts/deps.manifest`, with all the packages that they need, down to the base
+  system. Thus a computer with only the base system can build. Packages that are only
+  recommended are not in the bundle.
+- The libzmq source, which CMake otherwise downloads (`src/zeromq-4.3.5.tar.gz`).
+- `bundle.info` (the release, the architecture and the groups), `packages.txt` (each package and
+  its version) and a copy of the manifest.
+
+`scripts/deps.manifest` lists each package, the minimum version that wvt is tested with, and its
+group:
+
+| Group | Packages | Leave out |
+|---|---|---|
+| `build` | The compiler, CMake 3.16 or later, X11, OpenGL, pkg-config, ALSA | Always in |
+| `protobuf` | libprotobuf 3.12 or later, with its `.proto` parser | `--no-protobuf` |
+| `zmq` | The libzmq source | `--no-zmq` |
+| `rtlsdr` | librtlsdr | `--no-rtlsdr` |
+| `uhd` | UHD and boost | `--no-uhd` |
+| `skiq` | libusb, glib and libtirpc (for the Sidekiq SDK) | `--no-skiq` |
+| `dialogs` | zenity | `--no-dialogs` |
+| `cuda` | The CUDA toolkit 12.0 or later (several GB) | `--no-cuda` |
+| `test` | Xvfb, for the self-checks that open a window | Only with `--test` |
+
+`offline-bundle.sh` takes the same `--no-` options (and `--no-devices` for `rtlsdr`, `uhd` and
+`skiq`). `build.sh --offline-install` takes them too. It also leaves out the package groups of
+the features that `--minimal` turns off, and installs the `test` group only with `--test`.
+
+`build.sh --offline-install` does these steps:
+
+1. It stops if the bundle is for a different release or architecture.
+2. It finds the packages of the groups that are not installed, or that are older than the
+   manifest's version.
+3. It installs them from the bundle with `apt-get`, as root (through `sudo` when you are not
+   root). It uses only the bundle as a package source, and does not change the system's sources.
+4. It checks the packages again, then puts the libzmq source in the build folder and builds.
+
+Notes:
+
+- The Signal Hound and Sidekiq SDKs are not in the bundle. Copy them into `third_party/` yourself.
+  Refer to [Signal Hound BB60](#signal-hound-bb60) and [Epiq Sidekiq](#epiq-sidekiq).
+- Ubuntu 22.04 has CUDA 11.5, which is too old: make its bundle with `--no-cuda`, and install
+  CUDA 12 from NVIDIA.
+- Fedora, Arch and macOS are not supported yet.
+- CI makes a bundle for Ubuntu 24.04 and 22.04 (without CUDA). Then it installs, builds and runs
+  the self-checks in a new container without network access (`docker run --network none`).
+
 ### First run
 
 #### Make a test recording
@@ -223,9 +296,11 @@ scripts/build.sh [options] [-- extra CMake arguments]
 | `-B`, `--build-dir DIR` | Use `DIR`, not `build.<arch>` |
 | `--toolchain FILE` | A CMake toolchain file. On Linux, a build for a different architecture needs one |
 | `--clean` | Delete the build folder first |
-| `--test` | Run the self-checks (`ctest`) after the build |
+| `--test` | Run the self-checks (`ctest`) after the build. On Linux without a display, `xvfb-run` runs them when it is installed, so that the checks that open a window also run |
+| `--offline-install DIR` | On Debian or Ubuntu without network access, install the missing packages from an offline bundle, then build. Refer to [Build without network access](#build-without-network-access) |
 | `-n`, `--dry-run` | Show the commands, but do not run them |
-| `--no-rtlsdr`, `--no-uhd`, `--no-bb`, `--no-skiq`, `--no-audio`, `--no-cuda`, `--no-metal`, `--no-protobuf` | Build without the feature (`WVT_WITH_...=OFF`) |
+| `--no-rtlsdr`, `--no-uhd`, `--no-bb`, `--no-skiq`, `--no-audio`, `--no-cuda`, `--no-metal`, `--no-protobuf`, `--no-zmq` | Build without the feature (`WVT_WITH_...=OFF`) |
+| `--no-dialogs` | Build without the native file dialogs (`WVT_WITH_NFD=OFF`) |
 | `--auto-protobuf` | Use libprotobuf only if it is found (`WVT_WITH_PROTOBUF=AUTO`). Without the option, the build stops if libprotobuf is missing |
 | `--with-rtlsdr`, `--with-uhd`, `--with-bb`, `--with-skiq`, `--with-audio`, `--with-cuda`, `--with-metal` | The feature must be in the build. The configure step stops if its library is missing (`WVT_WITH_...=ON`) |
 | `--no-gpu` | The same as `--no-cuda --no-metal` |

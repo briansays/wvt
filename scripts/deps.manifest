@@ -1,0 +1,66 @@
+# The packages that wvt needs, for the offline installer (issue #123).
+# scripts/offline-bundle.sh downloads them, with all of their dependencies,
+# on a Debian or Ubuntu computer that has network access.
+# scripts/build.sh --offline-install installs the missing ones from that
+# bundle, on a computer without network access, then builds.
+#
+# One package on each line:
+#
+#   GROUP  PACKAGE  MIN_VERSION  PURPOSE
+#
+# - GROUP: what the package is for. offline-bundle.sh and build.sh can leave
+#   out each group except build (refer to their --help).
+# - PACKAGE: the Debian package name. "a|b" takes the first one that the
+#   release has (package names change between releases).
+# - MIN_VERSION: the oldest version that wvt is tested with (a Debian
+#   version, compared with dpkg --compare-versions), or "-" for any version.
+# - PURPOSE: free text, to the end of the line.
+#
+# The source group is not a package: the libzmq release that CMake builds
+# with the draft API. Its URL and SHA-256 are WVT_ZMQ_URL and WVT_ZMQ_SHA256
+# in CMakeLists.txt; MIN_VERSION must equal WVT_ZMQ_VERSION.
+#
+# The Signal Hound and Sidekiq SDKs are not here: copy them into third_party/
+# yourself (refer to the manual).
+
+# The compiler, CMake, X11 and OpenGL: needed for each build.
+build     build-essential          -       the C and C++ compilers, make
+build     cmake                    3.16    the build (3.18 or later for CUDA)
+build     pkg-config               -       finds librtlsdr, UHD and libzmq
+build     libx11-dev               -       the window (X11)
+build     libgl1-mesa-dev          -       OpenGL
+build     libasound2t64|libasound2 -       audio playback (ALSA, loaded at run time)
+
+# .proto field names for the ZMQ Protobuf formats (WVT_WITH_PROTOBUF).
+protobuf  libprotobuf-dev          3.12    libprotobuf
+protobuf  libprotoc-dev            3.12    the .proto parser (compiler/importer.h)
+
+# libzmq with the draft API (WVT_WITH_ZMQ), built from source by CMake.
+zmq       source                   4.3.5   zeromq-4.3.5.tar.gz
+
+# RTL-SDR (WVT_WITH_RTLSDR).
+rtlsdr    librtlsdr-dev            -       librtlsdr
+
+# USRP (WVT_WITH_UHD). uhd.h needs boost, which libuhd-dev only recommends.
+uhd       libuhd-dev               -       UHD
+uhd       uhd-host                 -       uhd_find_devices, uhd_images_downloader
+uhd       libboost-dev             -       the boost headers that uhd.h includes
+uhd       libboost-system-dev      -       the boost_system library of the uhd pkg-config module
+
+# The libraries that the Sidekiq SDK links (WVT_WITH_SKIQ; the SDK itself is
+# not in the bundle).
+skiq      libusb-1.0-0-dev         -       libusb
+skiq      libglib2.0-dev           -       glib
+skiq      libtirpc-dev             -       libtirpc
+
+# The file dialogs on Linux (WVT_WITH_NFD): zenity, run by wvt.
+dialogs   zenity                   -       File > Open and the other file dialogs
+
+# NVIDIA GPUs (WVT_WITH_CUDA): the CUDA toolkit with cuFFT. Ubuntu 24.04 has
+# 12.0; Ubuntu 22.04 has 11.5, which is too old (use NVIDIA's packages there).
+cuda      nvidia-cuda-toolkit      12.0    nvcc, the CUDA runtime and cuFFT
+
+# The self-checks that need an X server (scripts/build.sh --test).
+test      xvfb                     -       an X server without a screen
+test      xauth                    -       xvfb-run
+test      libgl1-mesa-dri          -       OpenGL on Xvfb
