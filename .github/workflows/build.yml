@@ -203,6 +203,34 @@ jobs:
           ./build/wvt --list-devices
           if ./build/wvt --no-log-file --gpu on; then echo "--gpu on should fail without a GPU"; exit 1; fi
 
+  offline-install:
+    # The offline installer (issue #123): scripts/offline-bundle.sh makes the
+    # bundle in a container with network access; then a fresh container of the
+    # same release, without network (--network none), installs the packages
+    # from it with scripts/build.sh --offline-install, builds and runs the
+    # self-checks (under xvfb-run, from the bundle). Without CUDA: its toolkit
+    # is several GB.
+    name: Offline install (Ubuntu ${{ matrix.ubuntu }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["24.04", "22.04"]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Make the bundle (with network)
+        timeout-minutes: 25
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "ubuntu:${{ matrix.ubuntu }}" \
+            scripts/offline-bundle.sh --no-cuda -o /src/wvt-offline
+          cat wvt-offline/bundle.info
+      - name: Install, build and test (without network)
+        timeout-minutes: 25
+        run: |
+          docker run --rm --network none -v "$PWD:/src" -w /src "ubuntu:${{ matrix.ubuntu }}" \
+            scripts/build.sh --offline-install /src/wvt-offline --no-cuda --werror --test -B /tmp/build
+
   docker:
     # The Docker image and the Compose file (docker/): the build and the
     # self-checks in the image, then the image itself: a recording without a
