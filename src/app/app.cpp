@@ -118,6 +118,7 @@ App::~App() {
     anWorker_.reset();
     for (AnTex& t : anTex_) win_.destroyTexture(t.id);
     win_.destroyTexture(wfTex_);
+    win_.destroyTexture(avatarTex_);
 }
 
 bool App::workersBusy() const { return wfWorker_->busy() || dmWorker_->busy() || ovWorker_->busy(); }

@@ -22,6 +22,7 @@ These are compiled into wvt in every build (except where noted).
 | [miniaudio](https://miniaud.io) | 0.11.25 | Public Domain (Unlicense) or MIT-0 | © 2025 David Reid | `third_party/miniaudio` | Audio output |
 | [Native File Dialog](https://github.com/mlabbe/nativefiledialog) | commit 67345b8 (modified) | zlib | © Michael Labbe | `third_party/nativefiledialog` | File dialogs (`WVT_WITH_NFD`, ON by default) |
 | [stb_image_write](https://github.com/nothings/stb) | 1.16 | MIT or Public Domain | © 2017 Sean Barrett | `third_party/stb` | PNG snapshots |
+| [stb_image](https://github.com/nothings/stb) | 2.34 | MIT or Public Domain | © 2017 Sean Barrett | `third_party/stb` | Decoding the About window picture |
 
 Native File Dialog is modified. The changes are described in
 `third_party/nativefiledialog/WVT_PATCHES.md`, as the zlib license requires.
@@ -175,7 +176,7 @@ freely, subject to the following restrictions:
 
 ```
 
-### stb_image_write and the stb code in Dear ImGui
+### stb_image, stb_image_write and the stb code in Dear ImGui
 
 From the end of `third_party/stb/stb_image_write.h`:
 

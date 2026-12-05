@@ -3,6 +3,7 @@
 // (transmitting, recording, audio, an export). Also the keyboard help and
 // About windows.
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,23 @@
 #include "gpu/gpu.h"
 #include "app/platform_x11.h"
 #include "common/ui_util.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#endif
+#include "stb_image.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+extern const unsigned char g_embedded_avatar_png[];
+extern const size_t g_embedded_avatar_png_size;
 
 namespace {
 const ImVec4 kColRec(1.f, 0.32f, 0.32f, 1.f);
@@ -227,7 +245,30 @@ void App::drawHelpWindows() {
     if (aboutOpen_) {
         if (ImGui::Begin("About wvt###about", &aboutOpen_,
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted("wvt - IQ waveform viewer");
+            if (!avatarTried_) {  // decode once; without it the window just has no picture
+                avatarTried_ = true;
+                int w = 0, h = 0, n = 0;
+                if (unsigned char* px = stbi_load_from_memory(g_embedded_avatar_png, (int)g_embedded_avatar_png_size,
+                                                              &w, &h, &n, 4)) {
+                    avatarTex_ = win_.createTexture(w, h, (const uint32_t*)px);
+                    stbi_image_free(px);
+                }
+            }
+            if (avatarTex_) {
+                const float side = std::round(ImGui::GetTextLineHeightWithSpacing() * 4.f);
+                const ImVec2 p = ImGui::GetCursorScreenPos();  // rounded corners
+                ImGui::Dummy(ImVec2(side, side));
+                ImGui::GetWindowDrawList()->AddImageRounded(avatarTex_, p, ImVec2(p.x + side, p.y + side), ImVec2(0, 0),
+                                                            ImVec2(1, 1), IM_COL32_WHITE, side * 0.2f);
+                ImGui::SameLine(0, ImGui::GetStyle().ItemSpacing.x * 2);
+                ImGui::BeginGroup();
+                ImGui::Dummy(ImVec2(0, side * 0.5f - ImGui::GetTextLineHeightWithSpacing()));
+                ImGui::TextUnformatted("wvt - IQ waveform viewer");
+                ImGui::TextDisabled("github.com/briansays");
+                ImGui::EndGroup();
+            } else {
+                ImGui::TextUnformatted("wvt - IQ waveform viewer");
+            }
             ImGui::Separator();
             ImGui::Text("Version: %s", buildVersionTag());  // blank on a commit with no version tag
             ImGui::Text("Build: %s", buildGitHash());
