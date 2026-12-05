@@ -84,6 +84,15 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -DIN=${FONT_TTF} -DOUT=${FONT_CPP} -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
   DEPENDS ${FONT_TTF} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake)
 
+# The author's GitHub picture for the About window.
+set(AVATAR_PNG ${CMAKE_SOURCE_DIR}/assets/github-avatar.png)
+set(AVATAR_CPP ${CMAKE_BINARY_DIR}/embedded_avatar.cpp)
+add_custom_command(
+  OUTPUT ${AVATAR_CPP}
+  COMMAND ${CMAKE_COMMAND} -DIN=${AVATAR_PNG} -DOUT=${AVATAR_CPP} -DSYMBOL=g_embedded_avatar_png
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${AVATAR_PNG} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake)
+
 add_library(imgui_implot STATIC
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
@@ -150,7 +159,8 @@ add_executable(wvt
   src/io/sigmf_annotate.cpp
   src/app/app_analysis.cpp
   src/app/file_dialog.cpp
-  ${FONT_CPP})
+  ${FONT_CPP}
+  ${AVATAR_CPP})
 target_include_directories(wvt PRIVATE src third_party/stb ${PLATFORM_INCLUDES})
 target_link_libraries(wvt PRIVATE imgui_implot ${PLATFORM_LIBS} Threads::Threads)
 target_compile_options(wvt PRIVATE ${WVT_WARNINGS})

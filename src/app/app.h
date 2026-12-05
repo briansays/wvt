@@ -426,6 +426,8 @@ private:
     bool focusPath_ = false;  // File > Open: put the cursor in the path box
     bool quit_ = false;
     bool helpOpen_ = false, aboutOpen_ = false;
+    ImTextureID avatarTex_ = 0;  // the About window's picture, made when it first opens
+    bool avatarTried_ = false;
     bool showOverview_ = true;
 
     // --- live device mode ---
