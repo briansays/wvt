@@ -284,7 +284,9 @@ function(wvt_copy_dll dll)
 endfunction()
 
 if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
-  if(PKG_CONFIG_FOUND)
+  # Not pkg-config on Windows (vcpkg has it): it gives no DLL path, and the
+  # branch below finds rtlsdr.dll and libusb-1.0.dll for the install.
+  if(PKG_CONFIG_FOUND AND NOT WIN32)
     pkg_check_modules(RTLSDR IMPORTED_TARGET librtlsdr)
   endif()
   if(RTLSDR_FOUND)
@@ -1350,8 +1352,10 @@ if(WIN32)
   endif()
   # The Microsoft C++ runtime (MSVC): vcruntime140.dll, msvcp140.dll and the
   # others, so that wvt starts on a computer without the Visual C++ Redistributable.
+  # Not the Universal C runtime (ucrtbase.dll, api-ms-win-*.dll): Windows 10
+  # and later have it.
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${_wvt_bin_dir})
-  set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
+  set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
   include(InstallRequiredSystemLibraries)
 
   set(CPACK_GENERATOR ZIP)

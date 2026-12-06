@@ -193,6 +193,19 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$b/wvt.exe" --no-log-file "$env:RUNNER_TEMP/t.sigmf-meta" --chan 300k:150k --audio nfm --audio-out "$env:RUNNER_TEMP/t.wav" --segment 0.5:1.5
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: The ZIP package starts by itself
+        # Extract it to a new folder and start wvt.exe from there, so a DLL
+        # that the package does not have makes the job fail (0xc0000135).
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem build.windows/wvt-*-windows-x64.zip | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'zip'
+          Expand-Archive $zip.FullName -DestinationPath $dest
+          $exe = Get-ChildItem -Recurse $dest -Filter wvt.exe | Select-Object -First 1
+          & $exe.FullName --no-log-file --help | Out-Null
+          if ($LASTEXITCODE) { Write-Error "wvt.exe from the ZIP: exit code $LASTEXITCODE"; exit 1 }
+          & $exe.FullName --no-log-file --list-devices
+          if ($LASTEXITCODE) { Write-Error "wvt.exe --list-devices from the ZIP: exit code $LASTEXITCODE"; exit 1 }
       - name: Keep the ZIP package
         uses: actions/upload-artifact@v4
         with:
