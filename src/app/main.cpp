@@ -761,7 +761,7 @@ int main(int argc, char** argv) {
     cli.add(nullptr, "--geometry", "WxH", "initial window size (default 1600x950)", [&](const char* v) {
         const std::string s = v;
         const size_t x = s.find('x');
-        long long w, h;
+        long long w = 0, h = 0;
         if (x == std::string::npos) return bad("--geometry wants WxH, e.g. 1600x950");
         if (!whole("--geometry width", s.substr(0, x).c_str(), 100, 16384, w) ||
             !whole("--geometry height", s.substr(x + 1).c_str(), 100, 16384, h))
