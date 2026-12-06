@@ -202,6 +202,14 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'zip'
           Expand-Archive $zip.FullName -DestinationPath $dest
           $exe = Get-ChildItem -Recurse $dest -Filter wvt.exe | Select-Object -First 1
+          # The runner has Visual Studio, so a DLL for the debug C runtime starts
+          # here but not on a usual computer. No file of the package may need one.
+          $debugRuntime = 'ucrtbased.dll', 'vcruntime140d.dll', 'vcruntime140_1d.dll', 'msvcp140d.dll'
+          $bad = Get-ChildItem -Recurse $dest -Include *.dll, *.exe | Where-Object {
+            $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($_.FullName)).ToLowerInvariant()
+            $debugRuntime | Where-Object { $text.Contains($_) }
+          }
+          if ($bad) { Write-Error "files that need the debug C runtime: $($bad.Name -join ', ')"; exit 1 }
           & $exe.FullName --no-log-file --help | Out-Null
           if ($LASTEXITCODE) { Write-Error "wvt.exe from the ZIP: exit code $LASTEXITCODE"; exit 1 }
           & $exe.FullName --no-log-file --list-devices

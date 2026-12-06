@@ -297,9 +297,18 @@ if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
     # librtlsdr build (include/rtl-sdr.h, lib/rtlsdr.lib, bin/rtlsdr.dll) with
     # -DRTLSDR_DIR=... or $RTLSDR_DIR, or install it with vcpkg.
     set(RTLSDR_DIR "" CACHE PATH "librtlsdr folder on Windows (with include/, lib/ and bin/)")
-    find_path(RTLSDR_INCLUDE_DIR rtl-sdr.h HINTS "${RTLSDR_DIR}" "$ENV{RTLSDR_DIR}" PATH_SUFFIXES include)
-    find_library(RTLSDR_LIBRARY NAMES rtlsdr librtlsdr HINTS "${RTLSDR_DIR}" "$ENV{RTLSDR_DIR}"
-      PATH_SUFFIXES lib x64)
+    # vcpkg: its release folder first. With a multi-config generator (Visual
+    # Studio) the vcpkg toolchain puts its debug/ folders first in the search
+    # path, and the debug rtlsdr.dll needs the debug C runtime (ucrtbased.dll),
+    # which only computers with Visual Studio have.
+    set(_rtl_hints "${RTLSDR_DIR}" "$ENV{RTLSDR_DIR}")
+    if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+      list(APPEND _rtl_hints "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    endif()
+    find_path(RTLSDR_INCLUDE_DIR rtl-sdr.h HINTS ${_rtl_hints} PATH_SUFFIXES include NO_DEFAULT_PATH)
+    find_path(RTLSDR_INCLUDE_DIR rtl-sdr.h PATH_SUFFIXES include)
+    find_library(RTLSDR_LIBRARY NAMES rtlsdr librtlsdr HINTS ${_rtl_hints} PATH_SUFFIXES lib x64 NO_DEFAULT_PATH)
+    find_library(RTLSDR_LIBRARY NAMES rtlsdr librtlsdr PATH_SUFFIXES lib x64)
     if(RTLSDR_INCLUDE_DIR AND RTLSDR_LIBRARY)
       add_library(wvt_rtlsdr INTERFACE IMPORTED)
       target_include_directories(wvt_rtlsdr INTERFACE "${RTLSDR_INCLUDE_DIR}")
