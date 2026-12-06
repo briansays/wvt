@@ -12,7 +12,12 @@
 #include <vector>
 
 // printf format checks with GCC and Clang; MSVC has no such attribute.
-#if defined(__GNUC__) || defined(__clang__)
+// MinGW-w64: "printf" means the rules of the Microsoft C library (no %zu).
+// The MinGW C++ library uses its own printf (__USE_MINGW_ANSI_STDIO), which
+// has the GNU rules, so check with those.
+#if defined(__MINGW32__)
+#define WVT_PRINTF(fmt, args) __attribute__((format(gnu_printf, fmt, args)))
+#elif defined(__GNUC__) || defined(__clang__)
 #define WVT_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
 #else
 #define WVT_PRINTF(fmt, args)

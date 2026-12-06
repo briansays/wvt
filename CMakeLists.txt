@@ -46,10 +46,13 @@ endif()
 option(WVT_WERROR "Treat compiler warnings in wvt's own code as errors" OFF)
 if(MSVC)
   # /W4 is about the same as -Wall -Wextra. C4100 is -Wunused-parameter.
-  # C4244 and C4267 (narrowing conversions) are not errors yet: the code was
-  # written for GCC and Clang, which do not warn about them with -Wall -Wextra
-  # (docs/design/windows-port-plan.md, Phase 2).
-  set(WVT_WARNINGS /W4 /wd4100 /wd4244 /wd4267)
+  # These warnings are off, because GCC and Clang do not give them with
+  # -Wall -Wextra, and the code was written for GCC and Clang
+  # (docs/design/windows-port-plan.md, Phase 2):
+  #   C4244, C4267  narrowing conversions (-Wconversion)
+  #   C4456, C4457, C4458  a name hides another name (-Wshadow)
+  #   C4127  a conditional expression is constant
+  set(WVT_WARNINGS /W4 /wd4100 /wd4244 /wd4267 /wd4456 /wd4457 /wd4458 /wd4127)
   if(WVT_WERROR)
     list(APPEND WVT_WARNINGS /WX)
   endif()
@@ -285,7 +288,7 @@ if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
     pkg_check_modules(RTLSDR IMPORTED_TARGET librtlsdr)
   endif()
   if(RTLSDR_FOUND)
-    add_library(wvt_rtlsdr INTERFACE)
+    add_library(wvt_rtlsdr INTERFACE IMPORTED)
     target_link_libraries(wvt_rtlsdr INTERFACE PkgConfig::RTLSDR)
   elseif(WIN32)
     # Windows has no pkg-config file for librtlsdr. Give the folder of a
@@ -296,7 +299,7 @@ if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
     find_library(RTLSDR_LIBRARY NAMES rtlsdr librtlsdr HINTS "${RTLSDR_DIR}" "$ENV{RTLSDR_DIR}"
       PATH_SUFFIXES lib x64)
     if(RTLSDR_INCLUDE_DIR AND RTLSDR_LIBRARY)
-      add_library(wvt_rtlsdr INTERFACE)
+      add_library(wvt_rtlsdr INTERFACE IMPORTED)
       target_include_directories(wvt_rtlsdr INTERFACE "${RTLSDR_INCLUDE_DIR}")
       target_link_libraries(wvt_rtlsdr INTERFACE "${RTLSDR_LIBRARY}")
       get_filename_component(_rtl_root "${RTLSDR_LIBRARY}" DIRECTORY)
@@ -320,6 +323,7 @@ if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
     include(CheckSymbolExists)
     # Link through the imported target: raw LDFLAGS end up before the test
     # object on the link line, and the linker then drops the library.
+    # wvt_rtlsdr is an IMPORTED target: check_symbol_exists links only imported targets.
     set(CMAKE_REQUIRED_LIBRARIES wvt_rtlsdr)
     check_symbol_exists(rtlsdr_set_bias_tee "rtl-sdr.h" WVT_RTLSDR_HAS_BIAS_TEE)
     unset(CMAKE_REQUIRED_LIBRARIES)
@@ -1313,16 +1317,18 @@ endforeach()
 if(WIN32)
   set(_wvt_bin_dir .)
   set(_wvt_doc_dir .)
+  set(_wvt_examples_dir examples)
 else()
   include(GNUInstallDirs)
   set(_wvt_bin_dir ${CMAKE_INSTALL_BINDIR})
   set(_wvt_doc_dir ${CMAKE_INSTALL_DOCDIR})
+  set(_wvt_examples_dir ${CMAKE_INSTALL_DOCDIR}/examples)
 endif()
 install(TARGETS wvt iqgen RUNTIME DESTINATION ${_wvt_bin_dir})
 install(FILES README.md LICENSE docs/MANUAL.md DESTINATION ${_wvt_doc_dir})
 install(FILES config/README.md config/wvt.conf.example config/protobuf_iq.proto config/zmq_example_header.ini
   config/zmq_gnuradio_sub_cf32.ini config/zmq_protobuf_iq.ini config/zmq_raw_pull_ci16.ini config/zmq_wvt_ci16.ini
-  DESTINATION ${_wvt_doc_dir}/examples)
+  DESTINATION ${_wvt_examples_dir})
 if(WIN32)
   # The DLLs that the SDR libraries need (wvt_copy_dll), and the DLLs of
   # imported targets (vcpkg packages: protobuf, abseil, libzmq).

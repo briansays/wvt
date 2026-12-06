@@ -38,6 +38,10 @@
 
 namespace {
 
+// IDC_* and IDI_* are narrow resource names when UNICODE is not defined (wvt
+// does not define it). The wide functions need the same number as LPCWSTR.
+inline LPCWSTR sysRes(LPCSTR id) { return MAKEINTRESOURCEW((WORD)(ULONG_PTR)id); }
+
 const wchar_t* kClassName = L"wvt_window";
 
 // The key of a WM_KEYDOWN / WM_KEYUP message. The left and right modifier
@@ -180,17 +184,17 @@ struct PlatformWindow::Impl {
 
     void updateCursor() {
         const ImGuiMouseCursor c = ImGui::GetIO().MouseDrawCursor ? ImGuiMouseCursor_None : ImGui::GetMouseCursor();
-        LPCWSTR id = IDC_ARROW;
+        LPCWSTR id = sysRes(IDC_ARROW);
         switch (c) {
             case ImGuiMouseCursor_None: SetCursor(nullptr); return;
-            case ImGuiMouseCursor_TextInput: id = IDC_IBEAM; break;
-            case ImGuiMouseCursor_ResizeAll: id = IDC_SIZEALL; break;
-            case ImGuiMouseCursor_ResizeEW: id = IDC_SIZEWE; break;
-            case ImGuiMouseCursor_ResizeNS: id = IDC_SIZENS; break;
-            case ImGuiMouseCursor_ResizeNESW: id = IDC_SIZENESW; break;
-            case ImGuiMouseCursor_ResizeNWSE: id = IDC_SIZENWSE; break;
-            case ImGuiMouseCursor_Hand: id = IDC_HAND; break;
-            case ImGuiMouseCursor_NotAllowed: id = IDC_NO; break;
+            case ImGuiMouseCursor_TextInput: id = sysRes(IDC_IBEAM); break;
+            case ImGuiMouseCursor_ResizeAll: id = sysRes(IDC_SIZEALL); break;
+            case ImGuiMouseCursor_ResizeEW: id = sysRes(IDC_SIZEWE); break;
+            case ImGuiMouseCursor_ResizeNS: id = sysRes(IDC_SIZENS); break;
+            case ImGuiMouseCursor_ResizeNESW: id = sysRes(IDC_SIZENESW); break;
+            case ImGuiMouseCursor_ResizeNWSE: id = sysRes(IDC_SIZENWSE); break;
+            case ImGuiMouseCursor_Hand: id = sysRes(IDC_HAND); break;
+            case ImGuiMouseCursor_NotAllowed: id = sysRes(IDC_NO); break;
             default: break;
         }
         SetCursor(LoadCursorW(nullptr, id));
@@ -224,16 +228,16 @@ struct PlatformWindow::Impl {
     }
 
     void setClipboard(const char* s) {
-        const std::wstring w = os::widen(toCrLf(s ? s : ""));
+        const std::wstring wide = os::widen(toCrLf(s ? s : ""));
         if (!openClipboard(hwnd)) {
             LOG_WARN("win32", "could not open the clipboard");
             return;
         }
         EmptyClipboard();
-        const size_t bytes = (w.size() + 1) * sizeof(wchar_t);
+        const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
         if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
             if (void* p = GlobalLock(mem)) {
-                memcpy(p, w.c_str(), bytes);
+                memcpy(p, wide.c_str(), bytes);
                 GlobalUnlock(mem);
                 if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);  // else Windows owns it
             } else {
@@ -402,8 +406,8 @@ bool PlatformWindow::create(const char* title, int w, int h, bool forceSoftware,
         wc.lpfnWndProc = Impl::wndProc;
         wc.hInstance = inst;
         wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));  // src/app/wvt.rc
-        if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, sysRes(IDI_APPLICATION));
+        wc.hCursor = LoadCursorW(nullptr, sysRes(IDC_ARROW));
         wc.lpszClassName = kClassName;
         if (!RegisterClassExW(&wc)) {
             err = "RegisterClassEx failed (error " + std::to_string(GetLastError()) + ")";

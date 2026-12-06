@@ -158,8 +158,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - name: Keep the vcpkg packages between runs
-        uses: actions/cache@v4
+      # The vcpkg packages take about 20 minutes to build. Restore and save
+      # them in two steps: actions/cache saves only after a job that passes,
+      # and the packages are good also when a later step fails.
+      - name: Restore the vcpkg packages
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/vcpkg-cache
           key: vcpkg-${{ hashFiles('vcpkg.json') }}
@@ -171,6 +175,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
           scripts/build.ps1 -Werror -BbSim -NoCuda -Test -Package
+      - name: Save the vcpkg packages
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-${{ hashFiles('vcpkg.json') }}
       - name: Command line
         shell: pwsh
         run: |
@@ -209,7 +219,8 @@ jobs:
           -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_BB=OFF -DWVT_WITH_CUDA=OFF -DWVT_WITH_ZMQ=OFF
           -DWVT_WITH_PROTOBUF=OFF
       - name: Build
-        run: cmake --build build.mingw -j "$(nproc)"
+        # -k: continue after an error, so one run shows the errors of all the files.
+        run: cmake --build build.mingw -j "$(nproc)" -- -k
 
   clang-tidy:
     name: clang-tidy (bugprone, cert, concurrency, performance)
