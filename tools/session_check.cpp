@@ -2,7 +2,6 @@
 // the same state, the recording is found when its folder moves, session
 // files are told apart from recordings and SigMF metadata, an existing file
 // is kept unless replacing is asked for, and bad values are refused.
-#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +11,7 @@
 #include <vector>
 
 #include "io/session.h"
+#include "common/os.h"
 
 namespace {
 int failures = 0;
@@ -111,14 +111,13 @@ bool same(const Session& a, const Session& b) {
 }  // namespace
 
 int main() {
-    char tmpl[] = "/tmp/wvt_session_check_XXXXXX";
-    if (!mkdtemp(tmpl)) {
-        perror("mkdtemp");
+    const std::string dir = os::makeTempDir("wvt_session_check_");
+    if (dir.empty()) {
+        perror("makeTempDir");
         return 1;
     }
-    const std::string dir = tmpl;
     const std::string rec = dir + "/caps/rec_915MHz.cs16";
-    (void)!system(("mkdir -p " + dir + "/caps").c_str());
+    os::makeDir(dir + "/caps");
     write(rec, std::string(4096, '\x01'));
 
     printf("names\n");
@@ -160,7 +159,7 @@ int main() {
 
     printf("moved folder\n");
     const std::string moved = dir + "/moved";
-    (void)!system(("mv " + dir + "/caps " + moved).c_str());
+    os::replaceFile(dir + "/caps", moved);
     check(loadSession(moved + "/rec.wvtsession.json", r, err) && sessionRecording(r) == moved + "/rec_915MHz.cs16",
           "the recording is found beside the moved session: " + sessionRecording(r));
 
@@ -181,7 +180,7 @@ int main() {
               r.points && !r.pt[0].set(),
           "a point marker on an unknown plot is not set");
 
-    (void)!system(("rm -rf " + dir).c_str());
+    os::removeTree(dir);
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }

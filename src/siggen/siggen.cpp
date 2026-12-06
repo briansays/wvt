@@ -9,6 +9,7 @@
 #include "dsp/dsp.h"
 #include "common/json.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "io/recorder.h"
 #include "common/ui_util.h"
 
@@ -60,7 +61,7 @@ std::string lower(const char* s) {
     return o;
 }
 
-std::string baseName(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
+std::string baseName(const std::string& path) { return os::baseName(path); }
 
 double playFileRate(const WaveformParams& p) { return p.playRate > 0 ? p.playRate : p.rate; }
 
@@ -143,14 +144,14 @@ ChainItem makeChainItem(const std::string& path, const WaveformParams& p, std::s
 
 namespace {
 std::string dirOf(const std::string& path) {
-    const size_t k = path.find_last_of('/');
-    return k == std::string::npos ? "." : path.substr(0, k);
+    const std::string d = os::dirPart(path);
+    return d.empty() ? "." : d;
 }
 }  // namespace
 
 bool saveChain(const std::string& path, const WaveformParams& p, std::string& err) {
     const std::string full = expandHome(path);
-    const std::string dir = dirOf(full) + "/";
+    const std::string dir = os::joinPath(dirOf(full), "");
     std::string j = "{\n  \"wvt_chain\": 1,\n";
     j += "  \"sample_rate\": " + jsonNumber(p.rate) + ",\n";
     j += "  \"center_freq\": " + jsonNumber(p.fc) + ",\n";
@@ -161,6 +162,8 @@ bool saveChain(const std::string& path, const WaveformParams& p, std::string& er
         const ChainItem& c = p.chain[i];
         std::string f = c.path;
         if (f.rfind(dir, 0) == 0) f = f.substr(dir.size());  // beside the chain file, or below it
+        // A relative path keeps '/' as the separator, so the chain file opens on all systems.
+        if (os::kSep != '/' && !os::isAbsolute(f)) std::replace(f.begin(), f.end(), os::kSep, '/');
         std::string fmt = formatName(c.fp.fmt);
         fmt = fmt.substr(0, fmt.find(' ')) + (c.fp.bigEndian ? "_be" : "_le");
         j += std::string(i ? "," : "") + "\n    {\"path\": " + jsonQuote(f) + ", \"datatype\": \"" + fmt + "\"";
@@ -171,7 +174,7 @@ bool saveChain(const std::string& path, const WaveformParams& p, std::string& er
              ", \"repeats\": " + std::to_string(c.repeats) + ", \"gap_after_s\": " + jsonNumber(c.gapAfter) + "}";
     }
     j += "\n  ]\n}\n";
-    FILE* f = fopen(full.c_str(), "wb");
+    FILE* f = os::openFile(full, "wb");
     if (!f) {
         err = "can't write " + full + ": " + errnoText(errno);
         return false;
@@ -186,7 +189,7 @@ bool saveChain(const std::string& path, const WaveformParams& p, std::string& er
 
 bool loadChain(const std::string& path, WaveformParams& p, std::string& err) {
     const std::string full = expandHome(path);
-    FILE* f = fopen(full.c_str(), "rb");
+    FILE* f = os::openFile(full, "rb");
     if (!f) {
         err = "can't open " + full + ": " + errnoText(errno);
         return false;
@@ -223,7 +226,7 @@ bool loadChain(const std::string& path, WaveformParams& p, std::string& err) {
             err = full + ": an item has no path";
             return false;
         }
-        if (c.path[0] != '/' && c.path[0] != '~') c.path = dirOf(full) + "/" + c.path;
+        if (!os::isAbsolute(c.path) && c.path[0] != '~') c.path = os::joinPath(dirOf(full), c.path);
         c.path = expandHome(c.path);
         bool be = false;
         if (!parseFormatName(it.string("datatype", "cf32_le"), c.fp.fmt, be)) {

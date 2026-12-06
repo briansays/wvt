@@ -12,7 +12,6 @@
 // only; --require-gpu (or WVT_REQUIRE_GPU=1) makes that a failure, for a
 // computer that has a GPU. Use a larger --samples (e.g. 1G) to time wide views past the
 // CPU budget; smaller files clip them.
-#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -24,6 +23,7 @@
 #include <vector>
 
 #include "dsp/dsp.h"
+#include "common/os.h"
 #include "dsp/analysis.h"
 #include "dsp/engine.h"
 #include "gpu/gpu.h"
@@ -302,7 +302,7 @@ void testSpectrogram(const std::string& dir) {
             compareJob("ci16 past the end", j, win8k);
         }
         file.reset();
-        unlink(path.c_str());
+        os::removeFile(path);
     }
 
     // Rows longer than one GPU chunk (8 M samples) are summed in pieces.
@@ -350,9 +350,9 @@ void testSpectrogram(const std::string& dir) {
         check(gpuSpectrogram(j, lin.data(), [] { return true; }) == GpuStatus::Cancelled, "cancel stops the GPU job");
 
         // A forced failure: the CPU takes over, and the path waits before it tries again.
-        setenv("WVT_GPU_FORCE_FAIL", "1", 1);
+        os::setEnv("WVT_GPU_FORCE_FAIL", "1");
         auto f = computeWaterfall(r, never);
-        unsetenv("WVT_GPU_FORCE_FAIL");
+        os::unsetEnv("WVT_GPU_FORCE_FAIL");
         // The details go in the message, so that a failure says what differed.
         size_t diff = 0;
         if (f && f->db.size() == c->db.size())
@@ -368,7 +368,7 @@ void testSpectrogram(const std::string& dir) {
         gpuInit(GpuMode::Auto, -1, e2);
         check(gpuSpectrogramUsable(), "gpuInit turns the path on again");
         file.reset();
-        unlink(path.c_str());
+        os::removeFile(path);
     }
 }
 
@@ -451,9 +451,9 @@ void testLive() {
     std::vector<float> pw(2048);
     FormatParams fp;
     fp.fmt = SampleFormat::CI16;
-    setenv("WVT_GPU_FORCE_FAIL", "1", 1);
+    os::setEnv("WVT_GPU_FORCE_FAIL", "1");
     const GpuStatus st = live.run(raw.data(), fp, 2048, 1, win.data(), pw.data());
-    unsetenv("WVT_GPU_FORCE_FAIL");
+    os::unsetEnv("WVT_GPU_FORCE_FAIL");
     check(st == GpuStatus::Failed && !gpuLiveUsable() && gpuSpectrogramUsable(),
           "a live failure turns off only the live path");
     check(gpuFallbackNotes().find("live spectrum") != std::string::npos, "the failure is in the fallback notes");
@@ -461,15 +461,15 @@ void testLive() {
     check(gpuLiveUsable(), "1 s after the first failure the live path tries the GPU again");
     check(live.run(raw.data(), fp, 2048, 1, win.data(), pw.data()) == GpuStatus::Ok && gpuFallbackNotes().empty(),
           "a success after the retry clears the failure");
-    setenv("WVT_GPU_FORCE_FAIL", "1", 1);
+    os::setEnv("WVT_GPU_FORCE_FAIL", "1");
     live.run(raw.data(), fp, 2048, 1, win.data(), pw.data());
-    unsetenv("WVT_GPU_FORCE_FAIL");
+    os::unsetEnv("WVT_GPU_FORCE_FAIL");
     gpuSetEnabled(false);
     gpuSetEnabled(true);
     check(gpuLiveUsable(), "switching the GPU on again turns the live path on at once");
-    setenv("WVT_GPU_FORCE_FAIL", "1", 1);
+    os::setEnv("WVT_GPU_FORCE_FAIL", "1");
     live.run(raw.data(), fp, 2048, 1, win.data(), pw.data());
-    unsetenv("WVT_GPU_FORCE_FAIL");
+    os::unsetEnv("WVT_GPU_FORCE_FAIL");
     std::string err;
     gpuInit(GpuMode::Auto, -1, err);
     check(gpuLiveUsable(), "gpuInit turns the live path on again");
@@ -559,16 +559,16 @@ void testChannel(const std::string& dir) {
     std::vector<cf> y(j.outLen);
     check(gpuChannelize(j, reinterpret_cast<float*>(y.data()), [] { return true; }) == GpuStatus::Cancelled,
           "cancel stops the GPU job");
-    setenv("WVT_GPU_FORCE_FAIL", "1", 1);
+    os::setEnv("WVT_GPU_FORCE_FAIL", "1");
     const GpuStatus st = gpuChannelize(j, reinterpret_cast<float*>(y.data()), never);
-    unsetenv("WVT_GPU_FORCE_FAIL");
+    os::unsetEnv("WVT_GPU_FORCE_FAIL");
     check(st == GpuStatus::Failed && !gpuChannelUsable() && gpuSpectrogramUsable() && gpuLiveUsable(),
           "a channel filter failure turns off only that path");
     std::string err;
     gpuInit(GpuMode::Auto, -1, err);
     check(gpuChannelUsable(), "gpuInit turns the path on again");
     file.reset();
-    unlink(path.c_str());
+    os::removeFile(path);
 }
 
 // --- Analysis FFTs (issue #111) --------------------------------------------------
@@ -693,16 +693,16 @@ void testAnalysisFft(const std::string& dir) {
     snprintf(b, sizeof b, "cyclostationary: the GPU profile is within %.4f dB of the CPU", worst);
     check(rc && rg && !rc->cyclo.profileDb.empty() && worst < 0.01, b);
     // A forced failure: the CPU does the job, and only this path waits.
-    setenv("WVT_GPU_FORCE_FAIL", "1", 1);
+    os::setEnv("WVT_GPU_FORCE_FAIL", "1");
     auto rf = analyze(q);
-    unsetenv("WVT_GPU_FORCE_FAIL");
+    os::unsetEnv("WVT_GPU_FORCE_FAIL");
     check(rf && !rf->gpu && rf->cyclo.profileDb == rc->cyclo.profileDb && !gpuFftUsable() && gpuChannelUsable(),
           "a GPU FFT failure: the CPU result, and only that path waits");
     gpuInit(GpuMode::Auto, -1, err);
     check(gpuFftUsable(), "gpuInit turns the path on again");
     gpuSetLimitsForTest(nullptr);
     file.reset();
-    unlink(path.c_str());
+    os::removeFile(path);
 }
 
 // --- File waterfall ---------------------------------------------------------
@@ -903,12 +903,11 @@ int main(int argc, char** argv) {
     }
     std::string tmp;
     if (dir.empty()) {
-        char tmpl[] = "/tmp/wvt_gpu_check_XXXXXX";
-        if (!mkdtemp(tmpl)) {
-            perror("mkdtemp");
+        dir = tmp = os::makeTempDir("wvt_gpu_check_");
+        if (tmp.empty()) {
+            perror("makeTempDir");
             return 1;
         }
-        dir = tmp = tmpl;
     }
 
     testFft();
@@ -951,10 +950,10 @@ int main(int argc, char** argv) {
         benchAnalysis(src, n);
         benchColor();
         file.reset();
-        unlink(path.c_str());
+        os::removeFile(path);
     }
 
-    if (!tmp.empty()) rmdir(tmp.c_str());
+    if (!tmp.empty()) os::removeDir(tmp);
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -11,6 +11,13 @@
 #include <system_error>
 #include <vector>
 
+// printf format checks with GCC and Clang; MSVC has no such attribute.
+#if defined(__GNUC__) || defined(__clang__)
+#define WVT_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#define WVT_PRINTF(fmt, args)
+#endif
+
 // The text of an errno value. Unlike strerror(), safe on any thread (the
 // recorder, export and audio threads report file errors).
 inline std::string errnoText(int err) { return std::generic_category().message(err); }
@@ -28,7 +35,7 @@ struct LogConfig {
     LogLevel console = LogLevel::Warn;
     bool verbose = false;  // -v given: timestamped console lines instead of "wvt: ..."
     bool file = true;
-    std::string dir;  // empty: $WVT_LOG_DIR, then $TMPDIR, then /tmp; made if missing
+    std::string dir;  // empty: $WVT_LOG_DIR, then the temp folder ($TMPDIR or /tmp; Windows %TEMP%); made if missing
     std::string commandLine;  // written to the file header
     std::string build;        // git commit and version tag, for the file header; empty = "unknown"
     FILE* consoleStream = nullptr;  // nullptr = stderr (tests redirect it)
@@ -51,17 +58,17 @@ void logShutdown();
 std::string logFilePath();  // empty when there is no file
 
 bool logEnabled(LogLevel l);
-void logWrite(LogLevel l, const char* component, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+void logWrite(LogLevel l, const char* component, const char* fmt, ...) WVT_PRINTF(3, 4);
 void logFlush();
 
 // A message the user always sees, as wvt printed before the logger existed
 // ("wvt: wrote x.sigmf-data"): printed whatever the console level, INFO in
 // the file.
-void logStatus(const char* component, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+void logStatus(const char* component, const char* fmt, ...) WVT_PRINTF(2, 3);
 // A one-line live display, rewritten in place with "\r" ("wvt: 12 s  3 MB ...").
 // Always printed; written to the file at DEBUG at most every 10 s. Log lines
 // that arrive while it is shown start on a new line. logProgressEnd() ends it.
-void logProgress(const char* component, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+void logProgress(const char* component, const char* fmt, ...) WVT_PRINTF(2, 3);
 void logProgressEnd();
 
 // The macros skip formatting when no sink takes the level.

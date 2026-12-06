@@ -1,6 +1,7 @@
 # wvt User Manual
 
-wvt is an X11 desktop tool for raw IQ recordings from software-defined radios (SDRs).
+wvt is a desktop tool for raw IQ recordings from software-defined radios (SDRs). It runs on Linux
+and macOS (X11) and on Windows (refer to [Windows](#windows)).
 
 - The left side of the window shows a spectrum and a waterfall.
 - The right side shows I/Q, AM, FM and PM plots. These plots share one time axis.
@@ -39,7 +40,7 @@ This manual has four parts:
 
 - A C++20 compiler.
 - CMake 3.16 or later. A CUDA build needs CMake 3.18 or later.
-- The X11 and OpenGL headers and libraries.
+- The X11 and OpenGL headers and libraries. On Windows, refer to [Build on Windows](#build-on-windows).
 - libprotobuf, with the headers of its `.proto` parser. Refer to
   [WVT_WITH_PROTOBUF](#wvt_with_protobuf) to build without it.
 
@@ -261,6 +262,166 @@ FTDI D2XX library (`libftd2xx.so`), and the Signal Hound SDK does not have it fo
 x86-64 libraries of the SDK have it. For now, build the vendor image on an x86-64 computer, or set
 `WVT_SIGNALHOUND_SDK=./no-sdk` in `docker/.env` to build only the Sidekiq backend.
 :::
+
+### Windows
+
+:::{warning}
+The Windows version of wvt is new. CI compiles it and runs the self-checks on Windows, but it has
+had little use on real computers and with real devices. Report each problem with the log file of
+the run (refer to [The log file](#the-log-file)).
+:::
+
+You can use wvt on Windows 10 (version 1903 or later) and Windows 11 in two ways:
+
+| | WSL2 | Native Windows |
+|---|---|---|
+| What you get | The Linux version of wvt, in a window on the Windows desktop (WSLg) | `wvt.exe`, a usual Windows program |
+| Build | The Linux steps in this manual | Visual Studio 2022 and CMake (refer to [Build on Windows](#build-on-windows)) |
+| Files on Windows drives | Through `/mnt/c`. This is slow for large recordings | Full speed |
+| RTL-SDR, USRP | Through `usbipd-win`. This is not reliable for streams at high rates | Yes |
+| Signal Hound BB60 | Through `usbipd-win` | Yes |
+| Epiq Sidekiq | No | No (the Sidekiq SDK is for Linux only) |
+| NVIDIA GPU (CUDA) | Yes (the CUDA driver for WSL) | Yes |
+| Recommended for | Files, and a quick start | Live devices and large files |
+
+#### Run wvt in WSL2
+
+1. Install WSL2 with Ubuntu 24.04. In PowerShell as administrator:
+
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+
+2. Start Ubuntu. Do the steps in [Install and build](#install-and-build) in the Ubuntu terminal.
+3. Start `build/wvt`. WSLg shows the window on the Windows desktop. You do not need an X server
+   for Windows.
+
+Keep large recordings in the Linux file system (for example `~/data`), not in `/mnt/c`.
+
+To use a USB device in WSL2, install `usbipd-win` on Windows. Then attach the device to WSL2. Refer
+to the Microsoft document "Connect USB devices". Do the attach step again each time that you
+connect the device.
+
+#### Build on Windows
+
+Requirements:
+
+- Visual Studio 2022 (the free Community edition is sufficient) with the workload **Desktop
+  development with C++**. This workload has MSVC, the Windows SDK and CMake.
+- Git for Windows.
+- vcpkg, for librtlsdr, libprotobuf and libzmq. This is optional. Without vcpkg, the build does
+  not have these functions.
+- For CUDA: the CUDA Toolkit 12 or later from NVIDIA. Install it after Visual Studio.
+
+Do these steps in **Developer PowerShell for VS 2022**:
+
+1. Get vcpkg one time, and set `VCPKG_ROOT`:
+
+   ```powershell
+   git clone https://github.com/microsoft/vcpkg C:\vcpkg
+   C:\vcpkg\bootstrap-vcpkg.bat
+   setx VCPKG_ROOT C:\vcpkg
+   ```
+
+   Close PowerShell and start it again, so that it gets the new `VCPKG_ROOT`.
+
+2. Go to the top folder of the repository. Build wvt:
+
+   ```powershell
+   scripts\build.ps1
+   ```
+
+   The first build takes longer, because vcpkg compiles the libraries in `vcpkg.json`.
+
+3. Read the `wvt:` lines in the output. Each line tells you which optional function the build has.
+4. Start wvt:
+
+   ```powershell
+   build.windows\Release\wvt.exe
+   ```
+
+`scripts\build.ps1 -?` shows the options. They are the same as the options of
+[the build script](#the-build-script), in PowerShell form: `-NoRtlsdr`, `-NoZmq`, `-Test`,
+`-Clean` and the others. These options are only for Windows:
+
+| Option | Function |
+|---|---|
+| `-Vcpkg DIR` | The vcpkg folder, if `VCPKG_ROOT` is not set |
+| `-NoVcpkg` | Do not use vcpkg |
+| `-UhdDir DIR` | The UHD folder, for the USRP backend (for example `C:\Program Files\UHD`) |
+| `-RtlsdrDir DIR` | A librtlsdr build without vcpkg (with `include\`, `lib\` and `bin\`) |
+| `-SignalHoundSdk DIR` | The Signal Hound SDK folder, for the BB60 backend |
+| `-Package` | Make the ZIP package after the build |
+
+To build without the script, use the CMake presets. Visual Studio and Visual Studio Code also show
+these presets:
+
+```powershell
+cmake --preset windows             # with vcpkg
+cmake --build --preset windows
+ctest --preset windows
+```
+
+Use the preset `windows-no-vcpkg` to build without vcpkg.
+
+:::{note}
+Visual Studio puts `wvt.exe` in `build.windows\Release\`. wvt looks for `config\` next to the
+program and in the folder above it. Thus a Visual Studio build does not find the `config\` folder
+of the repository. To use it, give `--config-dir config`.
+:::
+
+#### Device libraries on Windows
+
+The build copies the DLLs of the device libraries next to `wvt.exe`.
+
+- **RTL-SDR:** vcpkg supplies librtlsdr. Windows also needs the WinUSB driver for the dongle.
+  Install it one time with Zadig: select the device **Bulk-In, Interface (Interface 0)**, select
+  **WinUSB**, then click **Replace Driver**.
+- **USRP:** install UHD with the Windows installer from Ettus Research. The installer also has the
+  USB driver for the B200 family. Give the UHD folder with `-UhdDir`. Then get the FPGA images one
+  time:
+
+  ```powershell
+  python "C:\Program Files\UHD\lib\uhd\utils\uhd_images_downloader.py"
+  ```
+
+- **Signal Hound BB60:** install Spike or the Signal Hound SDK. Spike installs the USB driver. Give
+  the SDK folder with `-SignalHoundSdk`.
+- **Epiq Sidekiq:** not available on Windows.
+- **NVIDIA GPU (CUDA):** install the NVIDIA driver. On a GPU that also drives a display, Windows
+  stops a GPU task that takes more than 2 seconds (the TDR limit). The wvt GPU tasks are short. If
+  the log shows a CUDA error after a long run, update the NVIDIA driver.
+
+Run `wvt.exe --list-devices` to see the devices that wvt finds.
+
+#### Windows differences
+
+| Item | Linux and macOS | Windows |
+|---|---|---|
+| Window | X11 with GLX, or the software renderer | A Win32 window with WGL (OpenGL), or the software renderer |
+| Config folder (last item) | `~/.config/wvt/` | `%APPDATA%\wvt\` |
+| Log folder (last items) | `$TMPDIR`, then `/tmp` | `%TEMP%` |
+| Path separator | `/` | `\` or `/`. wvt accepts the two |
+| `~` in a path | The home folder | `%USERPROFILE%` |
+| Display scale | `--scale` | From the Windows display setting. `--scale` changes it |
+| File dialogs | Cocoa (macOS) or zenity (Linux) | The Windows file dialogs |
+| Stop a run on the console | Ctrl+C | Ctrl+C, or close the console window |
+
+When you start `wvt.exe` from File Explorer, wvt closes the console window that Windows opens for
+it. When you start it from PowerShell or `cmd.exe`, it writes its messages to that console.
+
+While wvt has a recording open, Windows does not let other programs make that file shorter.
+Other programs can add data to the file, and they can delete it.
+
+#### The Windows package
+
+`scripts\build.ps1 -Package` makes `build.windows\wvt-<version>-windows-x64.zip`. The ZIP holds
+`wvt.exe`, `iqgen.exe`, the DLLs that they need, the Microsoft C++ runtime, this manual and the
+example configuration files in `examples\`. To install wvt, extract the ZIP to a folder. To remove
+it, delete the folder.
+
+To keep the configuration with the program (a portable installation), make a `config\` folder next
+to `wvt.exe`. wvt then uses this folder and not `%APPDATA%\wvt\`.
 
 ### Build reference
 
@@ -2708,6 +2869,8 @@ these folders that is set:
 4. The `TMPDIR` environment variable.
 5. `/tmp`.
 
+On Windows, items 4 and 5 are the `TEMP` folder (`%TEMP%`).
+
 If the folder does not exist, wvt makes it. If wvt cannot make the folder or the file, it writes a
 warning and continues without a log file.
 
@@ -2817,7 +2980,7 @@ exists, and only that one:
 2. `config/` in the folder of the program.
 3. `config/` in the folder above the program. When you run wvt from a build folder in the
    repository (for example `build/wvt`), this is the `config/` folder of the repository.
-4. `~/.config/wvt/`.
+4. `~/.config/wvt/`. On Windows: `%APPDATA%\wvt\`.
 
 wvt can use a folder in item 1, 2 or 3 while `~/.config/wvt/` also has configuration files. The log
 and `--show-config` then tell you that wvt does not use the files in `~/.config/wvt/`.

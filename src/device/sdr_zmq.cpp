@@ -8,10 +8,21 @@
 // stream is one way, so this device cannot change them. It opens when the
 // first data message arrives, because the live engine needs the rate and the
 // format before it starts.
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -44,6 +55,37 @@ constexpr auto kBadLogPeriod = std::chrono::seconds(5);
 // and a bind error is never reported. It also allows a second socket on the
 // port. So bind a plain UDP socket (without SO_REUSEADDR) first, and close it:
 // that gives the error now. 0 if the bind works, else the errno.
+#ifdef _WIN32
+// Windows: Winsock. libzmq has called WSAStartup by now (zmq_ctx_new), but
+// the count must stay balanced, so this calls it too. The Winsock errors are
+// mapped to the errno values that the caller tests.
+int probeBind(const std::string& ip, int port) {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
+    const SOCKET fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    int e = 0;
+    if (fd != INVALID_SOCKET) {
+        // SO_EXCLUSIVEADDRUSE: without it, Windows lets a second socket bind
+        // the port, as SO_REUSEADDR does on Linux.
+        BOOL on = TRUE;
+        setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&on, sizeof on);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)port);
+        if (inet_pton(AF_INET, ip.c_str(), &a.sin_addr) == 1 && bind(fd, (const sockaddr*)&a, sizeof a) != 0) {
+            switch (WSAGetLastError()) {
+                case WSAEADDRINUSE:
+                case WSAEACCES: e = EADDRINUSE; break;  // WSAEACCES: an exclusive socket has the port
+                case WSAEADDRNOTAVAIL: e = EADDRNOTAVAIL; break;
+                default: e = EINVAL; break;
+            }
+        }
+        closesocket(fd);
+    }
+    WSACleanup();
+    return e;
+}
+#else
 int probeBind(const std::string& ip, int port) {
     const int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return 0;  // cannot test; libzmq will try
@@ -55,6 +97,7 @@ int probeBind(const std::string& ip, int port) {
     close(fd);
     return e;
 }
+#endif
 
 int socketType(FormatSocket s) {
     switch (s) {

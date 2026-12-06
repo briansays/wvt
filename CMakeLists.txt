@@ -44,9 +44,30 @@ endif()
 # Warnings for wvt's own code (not third_party/). WVT_WERROR makes them errors;
 # CI uses it.
 option(WVT_WERROR "Treat compiler warnings in wvt's own code as errors" OFF)
-set(WVT_WARNINGS -Wall -Wextra -Wno-unused-parameter)
-if(WVT_WERROR)
-  list(APPEND WVT_WARNINGS -Werror)
+if(MSVC)
+  # /W4 is about the same as -Wall -Wextra. C4100 is -Wunused-parameter.
+  # C4244 and C4267 (narrowing conversions) are not errors yet: the code was
+  # written for GCC and Clang, which do not warn about them with -Wall -Wextra
+  # (docs/design/windows-port-plan.md, Phase 2).
+  set(WVT_WARNINGS /W4 /wd4100 /wd4244 /wd4267)
+  if(WVT_WERROR)
+    list(APPEND WVT_WARNINGS /WX)
+  endif()
+else()
+  set(WVT_WARNINGS -Wall -Wextra -Wno-unused-parameter)
+  if(WVT_WERROR)
+    list(APPEND WVT_WARNINGS -Werror)
+  endif()
+endif()
+
+# Windows (docs/design/windows-port-plan.md): M_PI, no min/max macros from
+# <windows.h>, and UTF-8 source and execution character sets with MSVC.
+if(WIN32)
+  add_compile_definitions(_USE_MATH_DEFINES NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+    _WIN32_WINNT=0x0A00)
+endif()
+if(MSVC)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8;/permissive-;/Zc:__cplusplus;/bigobj>")
 endif()
 
 set(IMGUI_DIR  ${CMAKE_SOURCE_DIR}/third_party/imgui)
@@ -55,20 +76,27 @@ set(IMPLOT_DIR ${CMAKE_SOURCE_DIR}/third_party/implot)
 # ---------------------------------------------------------------------------
 # X11 + GLX.  On macOS we deliberately link XQuartz's libGL/libX11 (not the
 # Cocoa OpenGL framework) so the binary is a real X11 client.
+# Windows: a Win32 window with WGL (docs/design/windows-port-plan.md).
 # ---------------------------------------------------------------------------
-if(APPLE)
+if(WIN32)
+  find_package(OpenGL REQUIRED)
+  set(PLATFORM_LIBS OpenGL::GL gdi32 user32 shell32 ole32 uuid comdlg32)
+  set(WVT_WINDOW_SRC src/app/platform_win32.cpp)
+elseif(APPLE)
   set(X11_ROOT /opt/X11 CACHE PATH "XQuartz install prefix")
   if(NOT EXISTS ${X11_ROOT}/lib/libX11.dylib)
     message(FATAL_ERROR "XQuartz not found at ${X11_ROOT} (install from https://www.xquartz.org)")
   endif()
   set(PLATFORM_INCLUDES ${X11_ROOT}/include)
   set(PLATFORM_LIBS ${X11_ROOT}/lib/libX11.dylib ${X11_ROOT}/lib/libGL.dylib)
+  set(WVT_WINDOW_SRC src/app/platform_x11.cpp)
 else()
   find_package(X11 REQUIRED)
   # LEGACY selects libGL.so, which provides both GL and GLX entry points.
   set(OpenGL_GL_PREFERENCE LEGACY)
   find_package(OpenGL REQUIRED)
   set(PLATFORM_LIBS X11::X11 OpenGL::GL)
+  set(WVT_WINDOW_SRC src/app/platform_x11.cpp)
 endif()
 find_package(Threads REQUIRED)
 if(APPLE)
@@ -110,6 +138,17 @@ else()
   target_link_libraries(imgui_implot PUBLIC OpenGL::GL)
 endif()
 
+# The operating system layer (src/common/os.h): every target that uses a file,
+# a folder, the time or the console links it.
+add_library(wvt_os STATIC src/common/os.cpp)
+target_include_directories(wvt_os PUBLIC src)
+target_compile_options(wvt_os PRIVATE ${WVT_WARNINGS})
+if(WIN32)
+  # Winsock and GetAdaptersAddresses (src/net/zmq_wire.cpp, src/device/sdr_zmq.cpp)
+  # for every program that links wvt_os.
+  target_link_libraries(wvt_os PUBLIC ws2_32 iphlpapi)
+endif()
+
 add_executable(wvt
   src/app/main.cpp
   src/app/cli.cpp
@@ -117,7 +156,8 @@ add_executable(wvt
   src/dsp/engine.cpp
   src/dsp/dsp.cpp
   src/io/iq_file.cpp
-  src/app/platform_x11.cpp
+  ${WVT_WINDOW_SRC}
+  src/app/platform_gl.cpp
   src/app/sw_renderer.cpp
   src/common/ui_util.cpp
   src/app/app_live.cpp
@@ -164,6 +204,14 @@ add_executable(wvt
 target_include_directories(wvt PRIVATE src third_party/stb ${PLATFORM_INCLUDES})
 target_link_libraries(wvt PRIVATE imgui_implot ${PLATFORM_LIBS} Threads::Threads)
 target_compile_options(wvt PRIVATE ${WVT_WARNINGS})
+if(WIN32)
+  # The manifest (UTF-8 code page, DPI awareness, long paths) and the version
+  # information. MSVC: no second manifest from the linker.
+  target_sources(wvt PRIVATE src/app/wvt.rc)
+  if(MSVC)
+    target_link_options(wvt PRIVATE /MANIFEST:NO)
+  endif()
+endif()
 
 # Native open / save / folder dialogs through Native File Dialog
 # (third_party/nativefiledialog, with the changes in its WVT_PATCHES.md):
@@ -173,7 +221,12 @@ target_compile_options(wvt PRIVATE ${WVT_WARNINGS})
 option(WVT_WITH_NFD "Build the native file dialogs (Native File Dialog)" ON)
 if(WVT_WITH_NFD)
   set(NFD_DIR ${CMAKE_SOURCE_DIR}/third_party/nativefiledialog/src)
-  if(APPLE)
+  if(WIN32)
+    # wvt's own Windows back end (third_party/nativefiledialog/WVT_PATCHES.md): the COM dialogs.
+    add_library(nfd STATIC ${NFD_DIR}/nfd_common.c ${NFD_DIR}/nfd_win.cpp)
+    target_link_libraries(nfd PUBLIC ole32 uuid shell32)
+    set(_nfd_what "Windows dialogs")
+  elseif(APPLE)
     enable_language(OBJC)
     # Upstream uses setAllowedFileTypes:, deprecated since macOS 12.
     add_library(nfd STATIC ${NFD_DIR}/nfd_common.c ${NFD_DIR}/nfd_cocoa.m)
@@ -213,19 +266,61 @@ set_property(CACHE WVT_WITH_RTLSDR PROPERTY STRINGS AUTO ON OFF)
 set_property(CACHE WVT_WITH_UHD PROPERTY STRINGS AUTO ON OFF)
 find_package(PkgConfig QUIET)
 
+# Windows has no rpath: a DLL must be in the folder of the program (or on PATH).
+# wvt_copy_dll copies one next to wvt after each build, and the install rules
+# (below) put each one in the ZIP package. WVT_RUNTIME_DLLS keeps the list.
+set(WVT_RUNTIME_DLLS "")
+function(wvt_copy_dll dll)
+  if(NOT WIN32 OR NOT EXISTS "${dll}")
+    return()
+  endif()
+  add_custom_command(TARGET wvt POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:wvt>"
+    VERBATIM)
+  set(WVT_RUNTIME_DLLS ${WVT_RUNTIME_DLLS} "${dll}" PARENT_SCOPE)
+endfunction()
+
 if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
   if(PKG_CONFIG_FOUND)
     pkg_check_modules(RTLSDR IMPORTED_TARGET librtlsdr)
   endif()
   if(RTLSDR_FOUND)
+    add_library(wvt_rtlsdr INTERFACE)
+    target_link_libraries(wvt_rtlsdr INTERFACE PkgConfig::RTLSDR)
+  elseif(WIN32)
+    # Windows has no pkg-config file for librtlsdr. Give the folder of a
+    # librtlsdr build (include/rtl-sdr.h, lib/rtlsdr.lib, bin/rtlsdr.dll) with
+    # -DRTLSDR_DIR=... or $RTLSDR_DIR, or install it with vcpkg.
+    set(RTLSDR_DIR "" CACHE PATH "librtlsdr folder on Windows (with include/, lib/ and bin/)")
+    find_path(RTLSDR_INCLUDE_DIR rtl-sdr.h HINTS "${RTLSDR_DIR}" "$ENV{RTLSDR_DIR}" PATH_SUFFIXES include)
+    find_library(RTLSDR_LIBRARY NAMES rtlsdr librtlsdr HINTS "${RTLSDR_DIR}" "$ENV{RTLSDR_DIR}"
+      PATH_SUFFIXES lib x64)
+    if(RTLSDR_INCLUDE_DIR AND RTLSDR_LIBRARY)
+      add_library(wvt_rtlsdr INTERFACE)
+      target_include_directories(wvt_rtlsdr INTERFACE "${RTLSDR_INCLUDE_DIR}")
+      target_link_libraries(wvt_rtlsdr INTERFACE "${RTLSDR_LIBRARY}")
+      get_filename_component(_rtl_root "${RTLSDR_LIBRARY}" DIRECTORY)
+      get_filename_component(_rtl_root "${_rtl_root}" DIRECTORY)
+      find_file(RTLSDR_DLL NAMES rtlsdr.dll librtlsdr.dll HINTS "${_rtl_root}" PATH_SUFFIXES bin x64 lib NO_DEFAULT_PATH)
+      wvt_copy_dll("${RTLSDR_DLL}")
+      # rtlsdr.dll needs libusb-1.0.dll (and with some builds pthreadVC2.dll).
+      foreach(_dep libusb-1.0 pthreadVC2 pthreadVC3)
+        find_file(_dep_dll_${_dep} NAMES ${_dep}.dll HINTS "${_rtl_root}" PATH_SUFFIXES bin x64 lib NO_DEFAULT_PATH)
+        wvt_copy_dll("${_dep_dll_${_dep}}")
+      endforeach()
+      set(RTLSDR_FOUND TRUE)
+      set(RTLSDR_VERSION "from ${RTLSDR_LIBRARY}")
+    endif()
+  endif()
+  if(RTLSDR_FOUND)
     target_sources(wvt PRIVATE src/device/sdr_rtlsdr.cpp)
-    target_link_libraries(wvt PRIVATE PkgConfig::RTLSDR)
+    target_link_libraries(wvt PRIVATE wvt_rtlsdr)
     target_compile_definitions(wvt PRIVATE WVT_HAVE_RTLSDR)
     # rtlsdr_set_bias_tee() only exists in librtlsdr 0.6.0+ builds from 2018 on.
     include(CheckSymbolExists)
     # Link through the imported target: raw LDFLAGS end up before the test
     # object on the link line, and the linker then drops the library.
-    set(CMAKE_REQUIRED_LIBRARIES PkgConfig::RTLSDR)
+    set(CMAKE_REQUIRED_LIBRARIES wvt_rtlsdr)
     check_symbol_exists(rtlsdr_set_bias_tee "rtl-sdr.h" WVT_RTLSDR_HAS_BIAS_TEE)
     unset(CMAKE_REQUIRED_LIBRARIES)
     if(WVT_RTLSDR_HAS_BIAS_TEE)
@@ -233,7 +328,7 @@ if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
     endif()
     message(STATUS "wvt: RTL-SDR support enabled (librtlsdr ${RTLSDR_VERSION})")
   elseif(WVT_WITH_RTLSDR STREQUAL "ON")
-    message(FATAL_ERROR "WVT_WITH_RTLSDR=ON but librtlsdr was not found (install librtlsdr-dev / librtlsdr)")
+    message(FATAL_ERROR "WVT_WITH_RTLSDR=ON but librtlsdr was not found (install librtlsdr-dev / librtlsdr; on Windows set -DRTLSDR_DIR=...)")
   else()
     message(STATUS "wvt: RTL-SDR support disabled (librtlsdr not found)")
   endif()
@@ -255,6 +350,17 @@ if(NOT WVT_WITH_UHD STREQUAL "OFF")
       target_link_libraries(wvt PRIVATE ${UHD_LIBRARIES})
       set(WVT_UHD_OK TRUE)
       set(WVT_UHD_VERSION ${UHD_VERSION})
+      # Windows: the UHD installer puts uhd.dll and libusb-1.0.dll in <UHD>/bin.
+      if(WIN32)
+        list(GET UHD_LIBRARIES 0 _uhd_lib)
+        get_filename_component(_uhd_root "${_uhd_lib}" DIRECTORY)
+        get_filename_component(_uhd_root "${_uhd_root}" DIRECTORY)
+        foreach(_n uhd libusb-1.0)
+          if(EXISTS "${_uhd_root}/bin/${_n}.dll")
+            wvt_copy_dll("${_uhd_root}/bin/${_n}.dll")
+          endif()
+        endforeach()
+      endif()
     endif()
   endif()
   if(WVT_UHD_OK)
@@ -262,7 +368,7 @@ if(NOT WVT_WITH_UHD STREQUAL "OFF")
     target_compile_definitions(wvt PRIVATE WVT_HAVE_UHD)
     message(STATUS "wvt: UHD support enabled (UHD ${WVT_UHD_VERSION})")
   elseif(WVT_WITH_UHD STREQUAL "ON")
-    message(FATAL_ERROR "WVT_WITH_UHD=ON but UHD was not found (install libuhd-dev / uhd)")
+    message(FATAL_ERROR "WVT_WITH_UHD=ON but UHD was not found (install libuhd-dev / uhd; on Windows set -DUHD_DIR=<UHD>/lib/cmake/uhd)")
   else()
     message(STATUS "wvt: UHD support disabled (UHD not found)")
   endif()
@@ -307,7 +413,11 @@ else()
   find_path(BB_API_INCLUDE_DIR bb_api.h
     HINTS ${_bb_sdk}
     PATH_SUFFIXES include device_apis/bb_series/include bb_series/include)
-  find_library(BB_API_LIBRARY NAMES bb_api HINTS ${_bb_sdk} PATH_SUFFIXES lib lib64)
+  # Windows: the SDK has an import library and a DLL for each Visual Studio
+  # version (device_apis/bb_series/lib/win/vs2019/x64/bb_api.lib and .dll).
+  find_library(BB_API_LIBRARY NAMES bb_api HINTS ${_bb_sdk} PATH_SUFFIXES lib lib64
+    device_apis/bb_series/lib/win/vs2019/x64 device_apis/bb_series/lib/win/vs2022/x64
+    bb_series/lib/win/vs2019/x64 lib/win/vs2019/x64)
   if(CMAKE_OSX_ARCHITECTURES)
     set(_bb_cpu "${CMAKE_OSX_ARCHITECTURES}")
   else()
@@ -349,7 +459,22 @@ else()
       set(BB_API_LIBRARY "${_bb_best}" CACHE FILEPATH "bb_api library" FORCE)
     endif()
   endif()
-  if(BB_API_INCLUDE_DIR AND BB_API_LIBRARY)
+  if(WIN32 AND BB_API_INCLUDE_DIR AND BB_API_LIBRARY)
+    # Link the import library by its path; copy bb_api.dll (and the FTDI
+    # ftd2xx.dll beside it, when the SDK has one) next to wvt.exe.
+    add_library(bb_api INTERFACE)
+    target_include_directories(bb_api INTERFACE "${BB_API_INCLUDE_DIR}")
+    target_link_libraries(bb_api INTERFACE "${BB_API_LIBRARY}")
+    get_filename_component(_bb_src_dir "${BB_API_LIBRARY}" DIRECTORY)
+    foreach(_n bb_api ftd2xx)
+      if(EXISTS "${_bb_src_dir}/${_n}.dll")
+        wvt_copy_dll("${_bb_src_dir}/${_n}.dll")
+      endif()
+    endforeach()
+    set(WVT_BB_TARGET bb_api)
+    set(WVT_BB_OK TRUE)
+    set(WVT_BB_WHAT "bb_api, ${BB_API_LIBRARY}")
+  elseif(BB_API_INCLUDE_DIR AND BB_API_LIBRARY)
     # Copy the library under the name the runtime loader looks for.
     set(_bb_dir "${CMAKE_BINARY_DIR}/bb_api")
     file(MAKE_DIRECTORY "${_bb_dir}")
@@ -430,7 +555,10 @@ option(WVT_SKIQ_SIM "Build the Sidekiq backend against a simulated card (no SDK,
 set(WVT_SKIQ_MIN_VERSION 4.14.0)  # skiq_write_ref_clock_select
 set(WVT_SKIQ_OK FALSE)
 set(WVT_SKIQ_WHY "")
-if(WVT_SKIQ_SIM)
+if(WVT_SKIQ_SIM AND WIN32)
+  # The simulator copies the Linux SDK header (syslog.h, packed GCC structs).
+  set(WVT_SKIQ_WHY "WVT_SKIQ_SIM is for Linux and macOS; the Sidekiq SDK is for Linux only")
+elseif(WVT_SKIQ_SIM)
   add_library(skiq_api_sim STATIC tools/skiq_sim/skiq_api_sim.cpp)
   target_include_directories(skiq_api_sim PUBLIC tools/skiq_sim)
   target_compile_options(skiq_api_sim PRIVATE ${WVT_WARNINGS})
@@ -597,6 +725,37 @@ if(NOT WVT_WITH_ZMQ STREQUAL "OFF")
       message(STATUS "wvt: the system libzmq ${ZMQPC_VERSION} has no draft API (RADIO/DISH); building libzmq ${WVT_ZMQ_VERSION}")
     endif()
   endif()
+  # 1b. Windows has no pkg-config: the CMake package of libzmq, for example
+  # from vcpkg with "zeromq[draft]" (vcpkg.json). The check links zmq_join,
+  # so a libzmq without the draft API is not used.
+  if(NOT WVT_ZMQ_OK AND WIN32 AND NOT WVT_ZMQ_SOURCE_DIR)
+    find_package(ZeroMQ CONFIG QUIET)
+    set(_zmq_pkg "")
+    foreach(_t libzmq-static libzmq)
+      if(NOT _zmq_pkg AND TARGET ${_t})
+        set(_zmq_pkg ${_t})
+      endif()
+    endforeach()
+    if(_zmq_pkg)
+      include(CheckCXXSourceCompiles)
+      set(CMAKE_REQUIRED_LIBRARIES ${_zmq_pkg})
+      set(CMAKE_REQUIRED_DEFINITIONS -DZMQ_BUILD_DRAFT_API)
+      check_cxx_source_compiles("
+        #include <zmq.h>
+        int main() { void* s = zmq_socket(nullptr, ZMQ_DISH); return zmq_join(s, \"wvt\"); }"
+        WVT_PACKAGE_ZMQ_HAS_DRAFTS)
+      unset(CMAKE_REQUIRED_LIBRARIES)
+      unset(CMAKE_REQUIRED_DEFINITIONS)
+      if(WVT_PACKAGE_ZMQ_HAS_DRAFTS)
+        target_link_libraries(wvt_zmq INTERFACE ${_zmq_pkg})
+        target_compile_definitions(wvt_zmq INTERFACE ZMQ_BUILD_DRAFT_API)
+        set(WVT_ZMQ_OK TRUE)
+        set(WVT_ZMQ_WHAT "libzmq ${ZeroMQ_VERSION} (CMake package ${_zmq_pkg}) with the draft API")
+      else()
+        message(STATUS "wvt: the libzmq package has no draft API (RADIO/DISH); building libzmq ${WVT_ZMQ_VERSION}")
+      endif()
+    endif()
+  endif()
 
   # 2. and 3. Build libzmq from a source folder, or from the downloaded release
   if(NOT WVT_ZMQ_OK)
@@ -753,6 +912,8 @@ if(WVT_WITH_CUDA STREQUAL "OFF")
   set(WVT_CUDA_WHY "WVT_WITH_CUDA=OFF")
 elseif(APPLE)
   set(WVT_CUDA_WHY "CUDA is not available on macOS")
+elseif(WIN32 AND NOT MSVC)
+  set(WVT_CUDA_WHY "on Windows, nvcc needs the MSVC compiler (not MinGW)")
 elseif(CMAKE_VERSION VERSION_LESS 3.18)
   set(WVT_CUDA_WHY "needs CMake 3.18 or later")
 else()
@@ -868,8 +1029,15 @@ if(NOT WVT_WITH_AUDIO STREQUAL "OFF")
   set(WVT_MA_DEFS MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE)
   add_library(miniaudio STATIC src/audio/miniaudio_impl.c)
   target_include_directories(miniaudio PUBLIC ${MINIAUDIO_DIR})
-  target_compile_options(miniaudio PRIVATE -w)
-  if(APPLE)
+  if(MSVC)
+    target_compile_options(miniaudio PRIVATE /w)
+  else()
+    target_compile_options(miniaudio PRIVATE -w)
+  endif()
+  if(WIN32)
+    # WASAPI, DirectSound and WinMM load at run time; nothing to link.
+    target_link_libraries(miniaudio PUBLIC Threads::Threads)
+  elseif(APPLE)
     # Link the frameworks directly instead of loading them at run time.
     list(APPEND WVT_MA_DEFS MA_NO_RUNTIME_LINKING)
     target_link_libraries(miniaudio PUBLIC "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
@@ -887,6 +1055,13 @@ endif()
 # Synthetic test-signal generator
 add_executable(iqgen tools/iqgen.cpp)
 target_compile_options(iqgen PRIVATE ${WVT_WARNINGS})
+# The Windows manifest for iqgen too: UTF-8 paths in its arguments.
+if(WIN32)
+  target_sources(iqgen PRIVATE src/app/wvt.rc)
+  if(MSVC)
+    target_link_options(iqgen PRIVATE /MANIFEST:NO)
+  endif()
+endif()
 
 # Signal generator self-test (DSP and file output; no device needed)
 add_executable(siggen_check tools/siggen_check.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/io/recorder.cpp
@@ -931,12 +1106,15 @@ target_link_libraries(gpu_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
 target_compile_options(gpu_check PRIVATE ${WVT_WARNINGS})
 
 # Plot snapshot self-test (file names, numbering, crop, PNG writer)
-# Clipboard self-test (issue #72): needs an X server (Xvfb in CI); skipped without $DISPLAY
-add_executable(clipboard_check tools/clipboard_check.cpp src/app/platform_x11.cpp src/app/sw_renderer.cpp
-  src/common/log.cpp)
-target_include_directories(clipboard_check PRIVATE src ${PLATFORM_INCLUDES})
-target_link_libraries(clipboard_check PRIVATE imgui_implot ${PLATFORM_LIBS} Threads::Threads)
-target_compile_options(clipboard_check PRIVATE ${WVT_WARNINGS})
+# Clipboard self-test (issue #72): needs an X server (Xvfb in CI); skipped without $DISPLAY.
+# X11 only: it checks the X selections (CLIPBOARD, PRIMARY) with a second client.
+if(NOT WIN32)
+  add_executable(clipboard_check tools/clipboard_check.cpp ${WVT_WINDOW_SRC} src/app/platform_gl.cpp src/app/sw_renderer.cpp
+    src/common/log.cpp)
+  target_include_directories(clipboard_check PRIVATE src ${PLATFORM_INCLUDES})
+  target_link_libraries(clipboard_check PRIVATE imgui_implot ${PLATFORM_LIBS} Threads::Threads)
+  target_compile_options(clipboard_check PRIVATE ${WVT_WARNINGS})
+endif()
 
 # Session file self-test (issue #76)
 add_executable(session_check tools/session_check.cpp src/io/session.cpp src/io/iq_file.cpp src/io/recorder.cpp
@@ -962,6 +1140,12 @@ target_compile_options(analysis_check PRIVATE ${WVT_WARNINGS})
 add_executable(config_check tools/config_check.cpp src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp)
 target_include_directories(config_check PRIVATE src)
 target_compile_options(config_check PRIVATE ${WVT_WARNINGS})
+
+# Operating system layer self-test (docs/design/windows-port-plan.md, Phase 1)
+add_executable(os_check tools/os_check.cpp src/io/iq_file.cpp src/common/json.cpp src/common/log.cpp)
+target_include_directories(os_check PRIVATE src)
+target_link_libraries(os_check PRIVATE Threads::Threads)
+target_compile_options(os_check PRIVATE ${WVT_WARNINGS})
 
 add_executable(snapshot_check tools/snapshot_check.cpp src/io/snapshot.cpp)
 target_include_directories(snapshot_check PRIVATE src third_party/stb)
@@ -993,7 +1177,7 @@ add_executable(skiq_check tools/skiq_check.cpp src/device/sdr_device.cpp src/dev
 target_include_directories(skiq_check PRIVATE src)
 target_link_libraries(skiq_check PRIVATE imgui_implot Threads::Threads)
 target_compile_options(skiq_check PRIVATE ${WVT_WARNINGS})
-if(WVT_SKIQ_SIM)
+if(WVT_SKIQ_SIM AND NOT WIN32)
   target_sources(skiq_check PRIVATE src/device/sdr_skiq.cpp)
   target_compile_definitions(skiq_check PRIVATE WVT_HAVE_SKIQ)
   target_link_libraries(skiq_check PRIVATE skiq_api_sim)
@@ -1022,14 +1206,19 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
-  clipboard_check session_check measure_check config_check skiq_check zmq_check analysis_check)
+  session_check measure_check config_check skiq_check zmq_check analysis_check os_check)
+if(NOT WIN32)
+  list(APPEND WVT_CHECKS clipboard_check)
+endif()
 if(WVT_BB_SIM)
   list(APPEND WVT_CHECKS bb_check)
 endif()
 foreach(_t IN LISTS WVT_CHECKS)
   add_test(NAME ${_t} COMMAND ${_t})
 endforeach()
-set_tests_properties(clipboard_check PROPERTIES SKIP_RETURN_CODE 77)
+if(NOT WIN32)
+  set_tests_properties(clipboard_check PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # Open a session and save it again through wvt itself (issue #76); needs an X server.
 add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DIQGEN=$<TARGET_FILE:iqgen>
   -DDIR=${CMAKE_BINARY_DIR}/session_roundtrip -P ${CMAKE_SOURCE_DIR}/tools/session_roundtrip.cmake)
@@ -1099,4 +1288,70 @@ if(WVT_FUZZ)
     add_test(NAME fuzz_${_f}_seeds COMMAND fuzz_${_f} ${_seeds})
   endforeach()
   message(STATUS "wvt: libFuzzer targets enabled (fuzz_json, fuzz_chain, fuzz_meta, fuzz_parse_si, fuzz_config, fuzz_zmq_wire, fuzz_zmq_format)")
+endif()
+
+# Every program of this project links the operating system layer.
+foreach(_t wvt iqgen siggen_check audio_check log_check segment_check extract_check gpu_check clipboard_check
+    session_check measure_check analysis_check config_check snapshot_check device_check bb_check skiq_check zmq_check
+    os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format)
+  if(TARGET ${_t})
+    target_link_libraries(${_t} PRIVATE wvt_os)
+  endif()
+endforeach()
+
+
+# ---------------------------------------------------------------------------
+# Install rules and the Windows ZIP package (docs/design/windows-port-plan.md,
+# Phase 4). "cmake --install build --prefix <folder>" puts wvt, iqgen, the
+# DLLs they need, the example configuration and the documents in <folder>.
+# On Windows, "cpack --config build/CPackConfig.cmake -C Release" makes
+# wvt-<version>-windows-x64.zip of the same folder.
+# The examples go in examples/, not in config/: a config/ folder next to
+# wvt.exe is the portable configuration folder, and wvt then does not use
+# %APPDATA%\wvt (docs/MANUAL.md, "Configuration folder").
+# ---------------------------------------------------------------------------
+if(WIN32)
+  set(_wvt_bin_dir .)
+  set(_wvt_doc_dir .)
+else()
+  include(GNUInstallDirs)
+  set(_wvt_bin_dir ${CMAKE_INSTALL_BINDIR})
+  set(_wvt_doc_dir ${CMAKE_INSTALL_DOCDIR})
+endif()
+install(TARGETS wvt iqgen RUNTIME DESTINATION ${_wvt_bin_dir})
+install(FILES README.md LICENSE docs/MANUAL.md DESTINATION ${_wvt_doc_dir})
+install(FILES config/README.md config/wvt.conf.example config/protobuf_iq.proto config/zmq_example_header.ini
+  config/zmq_gnuradio_sub_cf32.ini config/zmq_protobuf_iq.ini config/zmq_raw_pull_ci16.ini config/zmq_wvt_ci16.ini
+  DESTINATION ${_wvt_doc_dir}/examples)
+if(WIN32)
+  # The DLLs that the SDR libraries need (wvt_copy_dll), and the DLLs of
+  # imported targets (vcpkg packages: protobuf, abseil, libzmq).
+  if(WVT_RUNTIME_DLLS)
+    install(FILES ${WVT_RUNTIME_DLLS} DESTINATION ${_wvt_bin_dir})
+  endif()
+  if(NOT CMAKE_VERSION VERSION_LESS 3.21)
+    install(FILES $<TARGET_RUNTIME_DLLS:wvt> DESTINATION ${_wvt_bin_dir} OPTIONAL)
+  endif()
+  # The Microsoft C++ runtime (MSVC): vcruntime140.dll, msvcp140.dll and the
+  # others, so that wvt starts on a computer without the Visual C++ Redistributable.
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${_wvt_bin_dir})
+  set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
+  include(InstallRequiredSystemLibraries)
+
+  set(CPACK_GENERATOR ZIP)
+  set(CPACK_PACKAGE_NAME wvt)
+  set(CPACK_PACKAGE_VENDOR "wvt")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "IQ waveform visualization tool")
+  if(NOT CPACK_PACKAGE_VERSION)
+    set(CPACK_PACKAGE_VERSION 1.0.0)
+  endif()
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(CPACK_SYSTEM_NAME windows-x64)
+  else()
+    set(CPACK_SYSTEM_NAME windows-x86)
+  endif()
+  set(CPACK_PACKAGE_FILE_NAME "wvt-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME}")
+  set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+  set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
+  include(CPack)
 endif()

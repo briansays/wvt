@@ -9,7 +9,8 @@
 #include "app/app.h"
 #include "app/file_dialog.h"
 #include "common/log.h"
-#include "app/platform_x11.h"
+#include "common/os.h"
+#include "app/platform_window.h"
 #include "net/zmq_format.h"
 #include "net/zmq_wire.h"
 
@@ -835,7 +836,7 @@ void App::drawRecordBar() {
         text = recErr_;
         col = kColErr;
     } else if (!rs.dataPath.empty()) {
-        std::string name = rs.dataPath.substr(rs.dataPath.find_last_of('/') + 1);
+        std::string name = os::baseName(rs.dataPath);
         text = "Saved " + name + " (" + fmtSI(rs.seconds, "s", 4) + ", " + fmtSI((double)rs.bytes, "B", 4) +
                (rs.gaps ? ", " + std::to_string(rs.gaps) + " gaps" : "") + ")";
         if (rs.failed) {
@@ -1204,7 +1205,7 @@ void App::drawLiveStatusBar() {
         right = "not streaming";
     }
     char fps[64];
-    snprintf(fps, sizeof fps, "%s | %.0f fps", win_.usingGL() ? "GLX" : "software", ImGui::GetIO().Framerate);
+    snprintf(fps, sizeof fps, "%s | %.0f fps", win_.rendererName(), ImGui::GetIO().Framerate);
     ImGui::AlignTextToFramePadding();
     textElided(s, statusLeftW(right + " | ", fps, true));
     drawStatusRight(right + " | ", fps, true);

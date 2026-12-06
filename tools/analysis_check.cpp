@@ -1,7 +1,6 @@
 // Analysis self-test (issue #111): each kind of the Analysis window on
 // signals with known values, most of them from the signal generator. Exit
 // status is nonzero on failure.
-#include <unistd.h>
 
 #include <cmath>
 #include <complex>
@@ -14,6 +13,7 @@
 #include "dsp/analysis.h"
 #include "dsp/detect.h"
 #include "io/iq_file.h"
+#include "common/os.h"
 #include "siggen/siggen.h"
 
 namespace {
@@ -784,13 +784,11 @@ void testDetectStages() {
 }
 
 int main() {
-    char tmpl[] = "/tmp/wvt_analysis_XXXXXX";
-    const char* d = mkdtemp(tmpl);
-    if (!d) {
-        perror("mkdtemp");
+    g_dir = os::makeTempDir("wvt_analysis_");
+    if (g_dir.empty()) {
+        perror("makeTempDir");
         return 1;
     }
-    g_dir = d;
     testMeasure();
     testSpectrum();
     testHistogram();
@@ -804,8 +802,7 @@ int main() {
     testDetectStages();
     testCursors();
     testReport();
-    std::string cmd = "rm -rf '" + g_dir + "'";
-    if (system(cmd.c_str()) != 0) printf("could not remove %s\n", g_dir.c_str());
+    if (!os::removeTree(g_dir)) printf("could not remove %s\n", g_dir.c_str());
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

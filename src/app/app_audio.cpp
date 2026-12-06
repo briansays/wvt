@@ -10,7 +10,8 @@
 #include "app/file_dialog.h"
 #include "common/ui_util.h"
 #include "common/log.h"
-#include "app/platform_x11.h"
+#include "common/os.h"
+#include "app/platform_window.h"
 
 namespace {
 const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
@@ -32,7 +33,7 @@ double nowSec() {
 
 bool isFm(int mode) { return mode == (int)AudioMode::NFM || mode == (int)AudioMode::WFM; }
 
-std::string baseName(const std::string& p) { return p.substr(p.find_last_of('/') + 1); }
+std::string baseName(const std::string& p) { return os::baseName(p); }
 }  // namespace
 
 // ---------------------------------------------------------------------------

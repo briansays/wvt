@@ -1,4 +1,4 @@
-// wvt - IQ waveform visualization tool (X11)
+// wvt - IQ waveform visualization tool (X11; Win32 on Windows)
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -13,7 +13,6 @@
 #include <map>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 #include "app/app.h"
@@ -28,9 +27,10 @@
 #include "imgui.h"
 #include "implot.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "common/paths.h"
 #include "app/file_dialog.h"
-#include "app/platform_x11.h"
+#include "app/platform_window.h"
 #include "common/ui_util.h"
 #include "net/zmq_format.h"
 #include "net/zmq_wire.h"
@@ -66,8 +66,7 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
         LOG_ERROR("record", "%s", err.c_str());
         return 1;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
-    signal(SIGTERM, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, true);
     if (pub) {
         const auto ps = live.publisher().status();
         logStatus("stream", "publishing to %s, format %s, stream ID %08x, TTL %d (Ctrl+C to stop)", ps.address.c_str(),
@@ -141,7 +140,7 @@ static int runGenFile(const WaveformParams& p, const FileGenConfig& c) {
         LOG_ERROR("siggen", "%s", err.c_str());
         return 1;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, false);
     while (job.status().active) {
         if (g_interrupted) job.cancel();
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -191,7 +190,7 @@ static int confirmTx(const WaveformParams& p, const TxConfig& c, double seconds,
            txPlan(p, c, seconds).c_str());
     fflush(stdout);
     if (dryRun || confirmed) return dryRun ? -1 : 0;
-    if (!isatty(STDIN_FILENO)) {
+    if (!os::stdinIsTerminal()) {
         LOG_ERROR("tx", "stdin is not a terminal, so wvt cannot ask: add --tx-confirm to transmit from a script");
         return 2;
     }
@@ -214,8 +213,7 @@ static int runTx(const WaveformParams& p, const TxConfig& cfg, double seconds) {
         LOG_ERROR("tx", "%s", err.c_str());
         return 1;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
-    signal(SIGTERM, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, true);
     auto st = tx.stats();
     logStatus("tx", "TRANSMITTING %s at %s (center %s), %s, gain %.2f dB on %s (Ctrl+C stops)",
             describeParams(p).c_str(), fmtSI(st.fc + p.offset, "Hz", 9).c_str(), fmtSI(st.fc, "Hz", 9).c_str(),
@@ -303,7 +301,7 @@ static int runAudioExport(const std::string& path, const CliOverrides& ov, bool 
         LOG_ERROR("audio", "%s", err.c_str());
         return 1;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, false);
     while (job.status().active) {
         if (g_interrupted) job.cancel();
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -382,7 +380,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
         LOG_ERROR("gpu", "%s", err.c_str());
         return 1;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, false);
     auto res = computeAnalysis(r, [] { return g_interrupted != 0; });
     if (!res) {
         LOG_ERROR("analysis", "cancelled");
@@ -392,7 +390,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
     if (out == "-") {
         fputs(text.c_str(), stdout);
     } else {
-        FILE* o = fopen(out.c_str(), "wx");
+        FILE* o = os::openFile(out, "wx");
         if (!o) {
             LOG_ERROR("analysis", "cannot make %s: %s%s", out.c_str(), errnoText(errno).c_str(),
                       errno == EEXIST ? " (wvt does not replace a file)" : "");
@@ -475,7 +473,7 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
         LOG_ERROR("extract", "%s", err.c_str());
         return 2;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, false);
     int tick = 0;
     while (job.status().active) {
         if (g_interrupted) job.cancel();
@@ -538,8 +536,7 @@ static int runAudioLive(const StreamConfig& dev, const AudioParams& ap, const st
         LOG_ERROR("audio", "%s", err.c_str());
         return 1;
     }
-    signal(SIGINT, [](int) { g_interrupted = 1; });
-    signal(SIGTERM, [](int) { g_interrupted = 1; });
+    os::catchInterrupt(g_interrupted, true);
     logStatus("audio", "recording %s %s at %s from %s to %s (Ctrl+C to stop)", audioModeName((AudioMode)ap.mode),
             fmtSI(ap.bw, "Hz", 4).c_str(), fmtSI(st.fc + ap.offset, "Hz", 9).c_str(), st.description.c_str(), out.c_str());
     int tick = 0;
@@ -564,6 +561,7 @@ static int runAudioLive(const StreamConfig& dev, const AudioParams& ap, const st
 }
 
 int main(int argc, char** argv) {
+    os::initConsole();
     CliOverrides ov;
     std::string path, shotPath, sessionOut;
     std::string analyzeOut, analyzeOpts;
@@ -616,7 +614,7 @@ int main(int argc, char** argv) {
         cfgFile = configPath(cfgOption, cfgDir, required);
         if (cfgFile.empty()) {
             // no config folder and no --config: the built-in defaults
-        } else if (required || access(cfgFile.c_str(), F_OK) == 0) {
+        } else if (required || os::exists(cfgFile)) {
             if (!loadConfigFile(cfgFile, cfg, cfgWarnings, cfgErr) && !required) {
                 cfgWarnings.push_back(cfgErr);  // the default file exists but cannot be read
                 cfgErr.clear();
@@ -636,8 +634,11 @@ int main(int argc, char** argv) {
 
     float scale = (float)cfg.uiScale;
     int winW = cfg.uiWidth, winH = cfg.uiHeight;
+    // A scale or a size from the user stops the automatic display scale (Windows).
+    bool scaleGiven = cfg.uiScale != 1.0, sizeGiven = false;
     if (const char* e = envVar("WVT_SCALE"); e && *e) {
         double x;
+        scaleGiven = true;
         if (parseSI(e, x) && x >= 0.5 && x <= 4) scale = (float)x;
         else LOG_WARN("main", "WVT_SCALE=%s is not a number from 0.5 to 4; using 1", e);
     }
@@ -749,11 +750,12 @@ int main(int argc, char** argv) {
             }));
     cli.add(nullptr, "--view", "T0:T1", "initial time range in seconds, e.g. --view 0.5:0.52",
             pair("--view wants T0:T1", view0, view1, [&] { return haveView = true; }));
-    cli.add(nullptr, "--software", nullptr, "force the software renderer (no GLX)", flag(software));
+    cli.add(nullptr, "--software", nullptr, "force the software renderer (no OpenGL)", flag(software));
     cli.add(nullptr, "--scale", "S", "UI scale factor (default 1, or $WVT_SCALE)", [&](const char* v) {
         double x;
         if (!parseSI(v, x) || x < 0.5 || x > 4) return bad("--scale wants a number from 0.5 to 4");
         scale = (float)x;
+        scaleGiven = true;
         return true;
     });
     cli.add(nullptr, "--geometry", "WxH", "initial window size (default 1600x950)", [&](const char* v) {
@@ -766,6 +768,7 @@ int main(int argc, char** argv) {
             return false;
         winW = (int)w;
         winH = (int)h;
+        sizeGiven = true;
         return true;
     });
     cli.add(nullptr, "--screenshot", "F", "render, write a PPM screenshot to F and exit", text(shotPath));
@@ -799,18 +802,18 @@ int main(int argc, char** argv) {
     });
     cli.note("-v", "--verbose", "[LEVEL]",
              "print log messages to the console: debug | info | warn | error\n(default info; without -v only warnings and errors print)");
-    cli.note(nullptr, "--log-dir", "DIR", "log file folder (default $WVT_LOG_DIR, then $TMPDIR, then /tmp)");
+    cli.note(nullptr, "--log-dir", "DIR", "log file folder (default $WVT_LOG_DIR, then " WVT_TEMP_TEXT ")");
     cli.note(nullptr, "--no-log-file", nullptr, "don't write wvt_log_<date>_<time>.log");
     cli.note(nullptr, "--config", "FILE", "configuration file (default $WVT_CONFIG, then wvt.conf in the config folder)");
     cli.note(nullptr, "--config-dir", "DIR",
              "config folder (default: the first that exists of config/ next to the program,\n"
-             "config/ in the folder above it, ~/.config/wvt)");
+             "config/ in the folder above it, " WVT_USER_CONFIG_TEXT ")");
     cli.note(nullptr, "--no-config", nullptr, "read no configuration file: the built-in defaults");
     std::string writeConfig;
     bool showConfig = false, forceWrite = false;
     cli.add(nullptr, "--write-config", "[FILE]",
             "write a configuration file with every key and exit\n"
-            "(- = the terminal; no FILE = wvt.conf in the config folder, else ~/.config/wvt/wvt.conf)",
+            "(- = the terminal; no FILE = wvt.conf in the config folder, else " WVT_USER_CONFIG_TEXT "/wvt.conf)",
             text(writeConfig));
     cli.add(nullptr, "--force", nullptr, "with --write-config: replace an existing file", flag(forceWrite));
     cli.add(nullptr, "--show-config", nullptr, "print each setting, its value and where it came from, and exit",
@@ -1273,6 +1276,18 @@ int main(int argc, char** argv) {
         txc.limits = txLimitsStrictest(txLimitsStrictest(fileLimits, txc.limits), cliLimits);
     }
     if (!positional.empty()) path = positional.back();
+    if (!scaleGiven) {
+        // Windows: the scale of the display (125 %, 150 % ...). 1 on Linux and
+        // macOS, where the X server does not give a usable value.
+        const float ds = os::displayScale();
+        if (ds > 1.01f) {
+            scale = ds;
+            if (!sizeGiven && cfg.uiWidth == WvtConfig{}.uiWidth && cfg.uiHeight == WvtConfig{}.uiHeight) {
+                winW = (int)std::lround(winW * ds);
+                winH = (int)std::lround(winH * ds);
+            }
+        }
+    }
     scale = std::clamp(scale, 0.5f, 4.f);
     if (!writeConfig.empty()) {
         // The file's values over the defaults; not the environment or the options.
@@ -1284,16 +1299,16 @@ int main(int argc, char** argv) {
         const std::string out = writeConfig == kWriteConfigDefault
                                     ? configJoin(cfgDir.path.empty() ? configHomeDir() : cfgDir.path, "wvt.conf")
                                     : expandHome(writeConfig);
-        if (access(out.c_str(), F_OK) == 0 && !forceWrite) {
+        if (os::exists(out) && !forceWrite) {
             LOG_ERROR("config", "%s exists; add --force to replace it", out.c_str());
             return 2;
         }
         std::string err;
-        if (const size_t slash = out.rfind('/'); slash != std::string::npos && slash > 0 && !makeDirs(out.substr(0, slash), err)) {
+        if (const std::string dir = os::dirPart(out); !dir.empty() && !makeDirs(dir, err)) {
             LOG_ERROR("config", "%s", err.c_str());
             return 1;
         }
-        FILE* f = fopen(out.c_str(), "w");
+        FILE* f = os::openFile(out, "w");
         bool ok = f && fputs(text.c_str(), f) >= 0;
         if (f && fclose(f) != 0) ok = false;
         if (!ok) {
@@ -1662,13 +1677,15 @@ int main(int argc, char** argv) {
     SetupStyle(scale);
     ImPlot::GetStyle().Use24HourClock = true;
 
-    X11Window win;
+    // Started from Explorer: close the console window that Windows opened for wvt.
+    os::releaseOwnConsole();
+    PlatformWindow win;
     std::string err;
     if (!win.create("wvt - IQ waveform viewer", winW, winH, software, err)) {
         LOG_ERROR("main", "%s", err.c_str());
         return 1;
     }
-    LOG_INFO("main", "window %dx%d, scale %.2f, %s renderer", winW, winH, scale, win.usingGL() ? "GLX" : "software");
+    LOG_INFO("main", "window %dx%d, scale %.2f, %s renderer", winW, winH, scale, win.rendererName());
 
     int exitCode = 0;
     {

@@ -148,6 +148,69 @@ jobs:
           name: fuzz-crashes
           path: fuzz-out/crash-*
 
+  windows:
+    # docs/design/windows-port-plan.md, Phase 4. MSVC with the libraries from
+    # vcpkg (vcpkg.json; the runner has vcpkg in VCPKG_INSTALLATION_ROOT). The
+    # BB60 backend uses the simulated device. The runner has a desktop, so the
+    # window tests (session_roundtrip, analysis_window) run with --software.
+    name: Windows (MSVC, vcpkg, RTL-SDR, ZMQ)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Keep the vcpkg packages between runs
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-${{ hashFiles('vcpkg.json') }}
+      - name: Build, self-tests and ZIP package
+        shell: pwsh
+        # build.ps1 finds vcpkg through VCPKG_INSTALLATION_ROOT (set on the runner).
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          scripts/build.ps1 -Werror -BbSim -NoCuda -Test -Package
+      - name: Command line
+        shell: pwsh
+        run: |
+          $b = "build.windows/Release"
+          & "$b/wvt.exe" --no-log-file --help | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$b/wvt.exe" --no-log-file --list-devices
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$b/iqgen.exe" "$env:RUNNER_TEMP/t.sigmf-data" --fmt ci16
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$b/wvt.exe" --no-log-file "$env:RUNNER_TEMP/t.sigmf-meta" --chan 300k:150k --audio nfm --audio-out "$env:RUNNER_TEMP/t.wav" --segment 0.5:1.5
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Keep the ZIP package
+        uses: actions/upload-artifact@v4
+        with:
+          name: wvt-windows-x64
+          path: build.windows/wvt-*-windows-x64.zip
+          if-no-files-found: error
+
+  windows-cross:
+    # The Windows code compiles with MinGW-w64 on Linux too (compile check only;
+    # the release uses MSVC). No optional libraries: none is installed for MinGW.
+    name: Windows cross compile (MinGW-w64, compile only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install packages
+        timeout-minutes: 15
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends cmake make mingw-w64
+      - name: Configure
+        run: >
+          cmake -S . -B build.mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release
+          -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_BB=OFF -DWVT_WITH_CUDA=OFF -DWVT_WITH_ZMQ=OFF
+          -DWVT_WITH_PROTOBUF=OFF
+      - name: Build
+        run: cmake --build build.mingw -j "$(nproc)"
+
   clang-tidy:
     name: clang-tidy (bugprone, cert, concurrency, performance)
     runs-on: ubuntu-24.04

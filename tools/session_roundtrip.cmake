@@ -1,9 +1,9 @@
 # Session round trip through the real program (issue #76): open a test
 # recording with options and write a session, open that session and write
 # it again; the two files must be the same, so every value the App saves
-# is also put back. Needs an X server (Xvfb in CI); prints "skipped"
-# without one. -DWVT=<wvt> -DIQGEN=<iqgen> -DDIR=<scratch folder>
-if(NOT DEFINED ENV{DISPLAY})
+# is also put back. Needs an X server (Xvfb in CI) or a Windows desktop;
+# prints "skipped" without one. -DWVT=<wvt> -DIQGEN=<iqgen> -DDIR=<scratch folder>
+if(NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32)
   message("no DISPLAY: skipped")
   return()
 endif()

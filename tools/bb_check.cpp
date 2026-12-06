@@ -4,7 +4,6 @@
 // test tone at the right frequency, the ADC overload note, an unplug, and a
 // SigMF recording across two retunes: each capture segment must start on the
 // first sample of its new tuning. Exit status is nonzero on failure.
-#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -22,6 +21,7 @@
 #include "dsp/dsp.h"
 #include "io/iq_file.h"
 #include "common/json.h"
+#include "common/os.h"
 #include "device/live.h"
 #include "device/sdr_device.h"
 
@@ -107,10 +107,10 @@ void testOpen() {
     c.args = "";
     c.fc = 7e9;
     check(!openDevice(c, err) && err.find("6.4 GHz") != std::string::npos, "7 GHz is refused: " + err);
-    setenv("WVT_BB_SIM_NONE", "1", 1);
+    os::setEnv("WVT_BB_SIM_NONE", "1");
     c.fc = 100e6;
     check(!openDevice(c, err) && err.find("cannot open") != std::string::npos, "no device: a clear error");
-    unsetenv("WVT_BB_SIM_NONE");
+    os::unsetEnv("WVT_BB_SIM_NONE");
 }
 
 void testStream() {
@@ -165,20 +165,20 @@ void testStream() {
     d->stop();
 
     // Unplug: the simulator disconnects after 0.2 s of streaming.
-    setenv("WVT_BB_SIM_UNPLUG", "0.2", 1);
+    os::setEnv("WVT_BB_SIM_UNPLUG", "0.2");
     check(d->start([](const uint8_t*, int64_t) {}, [](int64_t, const char*) {}, err), "start again");
     sleepS(0.6);
     check(d->fatalError().find("unplugged") != std::string::npos, "unplug: " + d->fatalError());
     d->stop();
-    unsetenv("WVT_BB_SIM_UNPLUG");
+    os::unsetEnv("WVT_BB_SIM_UNPLUG");
 }
 
 // A SigMF recording across two retunes: the capture segments must start where
 // the samples of the new tuning start.
 void testRecordRetune() {
     printf("recording across retunes\n");
-    char tmpl[] = "/tmp/wvt_bb_check_XXXXXX";
-    const char* dir = mkdtemp(tmpl);
+    const std::string tmpDir = os::makeTempDir("wvt_bb_check_");
+    const char* dir = tmpDir.empty() ? nullptr : tmpDir.c_str();
     if (!dir) {
         check(false, "temp folder");
         return;
@@ -248,8 +248,7 @@ void testRecordRetune() {
             check(std::fabs(before - expect[i - 1]) < 2.5e3, b);
         }
     }
-    const std::string cmd = std::string("rm -rf '") + dir + "'";
-    if (system(cmd.c_str()) != 0) fprintf(stderr, "could not remove %s\n", dir);
+    if (!os::removeTree(dir)) fprintf(stderr, "could not remove %s\n", dir);
 }
 }  // namespace
 

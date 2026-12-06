@@ -4,7 +4,6 @@
 // the segment) through the channel filter of the viewer (or the full band).
 // The open tab's calculation runs on its own worker; each tab keeps its last
 // result, so a tab shows again at once.
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -12,8 +11,9 @@
 #include <cstring>
 
 #include "app/app.h"
-#include "app/platform_x11.h"
+#include "app/platform_window.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "dsp/detect.h"
 #include "io/recorder.h"
 #include "io/sigmf_annotate.h"
@@ -126,10 +126,7 @@ void finiteRange(const std::vector<double>& v, double pad, double& lo, double& h
     hi += pad;
 }
 
-bool fileExists(const std::string& p) {
-    struct stat st;
-    return ::stat(p.c_str(), &st) == 0;
-}
+bool fileExists(const std::string& p) { return os::exists(p); }
 }  // namespace
 
 // ---------------------------------------------------------------------------

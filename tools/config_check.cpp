@@ -2,8 +2,6 @@
 // numbers in base units and the refused SI suffixes, "~", unknown keys and
 // bad values with their line numbers, duplicates, SDR profiles, sdr.default,
 // and the file search order.
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +12,7 @@
 
 #include "app/config.h"
 #include "common/paths.h"
+#include "common/os.h"
 
 namespace {
 int failures = 0;
@@ -21,6 +20,15 @@ int failures = 0;
 void check(bool ok, const std::string& what) {
     printf("  [%s] %s\n", ok ? " ok " : "FAIL", what.c_str());
     if (!ok) ++failures;
+}
+
+// The home folder for the config folder rules: $HOME, and on Windows also
+// %APPDATA%, so that the user config folder is <home>/.config/wvt there too.
+void setHome(const std::string& home) {
+    os::setEnv("HOME", home);
+#ifdef _WIN32
+    os::setEnv("APPDATA", home + "/.config");
+#endif
 }
 
 struct Parsed {
@@ -309,28 +317,27 @@ int main() {
         std::vector<std::string> w;
         std::string err;
         check(!loadConfigFile("/nonexistent/wvt.conf", c, w, err) && !err.empty(), "a missing file: false, err");
-        const char* tmp = getenv("TMPDIR");
-        const std::string path = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_config_check_" + std::to_string(getpid()) + ".conf";
-        if (FILE* f = fopen(path.c_str(), "w")) {
+        const std::string path = os::tempDir() + "/wvt_config_check_" + std::to_string(os::processId()) + ".conf";
+        if (FILE* f = os::openFile(path, "w")) {
             fputs("fft.size = 4096\nbad line\n", f);
             fclose(f);
         }
         const bool ok = loadConfigFile(path, c, w, err);
-        const std::string base = path.substr(path.rfind('/') + 1);
+        const std::string base = os::baseName(path);
         check(ok && c.fftSize == 4096 && w.size() == 1 && w[0].rfind(base + ":2:", 0) == 0,
               "a file: read, messages named after the file");
-        unlink(path.c_str());
+        os::removeFile(path);
 
         bool req = false;
-        unsetenv("WVT_CONFIG");
+        os::unsetEnv("WVT_CONFIG");
         const ConfigDir folder{"/cfg", "next to the program"};
         check(configPath("/opt/a.conf", folder, req) == "/opt/a.conf" && req, "--config first, required");
-        setenv("WVT_CONFIG", "/etc/b.conf", 1);
+        os::setEnv("WVT_CONFIG", "/etc/b.conf");
         check(configPath("", folder, req) == "/etc/b.conf" && req, "then $WVT_CONFIG, required");
-        unsetenv("WVT_CONFIG");
+        os::unsetEnv("WVT_CONFIG");
         check(configPath("", folder, req) == "/cfg/wvt.conf" && !req, "then wvt.conf in the config folder, optional");
         check(configPath("", ConfigDir{}, req).empty() && !req, "no config folder: no file");
-        setenv("HOME", "/home/u", 1);
+        os::setEnv("HOME", "/home/u");
         check(configPath("~/c.conf", folder, req) == "/home/u/c.conf", "~ in --config");
     }
 
@@ -341,15 +348,14 @@ int main() {
         //   T/portable/{wvt,config/}                  a program with config/ next to it
         //   T/repo/{build/wvt,config/}                the repository layout
         //   T/bare/                                   a program without a config/
-        const char* tmp = getenv("TMPDIR");
-        std::string t = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_config_dir_" + std::to_string(getpid());
+        std::string t = os::tempDir() + "/wvt_config_dir_" + std::to_string(os::processId());
         for (const char* d : {"", "/home", "/home/.config", "/home/.config/wvt", "/portable", "/portable/config", "/repo",
                               "/repo/build", "/repo/config", "/bare"})
-            mkdir((t + d).c_str(), 0755);
+            os::makeDir(t + d);
         t = canonicalPath(t);
         for (const char* f : {"/home/.config/wvt/wvt.conf", "/home/.config/wvt/zmq_a.ini"})
-            if (FILE* fp = fopen((t + f).c_str(), "w")) fclose(fp);
-        setenv("HOME", (t + "/home").c_str(), 1);
+            if (FILE* fp = os::openFile(t + f, "w")) fclose(fp);
+        setHome(t + "/home");
         ConfigDir d;
         std::string err;
 
@@ -359,7 +365,7 @@ int main() {
               "--config-dir first");
         check(configFindDir("", t + "/portable", d, err) && d.path == t + "/portable/config" && d.why == "next to the program",
               "then config/ next to the program");
-        check(configFindDir("", t + "/repo/build", d, err) && d.path == t + "/repo/config" && d.why == "above the program",
+        check(configFindDir("", t + "/repo/build", d, err) && d.path == canonicalPath(t + "/repo/config") && d.why == "above the program",
               "then config/ above the program (the repository from build/)");
         const std::string repoNote = configUnusedNote(d);
         check(repoNote.find("wvt.conf") != std::string::npos && repoNote.find("zmq_a.ini") != std::string::npos,
@@ -368,15 +374,15 @@ int main() {
               "then ~/.config/wvt");
         check(configUnusedNote(d).empty(), "no note when ~/.config/wvt is the folder");
         check(configFindDir("", "", d, err) && d.why == "home folder", "no program folder: ~/.config/wvt");
-        setenv("HOME", (t + "/bare").c_str(), 1);
+        setHome(t + "/bare");
         check(configFindDir("", t + "/bare", d, err) && d.path.empty(), "no folder at all: empty");
         check(configUnusedNote(ConfigDir{t + "/repo/config", "above the program"}).empty(),
               "no note when ~/.config/wvt does not exist");
 
-        for (const char* f : {"/home/.config/wvt/wvt.conf", "/home/.config/wvt/zmq_a.ini"}) unlink((t + f).c_str());
+        for (const char* f : {"/home/.config/wvt/wvt.conf", "/home/.config/wvt/zmq_a.ini"}) os::removeFile(t + f);
         for (const char* r : {"/home/.config/wvt", "/home/.config", "/home", "/portable/config", "/portable", "/repo/build",
                               "/repo/config", "/repo", "/bare", ""})
-            rmdir((t + r).c_str());
+            os::removeDir(t + r);
     }
 
     printf("matching devices\n");

@@ -73,9 +73,14 @@ std::string noDeviceReason(cudaError_t e) {
     std::string r = "CUDA cannot start: " + errorText(e);
     // The driver's cuInit failed. This is a state of the computer, not of wvt.
     if (e == cudaErrorUnknown)
+#ifdef _WIN32
+        r += "; the NVIDIA driver (CUDA " + versionText(driver) +
+             ") did not start: check the display adapter in Device Manager, and install the NVIDIA driver again";
+#else
         r += "; the NVIDIA driver (CUDA " + versionText(driver) +
              ") did not start: check that the nvidia_uvm module is loaded (lsmod, /dev/nvidia-uvm), "
              "that you can open /dev/nvidia*, and the NVRM messages in dmesg";
+#endif
     return r;
 }
 

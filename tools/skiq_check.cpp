@@ -27,6 +27,7 @@
 
 #include "device/sdr_device.h"
 #include "device/sdr_tx.h"
+#include "common/os.h"
 #ifdef WVT_HAVE_SKIQ
 #include "sidekiq_api.h"  // the simulator's, for skiq_sim_tx_state
 #endif
@@ -123,8 +124,8 @@ void testTxHelpers() {
 void sleepS(double s) { std::this_thread::sleep_for(std::chrono::duration<double>(s)); }
 
 void setEnv(const char* k, const char* v) {
-    if (v) setenv(k, v, 1);
-    else unsetenv(k);
+    if (v) os::setEnv(k, v);
+    else os::unsetEnv(k);
 }
 
 StreamConfig simCfg() {

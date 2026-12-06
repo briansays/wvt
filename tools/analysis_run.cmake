@@ -7,7 +7,7 @@
 #                prints "skipped" without one.
 # -DWVT=<wvt> -DDIR=<scratch folder> -DMODE=cli|window
 set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect)
-if(MODE STREQUAL "window" AND NOT DEFINED ENV{DISPLAY})
+if(MODE STREQUAL "window" AND NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32)
   message("no DISPLAY: skipped")
   return()
 endif()

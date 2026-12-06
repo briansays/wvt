@@ -6,11 +6,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <unistd.h>
 
 #include "app/app.h"
 #include "app/file_dialog.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "implot.h"
 #include "io/session.h"
 
@@ -26,10 +26,7 @@ double tidy(float v) {
 Session App::sessionFromState() const {
     Session s;
     s.file = file_ ? file_->path() : "";
-    if (!s.file.empty() && s.file[0] != '/') {
-        char cwd[4096];
-        if (getcwd(cwd, sizeof cwd)) s.file = std::string(cwd) + "/" + s.file;
-    }
+    s.file = os::absolutePath(s.file);
     s.fp = fp_;
     s.rate = fs_;
     s.fc = fc_;

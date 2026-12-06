@@ -67,7 +67,7 @@ struct WvtConfig {
     int gpuDevice = -1;        // -1 = the best GPU
     double uiScale = 1;
     int uiWidth = 1600, uiHeight = 950;
-    std::string logFolder;  // empty: $WVT_LOG_DIR, then $TMPDIR, then /tmp
+    std::string logFolder;  // empty: $WVT_LOG_DIR, then the temp folder ($TMPDIR or /tmp; Windows %TEMP%)
 
     // Network stream (issue #96): the default address of both sides, the
     // publisher's (to the subscriber) and the subscriber's (where it
@@ -143,12 +143,12 @@ bool loadConfigFile(const std::string& path, WvtConfig& cfg, std::vector<std::st
 //   1. --config-dir DIR
 //   2. <program folder>/config
 //   3. <program folder>/../config   (the repository's config/ from build/)
-//   4. ~/.config/wvt
+//   4. ~/.config/wvt (Windows: %APPDATA%\wvt)
 struct ConfigDir {
     std::string path;  // empty: no folder exists
     std::string why;   // "--config-dir", "next to the program", "above the program", "home folder"
 };
-// The home folder entry: ~/.config/wvt.
+// The home folder entry: ~/.config/wvt (Windows: %APPDATA%\wvt).
 std::string configHomeDir();
 // Finds the folder. `exeDir` is the program folder (executableDir(); a
 // parameter for the checks). False (err set) only when --config-dir names a

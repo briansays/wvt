@@ -1,6 +1,7 @@
 # wvt — IQ waveform visualization tool
 
-An X11 desktop tool to examine raw IQ recordings from software-defined radios.
+A desktop tool to examine raw IQ recordings from software-defined radios, for Linux and macOS (X11)
+and Windows.
 The left side shows a spectrum and a waterfall. The right side shows I/Q, AM, FM and PM plots
 that share one time axis. When you pan or zoom one plot, all the other plots follow.
 
@@ -21,7 +22,7 @@ that share one time axis. When you pan or zoom one plot, all the other plots fol
 - **Plot snapshots:** PNG files of the plots, as they show on the screen.
 - **Point measurements:** two markers on the plots, and the time, frequency and value between them.
 - **File sessions:** save the recording, the view, the plot settings and the channel, and open them again later.
-- **GPU processing:** CUDA on NVIDIA GPUs (Linux) and Metal on Apple GPUs (macOS).
+- **GPU processing:** CUDA on NVIDIA GPUs (Linux and Windows) and Metal on Apple GPUs (macOS).
 
 ## Quick start
 
@@ -51,6 +52,16 @@ cd docker && cp .env.example .env            # then set your user ID and display
 docker compose run --rm wvt                  # the window, the files and the simulator
 docker compose run --rm wvt-sdr              # Linux: also the USB SDRs, the host network and the sound
 ```
+
+On Windows, use Visual Studio 2022 and, as an option, vcpkg for the libraries. In **Developer
+PowerShell for VS 2022**, type:
+
+```powershell
+scripts\build.ps1 -Test                       # build in build.windows, then run the self-checks
+build.windows\Release\wvt.exe
+```
+
+Or use the Linux version in WSL2. Refer to "Windows" in the [User Manual](docs/MANUAL.md#windows).
 
 ## Documentation
 

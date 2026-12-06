@@ -11,7 +11,7 @@
 #include "common/build_info.h"
 #include "app/file_dialog.h"
 #include "gpu/gpu.h"
-#include "app/platform_x11.h"
+#include "app/platform_window.h"
 #include "common/ui_util.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -273,7 +273,7 @@ void App::drawHelpWindows() {
             ImGui::Text("Version: %s", buildVersionTag());  // blank on a commit with no version tag
             ImGui::Text("Build: %s", buildGitHash());
             const GpuInfo& g = gpuInfo();
-            ImGui::Text("Renderer: %s", win_.usingGL() ? "GLX" : "software");
+            ImGui::Text("Renderer: %s", win_.rendererName());
             if (!g.built) ImGui::TextUnformatted("GPU: not built in (CPU only)");
             else if (!g.available) ImGui::Text("GPU (%s): not used, %s", g.backend.c_str(), g.reason.c_str());
             else ImGui::Text("GPU (%s): %s, %s", g.backend.c_str(), g.name.c_str(), g.version.c_str());

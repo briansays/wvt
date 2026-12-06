@@ -1,6 +1,10 @@
 #pragma once
-// Native X11 window + Dear ImGui platform glue. Renders with GLX/OpenGL when
-// available, otherwise falls back to a software rasterizer + XPutImage.
+// The native window + Dear ImGui platform glue (docs/design/windows-port-plan.md).
+// One implementation for each platform:
+//   platform_x11.cpp    Linux and macOS (XQuartz): Xlib, GLX, XPutImage
+//   platform_win32.cpp  Windows: Win32, WGL, StretchDIBits
+// Each renders with OpenGL when available, otherwise with the software
+// rasterizer (sw_renderer.h).
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -8,14 +12,16 @@
 
 #include "imgui.h"
 
-class X11Window {
+class PlatformWindow {
 public:
-    X11Window();
-    ~X11Window();
+    PlatformWindow();
+    ~PlatformWindow();
+    PlatformWindow(const PlatformWindow&) = delete;
+    PlatformWindow& operator=(const PlatformWindow&) = delete;
 
     bool create(const char* title, int w, int h, bool forceSoftware, std::string& err);
     void setTitle(const std::string& title);
-    // Blocks up to timeout seconds for X events or a wake(); then feeds all
+    // Blocks up to timeout seconds for window events or a wake(); then feeds all
     // pending events to ImGui. Returns false when the window was closed.
     bool pumpEvents(double timeoutSec);
     void newFrame();
@@ -29,6 +35,8 @@ public:
     void rebuildFonts();  // after changing the font atlas
 
     bool usingGL() const;
+    // "GLX", "WGL" or "software", for the status bar and the log.
+    const char* rendererName() const;
     bool screenshot(const std::string& path);  // writes a binary PPM
     // The last rendered frame as RGB, top row first (3 bytes per pixel).
     void readFrame(int& w, int& h, std::vector<uint8_t>& rgb);

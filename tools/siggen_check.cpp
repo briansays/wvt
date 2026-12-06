@@ -17,13 +17,13 @@
 #include <random>
 #include <sstream>
 #include <string>
-#include <sys/stat.h>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "dsp/dsp.h"
 #include "io/iq_file.h"
+#include "common/os.h"
 #include "io/sigmf_annotate.h"
 #include "common/json.h"
 #include "siggen/siggen.h"
@@ -82,8 +82,8 @@ std::string readFile(const std::string& path) {
 }
 
 int64_t fileSize(const std::string& path) {
-    struct stat st{};
-    return stat(path.c_str(), &st) == 0 ? (int64_t)st.st_size : -1;
+    const os::FileInfo fi = os::stat(path);
+    return fi.exists ? fi.size : -1;
 }
 
 void writeCf32(const std::string& path, const std::vector<cf>& v) {
@@ -1265,8 +1265,7 @@ int main(int argc, char** argv) {
         rec.stop();
         std::ifstream in(base + ".sigmf-meta");
         const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        struct stat st{};
-        check(!started && kept == "{\"old\": true}" && stat((base + ".sigmf-data").c_str(), &st) != 0 &&
+        check(!started && kept == "{\"old\": true}" && !os::exists(base + ".sigmf-data") &&
                   err.find(".sigmf-meta") != std::string::npos,
               "recorder: an existing .sigmf-meta is kept, nothing is recorded", err);
         remove((base + ".sigmf-meta").c_str());
@@ -1274,8 +1273,7 @@ int main(int argc, char** argv) {
         // Without the old file it starts, and writes both.
         const bool ok = rec.start(std::make_shared<SampleRing>(1 << 16, 4), src, rc, err);
         rec.stop();
-        check(ok && stat((base + ".sigmf-meta").c_str(), &st) == 0 && st.st_size > 20 &&
-                  stat((base + ".sigmf-data").c_str(), &st) == 0,
+        check(ok && fileSize(base + ".sigmf-meta") > 20 && os::exists(base + ".sigmf-data"),
               "recorder: a new name records data and metadata", err);
         remove((base + ".sigmf-meta").c_str());
         remove((base + ".sigmf-data").c_str());
@@ -1360,14 +1358,14 @@ int main(int argc, char** argv) {
         check(describeTxLimits(l) == "max gain 30.00 dB; 902 MHz to 928 MHz, 2.4 GHz to 2.4835 GHz", "TX limits: description",
               describeTxLimits(l));
 
-        setenv("WVT_TX_MAX_GAIN", "12.5", 1);
-        setenv("WVT_TX_ALLOW", "1G:2G", 1);
+        os::setEnv("WVT_TX_MAX_GAIN", "12.5");
+        os::setEnv("WVT_TX_ALLOW", "1G:2G");
         TxLimits e;
         const bool envOk = txLimitsFromEnv(e, err) && e.maxGain == 12.5 && e.allow.size() == 1 && e.allow[0].hi == 2e9;
-        setenv("WVT_TX_ALLOW", "2G:1G", 1);
+        os::setEnv("WVT_TX_ALLOW", "2G:1G");
         const bool envBad = !txLimitsFromEnv(e, err) && err.find("WVT_TX_ALLOW") != std::string::npos;
-        unsetenv("WVT_TX_MAX_GAIN");
-        unsetenv("WVT_TX_ALLOW");
+        os::unsetEnv("WVT_TX_MAX_GAIN");
+        os::unsetEnv("WVT_TX_ALLOW");
         check(envOk && envBad, "TX limits: from the environment", err);
 
         // The strictest of several sources (issue #88).

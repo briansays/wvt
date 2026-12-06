@@ -10,6 +10,7 @@
 #include "app/app.h"
 #include "app/file_dialog.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "common/ui_util.h"
 
 namespace {
@@ -26,7 +27,7 @@ double nowSec() {
 
 
 
-std::string baseName(const std::string& p) { return p.substr(p.find_last_of('/') + 1); }
+std::string baseName(const std::string& p) { return os::baseName(p); }
 }  // namespace
 
 bool App::exportBusy() const { return exJob_ && exSt_.active; }

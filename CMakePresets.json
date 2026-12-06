@@ -1,0 +1,70 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "description": "Windows, Visual Studio 2022, 64-bit. The build folder is build.<preset>.",
+      "binaryDir": "${sourceDir}/build.${presetName}",
+      "generator": "Visual Studio 17 2022",
+      "architecture": { "value": "x64", "strategy": "set" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "windows",
+      "inherits": "windows-base",
+      "displayName": "Windows (MSVC, vcpkg)",
+      "description": "The libraries come from vcpkg (vcpkg.json). Set VCPKG_ROOT to your vcpkg folder.",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "WVT_WITH_PROTOBUF": "ON"
+      }
+    },
+    {
+      "name": "windows-no-vcpkg",
+      "inherits": "windows-base",
+      "displayName": "Windows (MSVC, no vcpkg)",
+      "description": "No vcpkg. Each optional library is used if CMake finds it (RTLSDR_DIR, UHD_DIR, SIGNALHOUND_SDK_DIR).",
+      "cacheVariables": {
+        "WVT_WITH_PROTOBUF": "AUTO"
+      }
+    },
+    {
+      "name": "windows-ci",
+      "inherits": "windows",
+      "displayName": "Windows CI (warnings are errors, simulated BB60)",
+      "cacheVariables": {
+        "WVT_WERROR": "ON",
+        "WVT_BB_SIM": "ON",
+        "WVT_WITH_CUDA": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows", "configurePreset": "windows", "configuration": "Release" },
+    { "name": "windows-no-vcpkg", "configurePreset": "windows-no-vcpkg", "configuration": "Release" },
+    { "name": "windows-ci", "configurePreset": "windows-ci", "configuration": "Release" }
+  ],
+  "testPresets": [
+    {
+      "name": "windows",
+      "configurePreset": "windows",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-no-vcpkg",
+      "configurePreset": "windows-no-vcpkg",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-ci",
+      "configurePreset": "windows-ci",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

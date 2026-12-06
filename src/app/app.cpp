@@ -10,7 +10,8 @@
 #include "imgui_internal.h"
 #include "io/session.h"
 #include "common/log.h"
-#include "app/platform_x11.h"
+#include "common/os.h"
+#include "app/platform_window.h"
 
 namespace {
 const int kFftSizes[] = {64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536};
@@ -39,7 +40,7 @@ float dbGroupW() {
 }
 }  // namespace
 
-App::App(X11Window& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
+App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     auto wake = [this] { win_.wake(); };
     wfWorker_ = std::make_unique<Worker<WaterfallReq, WaterfallRes>>(computeWaterfall, wake, "waterfall");
     dmWorker_ = std::make_unique<Worker<DemodReq, DemodRes>>(computeDemod, wake, "demod");
@@ -246,9 +247,7 @@ std::string App::onSourceChanged(bool resetView) {
     wf_.reset();
     dm_.reset();
     ov_.reset();
-    std::string name = file_ ? file_->path() : "";
-    size_t sl = name.find_last_of('/');
-    if (sl != std::string::npos) name = name.substr(sl + 1);
+    const std::string name = file_ ? os::baseName(file_->path()) : "";
     win_.setTitle(file_ ? "wvt - " + name : "wvt - IQ waveform viewer");
     return segNote;
 }
@@ -1497,7 +1496,7 @@ void App::drawStatusBar() {
     if (fMarkers_) s += "   | dF=" + fmtSI(std::fabs(fm2_ - fm1_), "Hz", 6);
     if (const std::string pt = pointReadout(); !pt.empty()) s += "   | " + pt;
     char rest[64];
-    snprintf(rest, sizeof rest, "%s | %.0f fps", win_.usingGL() ? "GLX" : "software", ImGui::GetIO().Framerate);
+    snprintf(rest, sizeof rest, "%s | %.0f fps", win_.rendererName(), ImGui::GetIO().Framerate);
     const std::string lead = computingText();
     ImGui::AlignTextToFramePadding();
     textElided(s, statusLeftW(lead, rest, false));

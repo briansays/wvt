@@ -1,9 +1,6 @@
 #include "io/session.h"
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
+#include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -11,28 +8,16 @@
 
 #include "common/json.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "io/recorder.h"
 
 namespace {
 // Session files are a few kB; anything larger is a recording.
-constexpr off_t kMaxSessionBytes = 4 << 20;
+constexpr int64_t kMaxSessionBytes = 4 << 20;
 
-std::string dirOf(const std::string& path) {
-    const size_t sl = path.find_last_of('/');
-    return sl == std::string::npos ? "." : sl == 0 ? "/" : path.substr(0, sl);
-}
+std::string dirOf(const std::string& path) { return os::dirName(path); }
 
-bool exists(const std::string& path) {
-    struct stat st{};
-    return stat(path.c_str(), &st) == 0;
-}
-
-std::string absolute(const std::string& path) {
-    std::string p = expandHome(path);
-    if (!p.empty() && p[0] == '/') return p;
-    char cwd[PATH_MAX];
-    return getcwd(cwd, sizeof cwd) ? std::string(cwd) + "/" + p : p;
-}
+std::string absolute(const std::string& path) { return os::absolutePath(expandHome(path)); }
 
 // "cf32_le": the short format name, as in SigMF and the chain files.
 std::string datatype(const FormatParams& fp) {
@@ -41,7 +26,7 @@ std::string datatype(const FormatParams& fp) {
 }
 
 bool readText(const std::string& path, std::string& text, std::string& err) {
-    FILE* f = fopen(path.c_str(), "rb");
+    FILE* f = os::openFile(path, "rb");
     if (!f) {
         err = "cannot open " + path + ": " + errnoText(errno);
         return false;
@@ -64,15 +49,15 @@ std::string defaultSessionPath(const std::string& recordingPath) {
             return base + ".wvtsession.json";
         }
     }
-    const size_t dot = base.find_last_of('.'), sl = base.find_last_of('/');
+    const size_t dot = base.find_last_of('.'), sl = os::lastSep(base);
     if (dot != std::string::npos && (sl == std::string::npos || dot > sl + 1)) base.resize(dot);
     return base + ".wvtsession.json";
 }
 
 bool isSessionFile(const std::string& path) {
     const std::string full = expandHome(path);
-    struct stat st{};
-    if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > kMaxSessionBytes || st.st_size < 2) return false;
+    const os::FileInfo st = os::stat(full);
+    if (!st.regular || st.size > kMaxSessionBytes || st.size < 2) return false;
     std::string text, err;
     if (!readText(full, text, err)) return false;
     const size_t first = text.find_first_not_of(" \t\r\n");
@@ -148,7 +133,7 @@ bool sessionFromJson(const std::string& text, const std::string& sessionPath, Se
         err = "the session names no recording";
         return false;
     }
-    if (!o.fileRel.empty() && o.fileRel[0] != '/') o.fileRel = dirOf(absolute(sessionPath)) + "/" + o.fileRel;
+    if (!o.fileRel.empty() && !os::isAbsolute(o.fileRel)) o.fileRel = os::joinPath(dirOf(absolute(sessionPath)), o.fileRel);
     bool be = false;
     if (!parseFormatName(rec->string("datatype", "cf32_le"), o.fp.fmt, be)) {
         err = "unknown datatype " + rec->string("datatype");
@@ -256,25 +241,28 @@ bool sessionFromJson(const std::string& text, const std::string& sessionPath, Se
 
 bool saveSession(const std::string& path, const Session& s, bool overwrite, std::string& err) {
     const std::string full = expandHome(path);
-    if (!overwrite && exists(full)) {
+    if (!overwrite && os::exists(full)) {
         err = full + " exists";
         return false;
     }
     Session out = s;
     // The recording path from the session's folder, when it is in that folder or below it.
-    const std::string dir = dirOf(absolute(full)) + "/";
+    const std::string dir = os::joinPath(dirOf(absolute(full)), "");
     out.fileRel = out.file.rfind(dir, 0) == 0 ? out.file.substr(dir.size()) : "";
+    // The file keeps '/' as the separator, so a session from Windows opens on
+    // Linux and macOS too. Windows reads '/' as a separator.
+    if (os::kSep != '/') std::replace(out.fileRel.begin(), out.fileRel.end(), os::kSep, '/');
     const std::string text = sessionToJson(out);
     const std::string tmp = full + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = os::openFile(tmp, "wb");
     if (!f) {
         err = "cannot write " + tmp + ": " + errnoText(errno);
         return false;
     }
     const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-    if (fclose(f) != 0 || !ok || rename(tmp.c_str(), full.c_str()) != 0) {
+    if (fclose(f) != 0 || !ok || !os::replaceFile(tmp, full)) {
         err = "cannot write " + full + ": " + errnoText(errno);
-        unlink(tmp.c_str());
+        os::removeFile(tmp);
         return false;
     }
     return true;
@@ -292,6 +280,6 @@ bool loadSession(const std::string& path, Session& s, std::string& err) {
 }
 
 std::string sessionRecording(const Session& s) {
-    if (!s.fileRel.empty() && exists(s.fileRel)) return s.fileRel;
+    if (!s.fileRel.empty() && os::exists(s.fileRel)) return s.fileRel;
     return s.file;
 }

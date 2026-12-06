@@ -1,0 +1,16 @@
+{
+  "$comment": "The libraries of wvt on Windows (docs/design/windows-port-plan.md, Phase 4). CMake uses this file when you give the vcpkg toolchain file (scripts/build.ps1 does this when it finds vcpkg). Linux and macOS do not use it. UHD is not in vcpkg: use the installer from Ettus Research. The Signal Hound SDK is not in vcpkg: set SIGNALHOUND_SDK_DIR.",
+  "name": "wvt",
+  "version-string": "1.0.0",
+  "description": "IQ waveform visualization tool",
+  "license": "MIT",
+  "supports": "windows & x64",
+  "dependencies": [
+    "protobuf",
+    "rtlsdr",
+    {
+      "name": "zeromq",
+      "features": ["draft"]
+    }
+  ]
+}

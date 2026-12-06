@@ -1,9 +1,22 @@
 #include "net/zmq_wire.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include "common/os.h"
+#else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -328,6 +341,38 @@ std::string pickStreamAddress(const std::vector<StreamIface>& ifaces) {
     return (ip.empty() ? std::string("127.0.0.1") : ip) + ":" + std::to_string(kStreamDefaultPort);
 }
 
+#ifdef _WIN32
+// Windows: GetAdaptersAddresses. One entry for each IPv4 address of an adapter.
+std::vector<StreamIface> streamInterfaces() {
+    std::vector<StreamIface> out;
+    ULONG size = 16 << 10;
+    std::vector<unsigned char> buf;
+    ULONG rc = ERROR_BUFFER_OVERFLOW;
+    for (int tries = 0; tries < 3 && rc == ERROR_BUFFER_OVERFLOW; ++tries) {
+        buf.resize(size);
+        rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                                  nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &size);
+    }
+    if (rc != NO_ERROR) return out;
+    for (auto* a = reinterpret_cast<const IP_ADAPTER_ADDRESSES*>(buf.data()); a; a = a->Next) {
+        for (const IP_ADAPTER_UNICAST_ADDRESS* u = a->FirstUnicastAddress; u; u = u->Next) {
+            const sockaddr* sa = u->Address.lpSockaddr;
+            if (!sa || sa->sa_family != AF_INET) continue;
+            char ip[INET_ADDRSTRLEN] = {};
+            if (!inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, ip, sizeof ip)) continue;
+            StreamIface f;
+            f.name = os::narrow(a->FriendlyName);
+            f.ip = ip;
+            f.up = a->OperStatus == IfOperStatusUp;
+            f.running = f.up;
+            f.loopback = a->IfType == IF_TYPE_SOFTWARE_LOOPBACK;
+            f.pointToPoint = a->IfType == IF_TYPE_PPP || a->IfType == IF_TYPE_TUNNEL;
+            out.push_back(std::move(f));
+        }
+    }
+    return out;
+}
+#else
 std::vector<StreamIface> streamInterfaces() {
     std::vector<StreamIface> out;
     ifaddrs* list = nullptr;
@@ -349,6 +394,7 @@ std::vector<StreamIface> streamInterfaces() {
     freeifaddrs(list);
     return out;
 }
+#endif
 
 std::string defaultStreamAddress() { return pickStreamAddress(streamInterfaces()); }
 

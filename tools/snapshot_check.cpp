@@ -1,7 +1,6 @@
 // Plot snapshot self-test (issue #13): file names and numbering, the crop, and
 // the PNG writer (chunk layout, CRCs, size and colour type). Exit status is
 // nonzero on failure.
-#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +9,7 @@
 #include <vector>
 
 #include "io/snapshot.h"
+#include "common/os.h"
 
 namespace {
 int failures = 0;
@@ -146,18 +146,17 @@ void testPng(const std::string& dir) {
 }  // namespace
 
 int main() {
-    char tmpl[] = "/tmp/wvt_snapshot_check_XXXXXX";
-    const char* dir = mkdtemp(tmpl);
+    const std::string tmpDir = os::makeTempDir("wvt_snapshot_check_");
+    const char* dir = tmpDir.empty() ? nullptr : tmpDir.c_str();
     if (!dir) {
-        perror("mkdtemp");
+        perror("makeTempDir");
         return 2;
     }
     testNames();
     testIndex(dir);
     testCrop();
     testPng(dir);
-    std::string cmd = std::string("rm -rf '") + dir + "'";
-    if (system(cmd.c_str()) != 0) fprintf(stderr, "could not remove %s\n", dir);
+    if (!os::removeTree(dir)) fprintf(stderr, "could not remove %s\n", dir);
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }

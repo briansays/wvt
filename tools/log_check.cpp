@@ -2,7 +2,6 @@
 // file filtering, the log file name and header, name clashes, a missing log
 // folder (made), and lines from many threads at once. Writes into a fresh temp folder. Exit status is
 // nonzero on failure.
-#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +13,7 @@
 #include <vector>
 
 #include "common/log.h"
+#include "common/os.h"
 
 namespace {
 int failures = 0;
@@ -260,12 +260,11 @@ void testThreads(const std::string& dir) {
 }  // namespace
 
 int main() {
-    char tmpl[] = "/tmp/wvt_log_check_XXXXXX";
-    if (!mkdtemp(tmpl)) {
-        perror("mkdtemp");
+    const std::string dir = os::makeTempDir("wvt_log_check_");
+    if (dir.empty()) {
+        perror("makeTempDir");
         return 1;
     }
-    std::string dir = tmpl;
     testLevels();
     testArgs();
     testFile(dir);
@@ -274,8 +273,7 @@ int main() {
     testNoFile(dir);
     testMakeFolder(dir);
     testThreads(dir);
-    std::string cmd = "rm -rf '" + dir + "'";
-    if (system(cmd.c_str()) != 0) fprintf(stderr, "could not remove %s\n", dir.c_str());
+    if (!os::removeTree(dir)) fprintf(stderr, "could not remove %s\n", dir.c_str());
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
