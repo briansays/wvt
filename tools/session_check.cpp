@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "io/session.h"
+#include "common/log.h"
 #include "common/os.h"
 
 namespace {
@@ -140,8 +141,13 @@ int main() {
               R"({"open": true, "tab": "pulses", "pulses": {"threshold_db": 9.5, "auto": false}, "x": [1, null, "a\"b"]})",
           "jsonWrite keeps the members in order");
     check(sessionRecording(r) == rec, "the recording: " + sessionRecording(r));
-    std::ifstream in(sess);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // The stream is closed after the read: Windows cannot replace a file
+    // (or rename its folder) while a handle to it is open (below).
+    std::string text;
+    {
+        std::ifstream in(sess);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     check(text.find("\"relative_path\": \"rec_915MHz.cs16\"") != std::string::npos, "the recording beside it is saved by name");
 
     printf("files\n");
@@ -159,7 +165,7 @@ int main() {
 
     printf("moved folder\n");
     const std::string moved = dir + "/moved";
-    os::replaceFile(dir + "/caps", moved);
+    check(os::replaceFile(dir + "/caps", moved), "the folder is moved: " + errnoText(errno));
     check(loadSession(moved + "/rec.wvtsession.json", r, err) && sessionRecording(r) == moved + "/rec_915MHz.cs16",
           "the recording is found beside the moved session: " + sessionRecording(r));
 

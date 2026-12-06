@@ -108,8 +108,8 @@ void testFile(const std::string& dir) {
     cfg.consoleStream = con;
     logInit(cfg);
     std::string path = logFilePath();
-    std::string name = path.substr(path.rfind('/') + 1);
-    check(path.rfind(dir + "/wvt_log_", 0) == 0, "file in --log-dir: " + path);
+    std::string name = os::baseName(path);
+    check(path.rfind(os::joinPath(dir, "wvt_log_"), 0) == 0, "file in --log-dir: " + path);
     check(name.size() == strlen("wvt_log_YYYYMMDD_HHMMSS.log") && name.substr(name.size() - 4) == ".log",
           "name wvt_log_<date>_<time>.log");
 

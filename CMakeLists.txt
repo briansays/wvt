@@ -706,8 +706,10 @@ if(NOT WVT_WITH_ZMQ STREQUAL "OFF")
   # wvt_zmq is the target that wvt and the checks link to get libzmq.
   add_library(wvt_zmq INTERFACE)
 
-  # 1. A system libzmq with the draft API
-  if(PKG_CONFIG_FOUND AND NOT WVT_ZMQ_SOURCE_DIR)
+  # 1. A system libzmq with the draft API. Not on Windows: there step 1b uses
+  # the CMake package, which gives CMake the DLL to copy next to the programs
+  # (pkg-config gives only the link flags).
+  if(PKG_CONFIG_FOUND AND NOT WVT_ZMQ_SOURCE_DIR AND NOT WIN32)
     pkg_check_modules(ZMQPC QUIET IMPORTED_TARGET libzmq)
   endif()
   if(ZMQPC_FOUND)
@@ -1300,6 +1302,14 @@ foreach(_t wvt iqgen siggen_check audio_check log_check segment_check extract_ch
     os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format)
   if(TARGET ${_t})
     target_link_libraries(${_t} PRIVATE wvt_os)
+    # Windows has no rpath: copy the DLLs of the imported libraries (vcpkg:
+    # protobuf, abseil, libzmq) next to each program after each build, so the
+    # self-checks and wvt start from the build folder. Nothing to copy: no-op.
+    if(WIN32 AND NOT CMAKE_VERSION VERSION_LESS 3.21)
+      add_custom_command(TARGET ${_t} POST_BUILD
+        COMMAND "$<IF:$<BOOL:$<TARGET_RUNTIME_DLLS:${_t}>>,${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:${_t}>;$<TARGET_FILE_DIR:${_t}>,${CMAKE_COMMAND};-E;true>"
+        COMMAND_EXPAND_LISTS VERBATIM)
+    endif()
   endif()
 endforeach()
 

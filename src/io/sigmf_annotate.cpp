@@ -74,6 +74,8 @@ bool sigmfReplaceAnnotations(const std::string& metaPath, const std::string& gen
     }
     std::stringstream ss;
     ss << in.rdbuf();
+    // Close before the replace below: Windows cannot replace an open file.
+    in.close();
     JsonValue meta;
     if (!parseJson(ss.str(), meta, err)) {
         err = metaPath + " is not valid JSON: " + err;

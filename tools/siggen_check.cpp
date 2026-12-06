@@ -131,7 +131,7 @@ FileGenJob::Status waitJob(FileGenJob& job) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::string dir = argc > 1 ? argv[1] : "/tmp";
+    const std::string dir = argc > 1 ? argv[1] : os::tempDir();
 
     // --- CW tone frequency and level ---
     {
@@ -1144,7 +1144,7 @@ int main(int argc, char** argv) {
         check(parseJson("{\"k\": " + jsonQuote(text) + "}", j, e) && j.string("k") == text,
               "jsonQuote: quotes, backslash and control characters read back", e);
 
-        const std::string meta = "/tmp/wvt_siggen_check_meta.sigmf-meta";
+        const std::string meta = os::joinPath(dir, "wvt_siggen_check_meta.sigmf-meta");
         auto guess = [&](const std::string& body) {
             std::ofstream(meta) << body;
             return guessMeta(meta);
@@ -1263,8 +1263,12 @@ int main(int argc, char** argv) {
         std::string err;
         const bool started = rec.start(std::make_shared<SampleRing>(1 << 16, 4), src, rc, err);
         rec.stop();
-        std::ifstream in(base + ".sigmf-meta");
-        const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        // Closed before the remove below: Windows cannot remove an open file.
+        std::string kept;
+        {
+            std::ifstream in(base + ".sigmf-meta");
+            kept.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
         check(!started && kept == "{\"old\": true}" && !os::exists(base + ".sigmf-data") &&
                   err.find(".sigmf-meta") != std::string::npos,
               "recorder: an existing .sigmf-meta is kept, nothing is recorded", err);
