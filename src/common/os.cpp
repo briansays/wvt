@@ -548,6 +548,27 @@ std::string makeTempDir(const std::string& prefix) {
 #endif
 }
 
+std::string pathBelow(const std::string& path, const std::string& dir) {
+    const std::string d = trimSeps(dir);
+    if (d.empty()) return {};
+    // A root ("/", "C:\") ends with its separator; another folder must have one next.
+    const bool root = isSep(d.back());
+    const size_t n = d.size();
+    if (path.size() <= n || (!root && !isSep(path[n]))) return {};
+    for (size_t i = 0; i < n; ++i) {
+        const char a = path[i], b = d[i];
+#ifdef _WIN32
+        if (isSep(a) && isSep(b)) continue;
+        if (std::tolower((unsigned char)a) != std::tolower((unsigned char)b)) return {};
+#else
+        if (a != b) return {};
+#endif
+    }
+    size_t at = n;
+    while (at < path.size() && isSep(path[at])) ++at;
+    return path.substr(at);
+}
+
 bool replaceFile(const std::string& from, const std::string& to) {
 #ifdef _WIN32
     if (MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))

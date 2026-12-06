@@ -247,8 +247,7 @@ bool saveSession(const std::string& path, const Session& s, bool overwrite, std:
     }
     Session out = s;
     // The recording path from the session's folder, when it is in that folder or below it.
-    const std::string dir = os::joinPath(dirOf(absolute(full)), "");
-    out.fileRel = out.file.rfind(dir, 0) == 0 ? out.file.substr(dir.size()) : "";
+    out.fileRel = os::pathBelow(out.file, dirOf(absolute(full)));
     // The file keeps '/' as the separator, so a session from Windows opens on
     // Linux and macOS too. Windows reads '/' as a separator.
     if (os::kSep != '/') std::replace(out.fileRel.begin(), out.fileRel.end(), os::kSep, '/');

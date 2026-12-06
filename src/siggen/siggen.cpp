@@ -151,7 +151,7 @@ std::string dirOf(const std::string& path) {
 
 bool saveChain(const std::string& path, const WaveformParams& p, std::string& err) {
     const std::string full = expandHome(path);
-    const std::string dir = os::joinPath(dirOf(full), "");
+    const std::string dir = dirOf(full);
     std::string j = "{\n  \"wvt_chain\": 1,\n";
     j += "  \"sample_rate\": " + jsonNumber(p.rate) + ",\n";
     j += "  \"center_freq\": " + jsonNumber(p.fc) + ",\n";
@@ -161,7 +161,8 @@ bool saveChain(const std::string& path, const WaveformParams& p, std::string& er
     for (size_t i = 0; i < p.chain.size(); ++i) {
         const ChainItem& c = p.chain[i];
         std::string f = c.path;
-        if (f.rfind(dir, 0) == 0) f = f.substr(dir.size());  // beside the chain file, or below it
+        // Beside the chain file, or below it: relative to it.
+        if (const std::string rel = os::pathBelow(f, dir); !rel.empty()) f = rel;
         // A relative path keeps '/' as the separator, so the chain file opens on all systems.
         if (os::kSep != '/' && !os::isAbsolute(f)) std::replace(f.begin(), f.end(), os::kSep, '/');
         std::string fmt = formatName(c.fp.fmt);

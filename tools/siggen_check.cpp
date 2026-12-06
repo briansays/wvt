@@ -905,7 +905,8 @@ int main(int argc, char** argv) {
             return v;
         };
         const std::vector<cf> A = tone(100e3, 0.5, 1000), B = tone(-200e3, 0.25, 600), C = tone(300e3, 0.8, 400);
-        const std::string pa = dir + "/sgcheck_chain_a.cf32", pb = dir + "/sgcheck_chain_b.cf32", pc = dir + "/sgcheck_chain_c.cf32";
+        const std::string pa = os::joinPath(dir, "sgcheck_chain_a.cf32"), pb = os::joinPath(dir, "sgcheck_chain_b.cf32"),
+                          pc = os::joinPath(dir, "sgcheck_chain_c.cf32");
         writeCf32(pa, A);
         writeCf32(pb, B);
         writeCf32(pc, C);

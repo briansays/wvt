@@ -68,6 +68,12 @@ void pathText() {
     check(!os::isAbsolute(""), "'' is relative");
     check(os::isRoot("/") && !os::isRoot("/a"), "isRoot /");
     same(os::trimSeps("/a/b//"), "/a/b", "trimSeps /a/b//");
+    same(os::pathBelow("/d/a/b.cf32", "/d"), "a/b.cf32", "pathBelow /d/a/b.cf32 /d");
+    same(os::pathBelow("/d/a/b.cf32", "/d/"), "a/b.cf32", "pathBelow with a separator at the end of the folder");
+    same(os::pathBelow("/dx/b.cf32", "/d"), "", "pathBelow: /dx is not below /d");
+    same(os::pathBelow("/d", "/d"), "", "pathBelow: the folder itself");
+    same(os::pathBelow("/b.cf32", "/"), "b.cf32", "pathBelow the root");
+    same(os::pathBelow("./b.cf32", "."), "b.cf32", "pathBelow .");
     same(os::trimSeps("/"), "/", "trimSeps / keeps the root");
 #ifdef _WIN32
     same(os::baseName("C:\\a\\b.txt"), "b.txt", "baseName C:\\a\\b.txt");
@@ -83,6 +89,8 @@ void pathText() {
     check(os::isRoot("C:\\") && os::isRoot("C:/") && !os::isRoot("C:\\a"), "isRoot C:\\");
     same(os::trimSeps("C:\\a\\"), "C:\\a", "trimSeps C:\\a\\");
     same(os::trimSeps("C:\\"), "C:\\", "trimSeps C:\\ keeps the root");
+    same(os::pathBelow("C:\\Data/a\\b.cf32", "c:/data\\"), "a\\b.cf32", "pathBelow: '/' and '\\' are the same, no case");
+    same(os::pathBelow("C:\\b.cf32", "C:\\"), "b.cf32", "pathBelow the root C:\\");
 #else
     same(os::baseName("a\\b"), "a\\b", "'\\' is part of a name");
     same(os::dirName("a\\b"), ".", "'\\' is not a separator");

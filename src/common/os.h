@@ -72,6 +72,11 @@ bool isRoot(const std::string& p);
 std::string trimSeps(std::string p);
 // `p` made absolute against the current folder (no link resolution).
 std::string absolutePath(const std::string& p);
+// The part of `path` below the folder `dir` ("a/b.cf32" for "/d/a/b.cf32"
+// and "/d"), or empty when `path` is not in `dir` or below it. Text only: no
+// links are resolved. On Windows '/' and '\' are the same, and letters are
+// compared without case (C:\Data and c:/data are the same folder).
+std::string pathBelow(const std::string& path, const std::string& dir);
 
 // ---------------------------------------------------------------------------
 // Folders
