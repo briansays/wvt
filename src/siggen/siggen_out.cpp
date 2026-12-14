@@ -8,6 +8,7 @@
 
 #include "dsp/dsp.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "common/ui_util.h"
 
 // ---------------------------------------------------------------------------
@@ -37,7 +38,7 @@ bool preload(const WaveformParams& p, std::string& err) {
     return true;
 }
 
-std::string baseName(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
+std::string baseName(const std::string& path) { return os::baseName(path); }
 }  // namespace
 
 bool FileGenJob::start(const WaveformParams& p, const FileGenConfig& cfg, std::string& err) {

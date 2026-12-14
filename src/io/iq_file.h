@@ -59,7 +59,10 @@ private:
     std::string path_;
     const uint8_t* data_ = nullptr;
     uint64_t size_ = 0;
-    int slot_ = -1;  // in the SIGBUS handler's table of mappings
+    int slot_ = -1;  // in the SIGBUS (Windows: exception) handler's table of mappings
+#ifdef _WIN32
+    void* mapping_ = nullptr;  // the mapping handle when slot_ is -1
+#endif
     std::atomic<bool> truncated_{false};
     friend struct MapGuard;
 };

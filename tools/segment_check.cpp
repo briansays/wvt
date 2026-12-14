@@ -2,19 +2,21 @@
 // and bad values, and computeOverview() on a sample range (it must read only
 // inside the range and report file time). Also: a file that gets shorter
 // while it is open (issue #41). Exit status is nonzero on failure.
-#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <filesystem>
+#include <system_error>
 #include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "io/iq_file.h"
+#include "common/os.h"
 
 #include "dsp/engine.h"
 
@@ -135,12 +137,14 @@ void testOverview(const std::string& dir) {
     release = true;
     for (int i = 0; i < 1000 && wk.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     check(seen == 0.25f && wk.progress() < 0, "worker: 25 % while it runs, not known when idle");
-    unlink(path.c_str());
+    os::removeFile(path);
 }
 }  // namespace
 
 // Another program truncates an open file: reads past the new end give zeros
-// and set truncated(), and wvt does not stop with SIGBUS.
+// and set truncated(), and wvt does not stop with SIGBUS. Windows does not let
+// a program truncate a mapped file, so there the truncate must fail and the
+// data must stay.
 void testTruncated(const std::string& dir) {
     printf("file truncated while open\n");
     const std::string path = dir + "/trunc.cf32";
@@ -159,7 +163,16 @@ void testTruncated(const std::string& dir) {
     std::vector<std::complex<float>> out(1024);
     file->read(fp, 0, 1024, out.data());  // the first page is now mapped
     check(!file->truncated() && out[5] == std::complex<float>(0.5f, -0.25f), "before: data, not truncated");
-    if (truncate(path.c_str(), 16 * 1024) != 0) perror("truncate");
+    std::error_code ec;
+    std::filesystem::resize_file(std::filesystem::path(path), 16 * 1024, ec);
+#ifdef _WIN32
+    check((bool)ec, "Windows refuses to truncate the mapped file: " + ec.message());
+    file.reset();
+    os::removeFile(path);
+    return;
+#else
+    if (ec) printf("truncate: %s\n", ec.message().c_str());
+#endif
     file->read(fp, n - 1024, 1024, out.data());  // past the new end
     bool zeros = true;
     for (const auto& s : out) zeros = zeros && s == std::complex<float>(0, 0);
@@ -171,19 +184,19 @@ void testTruncated(const std::string& dir) {
     check(out[0] == std::complex<float>(0.5f, -0.25f), "the part before the new end still reads");
     check(file->truncated(), "truncated() reports it");
     file.reset();
-    unlink(path.c_str());
+    os::removeFile(path);
 }
 
 int main() {
-    char tmpl[] = "/tmp/wvt_segment_check_XXXXXX";
-    if (!mkdtemp(tmpl)) {
-        perror("mkdtemp");
+    const std::string tmpl = os::makeTempDir("wvt_segment_check_");
+    if (tmpl.empty()) {
+        perror("makeTempDir");
         return 1;
     }
     testRange();
     testOverview(tmpl);
     testTruncated(tmpl);
-    rmdir(tmpl);
+    os::removeTree(tmpl);
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

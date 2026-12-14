@@ -1,10 +1,21 @@
 #include "io/iq_file.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <vector>
+#else
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -19,6 +30,7 @@
 
 #include "common/json.h"
 #include "common/log.h"
+#include "common/os.h"
 
 const char* formatName(SampleFormat f) {
     switch (f) {
@@ -44,6 +56,180 @@ int formatBytesPerSample(SampleFormat f) {
     }
 }
 
+#ifdef _WIN32
+// ---------------------------------------------------------------------------
+// Read-error guard for the mappings on Windows (issue #41,
+// docs/design/windows-port-plan.md 6.2)
+// ---------------------------------------------------------------------------
+// Windows does not let a program make a mapped file shorter
+// (ERROR_USER_MAPPED_FILE), so the Linux and macOS failure cannot occur. A
+// read of a mapped page can still fail: a network drive goes away, or a USB
+// drive is removed. Then the reading thread gets EXCEPTION_IN_PAGE_ERROR.
+//
+// A vectored exception handler catches it for the pages of an open file. It
+// unmaps the view, maps again the part before the fault (rounded down to the
+// 64 KiB allocation granularity), and puts zero pages after it. The read then
+// goes on with zeros, as on Linux and macOS, and truncated() becomes true.
+//
+// While the handler replaces the view, another thread can read the same pages
+// and get EXCEPTION_ACCESS_VIOLATION. The handler waits for the lock, finds
+// that the page is readable again, and lets that thread try the read again.
+//
+// Unlike a signal handler, a vectored handler runs as normal code in the
+// faulting thread, so it can take a mutex.
+struct MapGuard {
+    static constexpr int kSlots = 256;
+    struct Slot {
+        uintptr_t base = 0;
+        size_t len = 0;     // the length of the file view
+        size_t mapped = 0;  // [base, base + mapped) is the file; the rest is zero pages
+        HANDLE mapping = nullptr;
+        IqFile* file = nullptr;
+        std::vector<std::pair<uintptr_t, size_t>> zero;  // VirtualAlloc regions
+    };
+    static std::mutex m;
+    static Slot slots[kSlots];
+
+    static bool readable(uintptr_t a) {
+        MEMORY_BASIC_INFORMATION mi{};
+        if (!VirtualQuery((const void*)a, &mi, sizeof mi)) return false;
+        return mi.State == MEM_COMMIT && (mi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) != 0 &&
+               (mi.Protect & PAGE_GUARD) == 0;
+    }
+
+    static LONG CALLBACK handler(EXCEPTION_POINTERS* ep) {
+        const EXCEPTION_RECORD* r = ep->ExceptionRecord;
+        const DWORD code = r->ExceptionCode;
+        if (code != EXCEPTION_IN_PAGE_ERROR && code != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+        if (r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+        // [0]: 0 = read, 1 = write, 8 = execute. wvt only reads the mappings.
+        if (r->ExceptionInformation[0] != 0) return EXCEPTION_CONTINUE_SEARCH;
+        const uintptr_t a = (uintptr_t)r->ExceptionInformation[1];
+        std::lock_guard<std::mutex> lk(m);
+        for (Slot& s : slots) {
+            if (!s.base || a < s.base || a >= s.base + s.len) continue;
+            if (code == EXCEPTION_ACCESS_VIOLATION) {
+                // Another thread replaced the view while this one read it.
+                return readable(a) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+            }
+            if (a >= s.base + s.mapped) return EXCEPTION_CONTINUE_SEARCH;  // cannot fail on a zero page
+            SYSTEM_INFO si{};
+            GetSystemInfo(&si);
+            const uintptr_t gran = si.dwAllocationGranularity;
+            const size_t keep = (size_t)((a - s.base) & ~(gran - 1));  // the file part that stays
+            if (!UnmapViewOfFile((const void*)s.base)) return EXCEPTION_CONTINUE_SEARCH;
+            if (keep > 0 &&
+                MapViewOfFileEx(s.mapping, FILE_MAP_READ, 0, 0, keep, (void*)s.base) != (void*)s.base)
+                return EXCEPTION_CONTINUE_SEARCH;
+            const size_t zlen = s.mapped - keep;
+            void* z = VirtualAlloc((void*)(s.base + keep), zlen, MEM_RESERVE | MEM_COMMIT, PAGE_READONLY);
+            if (z != (void*)(s.base + keep)) return EXCEPTION_CONTINUE_SEARCH;
+            s.zero.emplace_back(s.base + keep, zlen);
+            s.mapped = keep;
+            if (s.file) s.file->truncated_.store(true, std::memory_order_relaxed);
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    static void install() {
+        static std::once_flag once;
+        std::call_once(once, [] { AddVectoredExceptionHandler(1, handler); });
+    }
+
+    // Takes ownership of the view and the mapping handle. -1 when the table
+    // is full: then the caller keeps them.
+    static int add(IqFile* f, HANDLE mapping) {
+        install();
+        std::lock_guard<std::mutex> lk(m);
+        for (int k = 0; k < kSlots; ++k) {
+            if (slots[k].base) continue;
+            slots[k].base = (uintptr_t)f->data_;
+            slots[k].len = f->size_;
+            slots[k].mapped = f->size_;
+            slots[k].mapping = mapping;
+            slots[k].file = f;
+            slots[k].zero.clear();
+            return k;
+        }
+        LOG_WARN("file", "more than %d files open: a read error on a removed drive can stop wvt", kSlots);
+        return -1;
+    }
+
+    static void remove(int k) {
+        if (k < 0) return;
+        std::lock_guard<std::mutex> lk(m);
+        Slot& s = slots[k];
+        if (s.mapped > 0) UnmapViewOfFile((const void*)s.base);
+        for (const auto& [b, n] : s.zero) VirtualFree((void*)b, 0, MEM_RELEASE);
+        if (s.mapping) CloseHandle(s.mapping);
+        s = Slot{};
+    }
+};
+std::mutex MapGuard::m;
+MapGuard::Slot MapGuard::slots[MapGuard::kSlots];
+
+std::shared_ptr<IqFile> IqFile::open(const std::string& path, std::string& err) {
+    // FILE_SHARE_WRITE: another program can go on appending to a recording.
+    // FILE_SHARE_DELETE: and it can rename it. Windows still refuses to make
+    // the file shorter or to delete it while the view exists.
+    HANDLE h = CreateFileW(os::widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        os::setErrnoFromWin32(GetLastError());
+        err = "cannot open '" + path + "': " + errnoText(errno);
+        return nullptr;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    LARGE_INTEGER size{};
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !GetFileSizeEx(h, &size)) {
+        err = "'" + path + "' is not a regular file";
+        CloseHandle(h);
+        return nullptr;
+    }
+    std::shared_ptr<IqFile> f(new IqFile());
+    f->path_ = path;
+    f->size_ = (uint64_t)size.QuadPart;
+    if (f->size_ > 0) {
+        if constexpr (sizeof(size_t) < 8) {
+            if (f->size_ > (uint64_t)SIZE_MAX) {
+                err = "'" + path + "' is too large for a 32-bit program";
+                CloseHandle(h);
+                return nullptr;
+            }
+        }
+        HANDLE mapping = CreateFileMappingW(h, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        void* p = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : nullptr;
+        if (!p) {
+            os::setErrnoFromWin32(GetLastError());
+            err = "cannot map '" + path + "' into memory: " + errnoText(errno);
+            if (mapping) CloseHandle(mapping);
+            CloseHandle(h);
+            return nullptr;
+        }
+        // No MADV_RANDOM on Windows: FILE_FLAG_RANDOM_ACCESS above gives the
+        // cache manager the same hint.
+        f->data_ = (const uint8_t*)p;
+        f->slot_ = MapGuard::add(f.get(), mapping);
+        if (f->slot_ < 0) f->mapping_ = mapping;
+    }
+    CloseHandle(h);  // the view keeps the file open
+    LOG_DEBUG("file", "opened %s (%llu bytes)", path.c_str(), (unsigned long long)f->size_);
+    return f;
+}
+
+IqFile::~IqFile() {
+    if (slot_ >= 0) {
+        MapGuard::remove(slot_);  // unmaps the view
+        return;
+    }
+    if (data_) UnmapViewOfFile(data_);
+    if (mapping_) CloseHandle((HANDLE)mapping_);
+}
+
+#else  // Linux and macOS
+
 // ---------------------------------------------------------------------------
 // SIGBUS guard for the mappings (issue #41)
 // ---------------------------------------------------------------------------
@@ -67,7 +253,7 @@ struct MapGuard {
             // The pages from the fault to the end of the mapping become zero
             // pages; the read then goes on with zeros. mmap() is a plain
             // system call here, as in other SIGBUS handlers of this kind.
-            const uintptr_t page = (uintptr_t)getpagesize();
+            const uintptr_t page = (uintptr_t)getpagesize();  // not os::pageSize(): async-signal-safe
             const uintptr_t from = a & ~(page - 1);
             const uintptr_t end = b + s.len.load(std::memory_order_relaxed);
             const size_t len = (end - from + page - 1) & ~(page - 1);
@@ -161,6 +347,8 @@ IqFile::~IqFile() {
     MapGuard::remove(slot_);
     if (data_) munmap((void*)data_, size_);
 }
+
+#endif  // _WIN32
 
 int64_t IqFile::numSamples(const FormatParams& fp) const {
     // A negative header would put sample 0 before the mapping (issue #39).
@@ -318,7 +506,7 @@ double parseIsoTime(const std::string& s) {
     tm.tm_mday = d;
     tm.tm_hour = h;
     tm.tm_min = mi;
-    const time_t t = timegm(&tm);
+    const time_t t = os::timeFromUtc(tm);
     return t == (time_t)-1 ? 0 : (double)t + sec;
 }
 
@@ -429,7 +617,7 @@ static FileMetaGuess guessMetaImpl(const std::string& path) {
         }
     }
 
-    std::string base = path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+    std::string base = os::baseName(path);
 
     // gqrx: gqrx_YYYYMMDD_HHMMSS_<fc>_<rate>_fc.raw
     {

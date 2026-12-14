@@ -13,6 +13,7 @@
 
 #include "audio/audio_dsp.h"
 #include "io/wav_writer.h"
+#include "common/os.h"
 
 namespace {
 int failures = 0;
@@ -175,7 +176,8 @@ int main() {
 
     // WAV writer round trip: header fields and length.
     {
-        const char* path = "/tmp/wvt_audio_check.wav";
+        const std::string pathText = os::joinPath(os::tempDir(), "wvt_audio_check.wav");
+        const char* path = pathText.c_str();
         WavWriter w;
         std::string err;
         bool ok = w.open(path, 48000, err);

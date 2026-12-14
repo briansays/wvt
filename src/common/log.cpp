@@ -1,9 +1,5 @@
 #include "common/log.h"
 
-#include <sys/stat.h>
-#include <sys/utsname.h>
-#include <unistd.h>
-
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -11,6 +7,8 @@
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
+
+#include "common/os.h"
 
 namespace {
 
@@ -31,8 +29,8 @@ void stamp(char* buf, size_t n, bool date) {
     auto now = std::chrono::system_clock::now();
     time_t s = std::chrono::system_clock::to_time_t(now);
     int ms = (int)(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
-    struct tm tm;
-    localtime_r(&s, &tm);
+    struct tm tm{};
+    os::localTime(s, tm);
     size_t len = strftime(buf, n, date ? "%Y-%m-%d %H:%M:%S" : "%H:%M:%S", &tm);
     snprintf(buf + len, n - len, ".%03d", ms);
 }
@@ -41,28 +39,25 @@ std::string logDir(const LogConfig& cfg) {
     std::string d = cfg.dir;
     if (d.empty())
         if (const char* e = envVar("WVT_LOG_DIR"); e && *e) d = e;
-    if (d.empty())
-        if (const char* e = envVar("TMPDIR"); e && *e) d = e;
-    if (d.empty()) d = "/tmp";
-    while (d.size() > 1 && d.back() == '/') d.pop_back();
-    return d;
+    if (d.empty()) d = os::tempDir();
+    return os::trimSeps(d);
 }
 
 // Opens a new file exclusively; on a name clash (two runs in one second)
 // appends _<pid>, then _<pid>_<n>.
 FILE* openUnique(const std::string& dir, std::string& path, std::string& err) {
     time_t now = time(nullptr);
-    struct tm tm;
-    localtime_r(&now, &tm);
+    struct tm tm{};
+    os::localTime(now, tm);
     char ts[32];
     strftime(ts, sizeof ts, "%Y%m%d_%H%M%S", &tm);
-    std::string base = dir + "/wvt_log_" + ts;
+    std::string base = os::joinPath(dir, std::string("wvt_log_") + ts);
     for (int n = 0; n < 100; ++n) {
         path = base;
-        if (n > 0) path += "_" + std::to_string(getpid());
+        if (n > 0) path += "_" + std::to_string(os::processId());
         if (n > 1) path += "_" + std::to_string(n);
         path += ".log";
-        if (FILE* f = fopen(path.c_str(), "wx")) return f;
+        if (FILE* f = os::openFile(path, "wx")) return f;
         if (errno != EEXIST) break;
     }
     err = errnoText(errno);
@@ -73,7 +68,7 @@ FILE* openUnique(const std::string& dir, std::string& path, std::string& err) {
 void writeHeader(const LogConfig& cfg) {
     char ts[40];
     stamp(ts, sizeof ts, true);
-    fprintf(g_file, "# wvt log, started %s, pid %d\n", ts, (int)getpid());
+    fprintf(g_file, "# wvt log, started %s, pid %d\n", ts, os::processId());
     fprintf(g_file, "# build: git %s, RTL-SDR %s, UHD %s, audio %s\n", cfg.build.empty() ? "unknown" : cfg.build.c_str(),
 #ifdef WVT_HAVE_RTLSDR
             "on",
@@ -91,8 +86,7 @@ void writeHeader(const LogConfig& cfg) {
             "off"
 #endif
     );
-    struct utsname u;
-    if (uname(&u) == 0) fprintf(g_file, "# os: %s %s %s\n", u.sysname, u.release, u.machine);
+    fprintf(g_file, "# os: %s\n", os::systemDescription().c_str());
     if (!cfg.commandLine.empty()) fprintf(g_file, "# command: %s\n", cfg.commandLine.c_str());
     fflush(g_file);
 }
@@ -109,12 +103,13 @@ void closeFile() {
 bool makeDirs(const std::string& dir, std::string& err) {
     if (dir.empty()) return true;
     std::string cur;
-    size_t i = 0;
+    // Start after the root ("/", "C:\", "\\server\share\"): it always exists.
+    size_t i = os::rootLength(dir);
     while (i <= dir.size()) {
-        size_t j = dir.find('/', i);
+        size_t j = dir.find_first_of(os::kSeps, i);
         if (j == std::string::npos) j = dir.size();
         cur = dir.substr(0, j);
-        if (!cur.empty() && mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST) {
+        if (!cur.empty() && j > i && !os::makeDir(cur) && errno != EEXIST) {
             err = "cannot create directory '" + cur + "': " + errnoText(errno);
             return false;
         }

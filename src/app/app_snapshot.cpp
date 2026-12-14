@@ -11,7 +11,7 @@
 #include "imgui_internal.h"
 #include "implot_internal.h"
 #include "common/log.h"
-#include "app/platform_x11.h"
+#include "app/platform_window.h"
 #include "io/recorder.h"
 
 namespace {

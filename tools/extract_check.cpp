@@ -3,7 +3,6 @@
 // metadata and names, the checks, ci16 clipping and cancel.
 //
 //   extract_check [scratch_dir]     exit status 0 = all checks passed
-#include <unistd.h>
 
 #include <chrono>
 #include <cmath>
@@ -18,6 +17,7 @@
 #include "dsp/dsp.h"
 #include "dsp/extract.h"
 #include "io/iq_file.h"
+#include "common/os.h"
 
 namespace {
 int failures = 0;
@@ -68,7 +68,7 @@ std::string readAll(const std::string& path) {
     return ss.str();
 }
 
-bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
+bool exists(const std::string& p) { return os::exists(p); }
 
 // Runs an export to the end. Returns the status (error set on a start failure).
 ExtractJob::Status runJob(const ExtractConfig& c) {
@@ -147,9 +147,9 @@ void testCopy(const std::string& dir) {
                   meta.find("core:datetime") == std::string::npos,
               "the metadata names the source range and has no made-up start time");
         file.reset();
-        unlink(src.c_str());
-        unlink((out + ".sigmf-data").c_str());
-        unlink((out + ".sigmf-meta").c_str());
+        os::removeFile(src);
+        os::removeFile((out + ".sigmf-data"));
+        os::removeFile((out + ".sigmf-meta"));
     }
 
     // Big-endian with swapped I/Q comes out little-endian in the standard order.
@@ -166,9 +166,9 @@ void testCopy(const std::string& dir) {
     const auto got = readBack(out + ".sigmf-data", SampleFormat::CI16);
     check(st.done && got == want, "big-endian, swapped I/Q: the same samples, little-endian in the standard order");
     file.reset();
-    unlink(src.c_str());
-    unlink((out + ".sigmf-data").c_str());
-    unlink((out + ".sigmf-meta").c_str());
+    os::removeFile(src);
+    os::removeFile((out + ".sigmf-data"));
+    os::removeFile((out + ".sigmf-meta"));
 }
 
 void testBand(const std::string& dir) {
@@ -243,9 +243,9 @@ void testBand(const std::string& dir) {
         check(st2.done && sameSize && diff <= 1e-5 * peak,
               fmt("%.0f outputs over 3 chunks match one pass (max error %.2g of the peak)", (double)ref.size(), peak > 0 ? diff / peak : 0));
         f2.reset();
-        unlink(src2.c_str());
-        unlink((out2 + ".sigmf-data").c_str());
-        unlink((out2 + ".sigmf-meta").c_str());
+        os::removeFile(src2);
+        os::removeFile((out2 + ".sigmf-data"));
+        os::removeFile((out2 + ".sigmf-meta"));
     }
 
     // ci16: scaled by 32768, and loud values are clipped and counted.
@@ -269,16 +269,16 @@ void testBand(const std::string& dir) {
         auto st4 = runJob(c4);
         check(st4.done && st4.clipped > 0, "ci16: a tone above full scale is clipped and counted (" + std::to_string(st4.clipped) + ")");
         f4.reset();
-        unlink(src4.c_str());
+        os::removeFile(src4);
         for (const std::string& b : {c3.path, dir + "/loud_out"}) {
-            unlink((b + ".sigmf-data").c_str());
-            unlink((b + ".sigmf-meta").c_str());
+            os::removeFile((b + ".sigmf-data"));
+            os::removeFile((b + ".sigmf-meta"));
         }
     }
     file.reset();
-    unlink(src.c_str());
-    unlink((out + ".sigmf-data").c_str());
-    unlink((out + ".sigmf-meta").c_str());
+    os::removeFile(src);
+    os::removeFile((out + ".sigmf-data"));
+    os::removeFile((out + ".sigmf-meta"));
 }
 
 void testChecks(const std::string& dir) {
@@ -318,8 +318,8 @@ void testChecks(const std::string& dir) {
     c.overwrite = true;
     auto st3 = runJob(c);
     check(st3.done, "with overwrite it replaces the files");
-    unlink((dir + "/chk_out.sigmf-data").c_str());
-    unlink((dir + "/chk_out.sigmf-meta").c_str());
+    os::removeFile((dir + "/chk_out.sigmf-data"));
+    os::removeFile((dir + "/chk_out.sigmf-meta"));
 
     // Raw output with the default name opens again with the right settings.
     ExtractConfig r = base;
@@ -334,7 +334,7 @@ void testChecks(const std::string& dir) {
     check(st4.done && g.haveFmt && g.fmt == SampleFormat::CF32 && g.haveRate && g.rate == p.rate && g.haveFc && g.fc == p.center,
           "raw output, default name: " + st4.dataPath.substr(st4.dataPath.find_last_of('/') + 1) + " opens as cf32 at " +
               fmt("%.6g S/s, %.9g Hz", g.rate, g.fc));
-    unlink(st4.dataPath.c_str());
+    os::removeFile(st4.dataPath);
 
     // The start time: source core:datetime + t0.
     {
@@ -356,12 +356,12 @@ void testChecks(const std::string& dir) {
               "core:datetime is the source start + 25 ms");
         tf.reset();
         for (const std::string& b : {sbase, dir + "/timed_out"}) {
-            unlink((b + ".sigmf-data").c_str());
-            unlink((b + ".sigmf-meta").c_str());
+            os::removeFile((b + ".sigmf-data"));
+            os::removeFile((b + ".sigmf-meta"));
         }
     }
     file.reset();
-    unlink(src.c_str());
+    os::removeFile(src);
 }
 
 void testCancel(const std::string& dir) {
@@ -389,7 +389,7 @@ void testCancel(const std::string& dir) {
     check(started && st.cancelled && !st.done && !exists(dir + "/cancel_out.sigmf-data") && !exists(dir + "/cancel_out.sigmf-meta"),
           "cancel stops the job and deletes the partial files");
     file.reset();
-    unlink(src.c_str());
+    os::removeFile(src);
 }
 }  // namespace
 
@@ -399,18 +399,17 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         dir = argv[1];
     } else {
-        char tmpl[] = "/tmp/wvt_extract_check_XXXXXX";
-        if (!mkdtemp(tmpl)) {
-            perror("mkdtemp");
+        dir = tmp = os::makeTempDir("wvt_extract_check_");
+        if (tmp.empty()) {
+            perror("makeTempDir");
             return 1;
         }
-        dir = tmp = tmpl;
     }
     testCopy(dir);
     testBand(dir);
     testChecks(dir);
     testCancel(dir);
-    if (!tmp.empty()) rmdir(tmp.c_str());
+    if (!tmp.empty()) os::removeDir(tmp);
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -2,6 +2,7 @@
 
 #include "dsp/detect.h"
 
+#include "common/log.h"  // WVT_PRINTF
 #include "common/ui_util.h"
 
 #include <algorithm>
@@ -1951,7 +1952,7 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
 namespace {
 struct Out {
     std::string s;
-    void line(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+    void line(const char* fmt, ...) WVT_PRINTF(2, 3) {
         char b[1024];
         va_list ap;
         va_start(ap, fmt);

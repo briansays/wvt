@@ -1,9 +1,5 @@
 #include "dsp/extract.h"
 
-#include <sys/stat.h>
-#include <sys/statvfs.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -13,6 +9,7 @@
 #include "gpu/gpu.h"
 #include "common/json.h"
 #include "common/log.h"
+#include "common/os.h"
 #include "common/ui_util.h"
 
 namespace {
@@ -37,27 +34,15 @@ std::string stripExt(const std::string& path) {
     return path;
 }
 
-bool sameFile(const std::string& a, const std::string& b) {
-    struct stat sa, sb;
-    return stat(a.c_str(), &sa) == 0 && stat(b.c_str(), &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
-}
-
-bool exists(const std::string& p) {
-    struct stat st;
-    return !p.empty() && stat(p.c_str(), &st) == 0;
-}
-
 // Free bytes in the folder of `path`, or in the nearest folder above it that exists.
 double freeSpace(const std::string& path) {
-    std::string dir = path.substr(0, path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/'));
-    if (dir.empty()) dir = path.find('/') == 0 ? "/" : ".";
-    struct statvfs v;
-    while (statvfs(dir.c_str(), &v) != 0) {
-        const size_t sl = dir.find_last_of('/');
-        if (sl == std::string::npos || dir == "/") return -1;
-        dir = sl == 0 ? "/" : dir.substr(0, sl);
+    std::string dir = os::dirName(path);
+    int64_t n;
+    while ((n = os::freeBytes(dir)) < 0) {
+        if (os::isRoot(dir) || os::lastSep(dir) == std::string::npos) return -1;
+        dir = os::dirName(dir);
     }
-    return (double)v.f_bavail * (double)v.f_frsize;
+    return (double)n;
 }
 
 // "%.6g" without a trailing "." or zeros.
@@ -72,16 +57,15 @@ std::string shortNum(double v) {
 }  // namespace
 
 std::string defaultExtractPath(const std::string& sourcePath, double t0, double fc, double rate) {
-    const size_t sl = sourcePath.find_last_of('/');
-    const std::string dir = sl == std::string::npos ? "." : sourcePath.substr(0, sl);
-    std::string name = stripExt(sl == std::string::npos ? sourcePath : sourcePath.substr(sl + 1));
+    const std::string dir = os::dirName(sourcePath);
+    std::string name = stripExt(os::baseName(sourcePath));
     // guessMeta takes the first rate and frequency in a name, so drop the source's.
     static const std::regex rateRe(R"(_?\d+(?:\.\d+)?\s*[kKmMgG]?\s*(?:sps|SPS|Sps|S/s|msps|Msps|MSps|ksps|kSps))");
     static const std::regex fcRe(R"(_?\d+(?:\.\d+)?\s*[kKmMgG][hH][zZ])");
     name = std::regex_replace(std::regex_replace(name, rateRe, ""), fcRe, "");
     if (name.empty()) name = "extract";
     const std::string r = rate >= 1e6 ? shortNum(rate / 1e6) + "MSps" : shortNum(rate / 1e3) + "kSps";
-    return dir + "/" + name + "_" + shortNum(t0) + "s_" + shortNum(fc / 1e6) + "MHz_" + r;
+    return os::joinPath(dir, name + "_" + shortNum(t0) + "s_" + shortNum(fc / 1e6) + "MHz_" + r);
 }
 
 ExtractPlan planExtract(const ExtractConfig& c) {
@@ -150,17 +134,17 @@ ExtractPlan planExtract(const ExtractConfig& c) {
     p.bytes = (double)p.samples * formatBytesPerSample(p.fmt);
 
     p.base = stripExt(expandHome(c.path));
-    if (p.base.empty() || p.base.back() == '/') {
+    if (p.base.empty() || os::isSep(p.base.back())) {
         p.err = "choose an output file name";
         return p;
     }
     p.dataPath = c.sigmf ? p.base + ".sigmf-data" : p.base + rawFileExt(p.fmt);
     p.metaPath = c.sigmf ? p.base + ".sigmf-meta" : "";
-    if (sameFile(p.dataPath, s.file->path())) {
+    if (os::sameFile(p.dataPath, s.file->path())) {
         p.err = "the output would replace the source file";
         return p;
     }
-    p.exists = exists(p.dataPath) || exists(p.metaPath);
+    p.exists = os::exists(p.dataPath) || os::exists(p.metaPath);
     p.freeBytes = freeSpace(p.base);
     if (p.freeBytes >= 0 && p.bytes + 1e6 > p.freeBytes) {
         p.err = "not enough disk space: the export needs " + fmtSI(p.bytes, "B", 3) + ", " + fmtSI(p.freeBytes, "B", 3) +
@@ -183,8 +167,8 @@ bool ExtractJob::start(const ExtractConfig& c, std::string& err) {
             err = plan_.dataPath + " exists";
             return false;
         }
-        unlink(plan_.dataPath.c_str());
-        if (!plan_.metaPath.empty()) unlink(plan_.metaPath.c_str());
+        os::removeFile(plan_.dataPath);
+        if (!plan_.metaPath.empty()) os::removeFile(plan_.metaPath);
     }
     const Source& s = c.src;
     const int bps = formatBytesPerSample(plan_.fmt);
@@ -199,7 +183,7 @@ bool ExtractJob::start(const ExtractConfig& c, std::string& err) {
     rc.sigmf = c.sigmf;
     rc.exactPath = plan_.base;
     rc.startTime = c.sourceStart > 0 ? c.sourceStart + c.s0 / s.fs : -1;
-    const std::string name = s.file->path().substr(s.file->path().find_last_of('/') + 1);
+    const std::string name = os::baseName(s.file->path());
     std::string band = c.fullBand ? "full band"
                                   : fmtSI(std::min(c.fLo, c.fHi), "Hz", 9) + " to " + fmtSI(std::max(c.fLo, c.fHi), "Hz", 9);
     rc.description = "Extract of " + name + ": " + fmtSI(c.s0 / s.fs, "s", 9) + " to " + fmtSI(c.s1 / s.fs, "s", 9) + ", " + band;
@@ -349,8 +333,8 @@ void ExtractJob::run() {
     recStatus_ = rs;
     seconds_ = secs;
     if (cancel_) {
-        unlink(plan_.dataPath.c_str());
-        if (!plan_.metaPath.empty()) unlink(plan_.metaPath.c_str());
+        os::removeFile(plan_.dataPath);
+        if (!plan_.metaPath.empty()) os::removeFile(plan_.metaPath);
         cancelled_ = true;
         LOG_INFO("extract", "export cancelled; %s deleted", plan_.dataPath.c_str());
     } else if (rs.failed || !ok) {

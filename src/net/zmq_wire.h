@@ -106,7 +106,7 @@ struct StreamIface {
 // 169.254.x.x if there is another), with kStreamDefaultPort; else
 // 127.0.0.1:5600.
 std::string pickStreamAddress(const std::vector<StreamIface>& ifaces);
-// The interfaces of this computer (getifaddrs).
+// The interfaces of this computer (getifaddrs; Windows: GetAdaptersAddresses).
 std::vector<StreamIface> streamInterfaces();
 std::string defaultStreamAddress();
 

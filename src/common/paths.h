@@ -4,8 +4,8 @@
 #include <vector>
 
 // The folder of the running program, with links resolved
-// (_NSGetExecutablePath on macOS, /proc/self/exe on Linux). Empty if it cannot
-// be found.
+// (_NSGetExecutablePath on macOS, /proc/self/exe on Linux, GetModuleFileNameW
+// on Windows). Empty if it cannot be found.
 std::string executableDir();
 
 // True when `path` is a folder (links followed).

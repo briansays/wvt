@@ -4,11 +4,10 @@
 #include <cerrno>
 #include <cmath>
 #include <ctime>
-#include <fcntl.h>
-#include <unistd.h>
 #include <vector>
 
 #include "common/log.h"
+#include "common/os.h"
 #include "io/recorder.h"
 
 namespace {
@@ -33,17 +32,10 @@ void header(unsigned char* h, int rate, uint32_t dataBytes) {
 
 bool WavWriter::open(const std::string& path, int rate, std::string& err) {
     close();
-    size_t sl = path.find_last_of('/');
-    if (sl != std::string::npos && sl > 0 && !makeDirs(path.substr(0, sl), err)) return false;
-    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd < 0) {
-        err = "cannot create '" + path + "': " + errnoText(errno);
-        return false;
-    }
-    f_ = fdopen(fd, "wb");
+    if (const std::string dir = os::dirPart(path); !dir.empty() && !makeDirs(dir, err)) return false;
+    f_ = os::openNewFile(path);  // exclusive: never overwrites a file
     if (!f_) {
-        err = "cannot open '" + path + "': " + errnoText(errno);
-        ::close(fd);
+        err = "cannot create '" + path + "': " + errnoText(errno);
         return false;
     }
     path_ = path;
@@ -103,7 +95,7 @@ void WavWriter::close() {
 std::string wavPath(const std::string& prefix, double freqHz, const char* mode) {
     time_t now = time(nullptr);
     struct tm tm{};
-    gmtime_r(&now, &tm);
+    os::utcTime(now, tm);
     char stamp[32];
     strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", &tm);
     char f[48];

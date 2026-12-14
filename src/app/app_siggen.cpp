@@ -10,7 +10,8 @@
 #include "app/file_dialog.h"
 #include "common/ui_util.h"
 #include "common/log.h"
-#include "app/platform_x11.h"
+#include "common/os.h"
+#include "app/platform_window.h"
 
 namespace {
 const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
@@ -81,7 +82,7 @@ void App::pollSigGen() {
     sgFileSt_ = sgFile_->status();
     if (wasActive && !sgFileSt_.active) {
         const auto& rs = sgFileSt_.rec;
-        std::string name = rs.dataPath.substr(rs.dataPath.find_last_of('/') + 1);
+        std::string name = os::baseName(rs.dataPath);
         sgFileFailed_ = !sgFileSt_.error.empty();
         sgFileMsg_ = sgFileFailed_ ? "Generation " + sgFileSt_.error + ": " + name
                                    : "Wrote " + name + " (" + fmtSI(rs.seconds, "s", 4) + ", " +

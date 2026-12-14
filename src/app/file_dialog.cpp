@@ -4,9 +4,8 @@
 
 #include <climits>
 #include <cstdlib>
-#include <sys/stat.h>
-#include <unistd.h>
 
+#include "common/os.h"
 #include "common/ui_util.h"  // tooltipAlways
 #include "imgui.h"
 #include "io/recorder.h"  // expandHome
@@ -26,28 +25,32 @@ extern "C" void wvt_dialog_pump(void);
 namespace filedlg {
 namespace {
 
-std::string home() {
-    const char* h = envVar("HOME");
-    return h && *h ? h : "/";
+// The top folder when nothing better is known.
+std::string topFolder() {
+#ifdef _WIN32
+    const std::string cwd = os::currentDir();
+    const size_t r = os::rootLength(cwd);
+    return r > 0 ? os::joinPath(cwd.substr(0, r), "") : std::string("C:\\");
+#else
+    return "/";
+#endif
 }
 
-std::string stripSlashes(std::string p) {
-    while (p.size() > 1 && p.back() == '/') p.pop_back();
-    return p;
+std::string home() {
+    const std::string h = os::homeDir();
+    return h.empty() ? topFolder() : h;
 }
+
+std::string stripSlashes(const std::string& p) { return os::trimSeps(p); }
 
 #ifdef WVT_HAVE_NFD
-bool isDir(const std::string& p) {
-    struct stat st;
-    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
+bool isDir(const std::string& p) { return os::stat(p).dir; }
 
-// "/a/b/c" -> "/a/b", "/a" -> "/"
+// "/a/b/c" -> "/a/b", "/a" -> "/", "C:\a" -> "C:\"
 std::string parentOf(const std::string& path) {
     const std::string p = stripSlashes(path);
-    const size_t s = p.find_last_of('/');
-    if (s == std::string::npos) return "";
-    return s == 0 ? "/" : p.substr(0, s);
+    if (os::lastSep(p) == std::string::npos) return "";
+    return os::dirPart(p);
 }
 
 // An absolute path with "~" expanded; a relative path is taken from the
@@ -55,27 +58,22 @@ std::string parentOf(const std::string& path) {
 std::string absolute(const std::string& path) {
     std::string p = expandHome(path);
     if (p.empty()) return home();
-    if (p[0] != '/') {
-        char cwd[PATH_MAX];
-        if (getcwd(cwd, sizeof cwd)) p = std::string(cwd) + "/" + p;
-    }
-    return p;
+    return os::absolutePath(p);
 }
 
-// The nearest folder that exists, with a trailing '/' (zenity opens the
-// folder itself, not its parent with the folder selected).
+// The nearest folder that exists, with a separator at the end (zenity opens
+// the folder itself, not its parent with the folder selected).
 std::string existingFolder(const std::string& path) {
     std::string p = stripSlashes(absolute(path));
-    while (!p.empty() && p != "/" && !isDir(p)) p = parentOf(p);
-    if (p.empty() || p == "/") return "/";
-    return p + "/";
+    while (!p.empty() && !os::isRoot(p) && !isDir(p)) p = parentOf(p);
+    if (p.empty()) return topFolder();
+    return os::joinPath(p, "");
 }
 
 std::string saveStart(const std::string& path) {
     const std::string a = absolute(path);
-    if (isDir(a) || a.back() == '/') return existingFolder(a);
-    const std::string name = a.substr(a.find_last_of('/') + 1);
-    return existingFolder(parentOf(a)) + name;
+    if (isDir(a) || os::isSep(a.back())) return existingFolder(a);
+    return existingFolder(parentOf(a)) + os::baseName(a);
 }
 
 // Makes the dialog usable from wvt's window, and afterwards drops the input
@@ -123,8 +121,8 @@ bool available(std::string* why) {
 #ifndef WVT_HAVE_NFD
     if (why) *why = "wvt was built without file dialogs (WVT_WITH_NFD=OFF). Type the path instead.";
     return false;
-#elif defined(__APPLE__)
-    return true;
+#elif defined(__APPLE__) || defined(_WIN32)
+    return true;  // Cocoa panels, or the Windows dialogs (nfd_win.cpp)
 #else
     // zenity runs as a program: look for it once.
     static const bool found = [] {
@@ -135,7 +133,7 @@ bool available(std::string* why) {
             size_t b = dirs.find(':', a);
             if (b == std::string::npos) b = dirs.size();
             const std::string dir = b > a ? dirs.substr(a, b - a) : ".";
-            if (access((dir + "/zenity").c_str(), X_OK) == 0) return true;
+            if (os::isExecutable(dir + "/zenity")) return true;
             a = b + 1;
         }
         return false;
@@ -226,19 +224,19 @@ float buttonWidth(const char* label) {
 }
 
 std::string prefixFolder(const std::string& prefix) {
-    const size_t s = prefix.find_last_of('/');
-    if (s == std::string::npos) return "";
-    return s == 0 ? "/" : prefix.substr(0, s);
+    if (os::lastSep(prefix) == std::string::npos) return "";
+    return os::dirPart(prefix);
 }
 
 std::string withFolder(const std::string& prefix, const std::string& folder) {
-    const size_t s = prefix.find_last_of('/');
-    const std::string name = s == std::string::npos ? prefix : prefix.substr(s + 1);
+    const std::string name = os::baseName(prefix);
     // Show the home folder as "~", as the defaults do.
     std::string dir = stripSlashes(folder);
     const std::string h = stripSlashes(home());
-    if (h != "/" && (dir == h || dir.rfind(h + "/", 0) == 0)) dir = "~" + dir.substr(h.size());
-    if (dir.empty() || dir.back() != '/') dir += '/';
+    if (!os::isRoot(h) && (dir == h || (dir.rfind(h, 0) == 0 && dir.size() > h.size() && os::isSep(dir[h.size()]))))
+        dir = "~" + dir.substr(h.size());
+    if (dir.empty()) dir = "/";
+    if (!os::isSep(dir.back())) dir = os::joinPath(dir, "");
     return dir + name;
 }
 

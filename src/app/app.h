@@ -19,7 +19,7 @@
 #include "io/snapshot.h"
 #include "common/ui_util.h"
 
-class X11Window;
+class PlatformWindow;
 
 struct CliOverrides {
     bool haveFmt = false;
@@ -36,7 +36,7 @@ struct CliOverrides {
 class App {
 public:
     // cfg: the defaults from the configuration file (issue #88).
-    App(X11Window& win, const WvtConfig& cfg);
+    App(PlatformWindow& win, const WvtConfig& cfg);
     ~App();
     // A recording, or a session file (issue #76), which opens its recording
     // and puts back the state it saved.
@@ -288,7 +288,7 @@ private:
     void playRange(int64_t& s0, int64_t& s1) const;
     const char* rangeName(int r) const;  // audio range name ("Whole segment" when one is loaded)
 
-    X11Window& win_;
+    PlatformWindow& win_;
     std::unique_ptr<Worker<WaterfallReq, WaterfallRes>> wfWorker_;
     std::unique_ptr<Worker<DemodReq, DemodRes>> dmWorker_;
     std::unique_ptr<Worker<OverviewReq, OverviewRes>> ovWorker_;

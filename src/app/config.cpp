@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "common/log.h"
+#include "common/os.h"
 #include "common/paths.h"
 #include "net/zmq_wire.h"
 
@@ -29,8 +30,8 @@ std::string lower(std::string s) {
 }
 
 std::string expandTilde(const std::string& p) {
-    if (p == "~" || p.rfind("~/", 0) == 0) {
-        if (const char* home = envVar("HOME"); home && *home) return std::string(home) + p.substr(1);
+    if (p == "~" || (p.size() >= 2 && p[0] == '~' && os::isSep(p[1]))) {
+        if (const std::string home = os::homeDir(); !home.empty()) return home + p.substr(1);
     }
     return p;
 }
@@ -134,14 +135,14 @@ bool parseValue(const Spec& spec, const std::string& text, Value& v, std::string
                 err = "wants a folder";
                 return false;
             }
-            if (expandTilde(text).front() != '/') {
-                err = "'" + text + "' is not an absolute folder (start it with / or ~/)";
+            if (!os::isAbsolute(expandTilde(text))) {
+                err = "'" + text + "' is not an absolute folder (" WVT_ABSOLUTE_HINT ")";
                 return false;
             }
             return true;
         }
         case Kind::Name:
-            if (text.empty() || text.find('/') != std::string::npos) {
+            if (text.empty() || os::lastSep(text) != std::string::npos) {
                 err = "wants a file name start without '/' (got '" + text + "')";
                 return false;
             }
@@ -351,7 +352,7 @@ const std::vector<Key>& keys() {
          },
          [](const WvtConfig& c) { return std::to_string(c.uiWidth) + "x" + std::to_string(c.uiHeight); }},
         {"log.folder", {Kind::Folder}, "(env WVT_LOG_DIR)", [](WvtConfig& c, const Value& v) { c.logFolder = v.text; },
-         [](const WvtConfig& c) { return c.logFolder; }, "~/wvt/logs/", "$WVT_LOG_DIR, then $TMPDIR, then /tmp"},
+         [](const WvtConfig& c) { return c.logFolder; }, "~/wvt/logs/", "$WVT_LOG_DIR, then " WVT_TEMP_TEXT},
         // network stream
         {"zmq.address", {Kind::Address}, "a.b.c.d[:port] or [iface;]group[:port]",
          [](WvtConfig& c, const Value& v) { c.zmqAddress = v.text; }, [](const WvtConfig& c) { return c.zmqAddress; },
@@ -727,12 +728,12 @@ bool loadConfigFile(const std::string& path, WvtConfig& cfg, std::vector<std::st
     std::ostringstream ss;
     ss << f.rdbuf();
     std::string name = path;
-    if (const size_t s = name.rfind('/'); s != std::string::npos) name = name.substr(s + 1);
+    name = os::baseName(name);
     parseConfig(ss.str(), name, cfg, warnings);
     return true;
 }
 
-std::string configHomeDir() { return expandTilde("~/.config/wvt"); }
+std::string configHomeDir() { return os::userConfigDir(); }
 
 bool configFindDir(const std::string& option, const std::string& exeDir, ConfigDir& out, std::string& err) {
     out = {};
@@ -764,7 +765,7 @@ std::string configUnusedNote(const ConfigDir& dir) {
     if (dir.path.empty() || home.rfind('~', 0) == 0 || !isDirectory(home)) return {};
     if (canonicalPath(dir.path) == canonicalPath(home)) return {};
     std::vector<std::string> files = listFiles(home, "zmq_", ".ini");
-    if (isRegularFile(home + "/wvt.conf")) files.insert(files.begin(), "wvt.conf");
+    if (isRegularFile(configJoin(home, "wvt.conf"))) files.insert(files.begin(), "wvt.conf");
     if (files.empty()) return {};
     std::string list;
     for (size_t i = 0; i < files.size() && i < 3; ++i) list += (i ? ", " : "") + files[i];
@@ -817,8 +818,7 @@ bool configTakeArgs(std::vector<char*>& args, std::string& path, std::string& di
 }
 
 std::string configJoin(const std::string& folder, const std::string& name) {
-    if (folder.empty()) return name;
-    return folder.back() == '/' ? folder + name : cat(folder, "/", name);
+    return os::joinPath(folder, name);
 }
 
 namespace {

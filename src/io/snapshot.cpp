@@ -3,11 +3,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "common/log.h"
+#include "common/os.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #if defined(__GNUC__)
@@ -26,11 +24,6 @@ namespace {
 const char* kNames[kSnapPlots] = {"overview", "spectrum", "waterfall", "iq", "am", "fm", "pm", "analysis"};
 const char* kLabels[kSnapPlots] = {"Overview strip", "Spectrum", "Waterfall", "I / Q", "AM", "FM", "PM",
                                    "Analysis (the open tab)"};
-
-bool exists(const std::string& path) {
-    struct stat st;
-    return stat(path.c_str(), &st) == 0;
-}
 }  // namespace
 
 const char* snapPlotName(SnapPlot p) { return kNames[(int)p]; }
@@ -58,7 +51,7 @@ bool writePng(const std::string& path, const RgbImage& img, std::string& err, bo
         return false;
     }
     // O_EXCL: two wvt windows that pick the same name do not overwrite each other.
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+    const int fd = os::createNew(path);
     if (fd < 0) {
         if (exists) *exists = errno == EEXIST;
         err = "cannot create '" + path + "': " + errnoText(errno);
@@ -70,25 +63,15 @@ bool writePng(const std::string& path, const RgbImage& img, std::string& err, bo
     } out{fd};
     auto put = [](void* ctx, void* data, int size) {
         auto* o = static_cast<Out*>(ctx);
-        const char* p = static_cast<const char*>(data);
-        while (size > 0 && !o->err) {
-            const ssize_t n = ::write(o->fd, p, (size_t)size);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) {
-                o->err = n < 0 ? errno : EIO;
-                break;
-            }
-            p += n;
-            size -= (int)n;
-        }
+        if (size > 0 && !o->err && !os::writeAll(o->fd, data, (size_t)size)) o->err = errno ? errno : EIO;
     };
     // Level 9 is slower but makes the plots (large flat areas) much smaller.
     stbi_write_png_compression_level = 9;
     const bool encoded = stbi_write_png_to_func(put, &out, img.w, img.h, 3, img.px.data(), img.w * 3) != 0;
-    if (::close(fd) != 0 && !out.err) out.err = errno;
+    if (os::closeFd(fd) != 0 && !out.err) out.err = errno;
     if (!encoded || out.err) {
         err = "cannot write '" + path + "'" + (out.err ? ": " + errnoText(out.err) : "");
-        unlink(path.c_str());
+        os::removeFile(path);
         return false;
     }
     return true;
@@ -96,7 +79,7 @@ bool writePng(const std::string& path, const RgbImage& img, std::string& err, bo
 
 std::string snapshotBase(const std::string& recordingPath) {
     if (recordingPath.empty()) return "live";
-    std::string name = recordingPath.substr(recordingPath.find_last_of('/') + 1);
+    std::string name = os::baseName(recordingPath);
     for (const char* ext : {".sigmf-meta", ".sigmf-data", ".sigmf"}) {
         const size_t n = strlen(ext);
         if (name.size() > n && name.compare(name.size() - n, n, ext) == 0) return name.substr(0, name.size() - n);
@@ -107,15 +90,13 @@ std::string snapshotBase(const std::string& recordingPath) {
 }
 
 std::string snapshotPath(const std::string& dir, const std::string& base, SnapPlot p, int n) {
-    std::string d = dir.empty() ? "." : dir;
-    if (d.back() != '/') d += '/';
-    return d + base + "_capture_" + snapPlotName(p) + "_" + std::to_string(n) + ".png";
+    return os::joinPath(dir.empty() ? "." : dir, base + "_capture_" + snapPlotName(p) + "_" + std::to_string(n) + ".png");
 }
 
 int nextSnapshotIndex(const std::string& dir, const std::string& base) {
     for (int n = 1;; ++n) {
         bool used = false;
-        for (int p = 0; p < kSnapPlots && !used; ++p) used = exists(snapshotPath(dir, base, (SnapPlot)p, n));
+        for (int p = 0; p < kSnapPlots && !used; ++p) used = os::exists(snapshotPath(dir, base, (SnapPlot)p, n));
         if (!used) return n;
     }
 }

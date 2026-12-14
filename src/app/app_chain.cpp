@@ -7,6 +7,7 @@
 
 #include "app/app.h"
 #include "app/file_dialog.h"
+#include "common/os.h"
 #include "io/recorder.h"
 #include "common/ui_util.h"
 
@@ -18,7 +19,7 @@ const ImVec4 kColEnv(0.40f, 0.90f, 0.50f, 1.f);
 const ImU32 kItemCols[] = {IM_COL32(90, 160, 255, 48), IM_COL32(255, 160, 70, 48), IM_COL32(190, 120, 255, 48),
                            IM_COL32(90, 220, 200, 48)};
 
-std::string baseName(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
+std::string baseName(const std::string& path) { return os::baseName(path); }
 
 std::string trimmed(const char* s) {
     std::string p = s;

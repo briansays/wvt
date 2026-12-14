@@ -5,13 +5,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <unistd.h>
+
+#include "common/os.h"
 
 // A temp file for this process. The parsers under test read files, so each
 // run writes the fuzz input to it first.
 inline std::string fuzzFile(const char* suffix) {
-    const char* tmp = getenv("TMPDIR");
-    return std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_fuzz_" + std::to_string(getpid()) + suffix;
+    return os::joinPath(os::tempDir(), "wvt_fuzz_" + std::to_string(os::processId()) + suffix);
 }
 
 inline bool writeFuzzFile(const std::string& path, const uint8_t* data, size_t size) {

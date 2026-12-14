@@ -15,6 +15,7 @@
 #include <set>
 #include <sstream>
 
+#include "common/os.h"
 #include "common/paths.h"
 #include "net/proto_schema.h"
 #include "net/zmq_format_proto.h"
@@ -586,9 +587,8 @@ struct Parser {
         if (!protoFile.empty()) {
             line = protoFileLine;
             std::string path = protoFile;
-            if (path.front() != '/') {
-                const size_t slash = f.path.rfind('/');
-                if (slash != std::string::npos) path = f.path.substr(0, slash + 1) + path;
+            if (!os::isAbsolute(path)) {
+                if (const std::string dir = os::dirPart(f.path); !dir.empty()) path = os::joinPath(dir, path);
             }
             schema = std::make_unique<ProtoSchema>();
             std::string e;
@@ -892,10 +892,7 @@ struct Parser {
     }
 };
 
-std::string fileName(const std::string& path) {
-    const size_t s = path.rfind('/');
-    return s == std::string::npos ? path : path.substr(s + 1);
-}
+std::string fileName(const std::string& path) { return os::baseName(path); }
 
 // "zmq_gnuradio.ini" -> "gnuradio"
 std::string idOf(const std::string& file) {
@@ -965,9 +962,7 @@ std::vector<StreamFormatEntry> scanStreamFormats(const std::string& dir) {
     if (dir.empty()) return out;
     for (const std::string& file : listFiles(dir, "zmq_", ".ini")) {
         StreamFormatEntry e;
-        std::string path = dir;
-        if (path.back() != '/') path += '/';
-        path += file;
+        const std::string path = os::joinPath(dir, file);
         if (!loadStreamFormat(path, e.format, e.warnings, e.error)) {
             e.format.id = idOf(file);
             e.format.path = path;

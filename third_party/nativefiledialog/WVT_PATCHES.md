@@ -6,6 +6,12 @@ the shared code, the Cocoa back end (macOS) and the zenity back end (Linux;
 it runs the `zenity` program, so nothing is needed at build time). wvt's own
 CMakeLists.txt builds them (upstream uses premake).
 
+`src/nfd_win.cpp` (Windows) is not the upstream file. wvt wrote it for the
+Windows port (docs/design/windows-port-plan.md). It uses the COM dialogs
+(IFileOpenDialog, IFileSaveDialog), UTF-8 paths, the same default path rule
+as change 3 below, and no overwrite question in the save dialog (wvt asks
+itself, as with zenity).
+
 wvt calls the library only through src/common/file_dialog.{h,cpp}.
 
 ## Changes from upstream

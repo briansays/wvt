@@ -1,5 +1,7 @@
 #include "net/proto_schema.h"
 
+#include "common/os.h"
+
 #ifdef WVT_HAVE_PROTOBUF
 
 #include <google/protobuf/compiler/importer.h>
@@ -38,15 +40,9 @@ private:
     }
 };
 
-std::string dirOf(const std::string& path) {
-    const size_t s = path.rfind('/');
-    return s == std::string::npos ? "." : s == 0 ? "/" : path.substr(0, s);
-}
+std::string dirOf(const std::string& path) { return os::dirName(path); }
 
-std::string fileOf(const std::string& path) {
-    const size_t s = path.rfind('/');
-    return s == std::string::npos ? path : path.substr(s + 1);
-}
+std::string fileOf(const std::string& path) { return os::baseName(path); }
 
 bool isNumber(const std::string& s) {
     if (s.empty() || s.size() > 10) return false;

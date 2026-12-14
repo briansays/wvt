@@ -7,7 +7,11 @@
 
 #include <stdint.h>
 
+#if defined(__GNUC__) || defined(__clang__)
 #define BB_API __attribute__((visibility("default")))
+#else
+#define BB_API
+#endif
 
 #define BB_TRUE (1)
 #define BB_FALSE (0)

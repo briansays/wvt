@@ -19,7 +19,7 @@
 #include <thread>
 #include <vector>
 
-#include "app/platform_x11.h"
+#include "app/platform_window.h"
 #include "imgui.h"
 
 namespace {
@@ -176,7 +176,7 @@ std::string pasteFromPeer(const std::string& text, bool utf8Ok, size_t chunk) {
 }
 
 // Copies in wvt, then the peer pastes (target) while wvt runs its event loop.
-bool peerPastes(X11Window& win, Atom target, std::string& out, Atom& type) {
+bool peerPastes(PlatformWindow& win, Atom target, std::string& out, Atom& type) {
     Peer peer;
     std::atomic<bool> finished{false};
     bool ok = false;
@@ -240,7 +240,7 @@ unsigned commandMask(Display* d) {
 
 // Two text fields in a frame; `focus` 1 or 2 puts the keyboard in that field.
 struct Fields {
-    X11Window& win;
+    PlatformWindow& win;
     char a[64] = "915.5 MHz";
     char b[64] = "";
     void frame(int focus = 0) {
@@ -291,7 +291,7 @@ int main() {
     }
     XInitThreads();
     ImGui::CreateContext();
-    X11Window win;
+    PlatformWindow win;
     std::string err;
     if (!win.create("wvt clipboard_check", 200, 100, true, err)) {
         printf("cannot open the window: %s\n", err.c_str());

@@ -33,17 +33,14 @@
 #include "net/proto_schema.h"
 #include "net/protobuf_wire.h"
 #include "net/zmq_format.h"
+#include "common/os.h"
 #include "net/zmq_pub.h"
 #include "net/zmq_wire.h"
-
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <complex>
 #include <cstdlib>
 
 #ifdef WVT_HAVE_ZMQ
-#include <unistd.h>
 #include <zmq.h>
 
 #include <cstdlib>
@@ -594,9 +591,8 @@ void checkFormats() {
 
     // A folder with a bad file and a file that takes the built-in name.
     {
-        const char* tmp = getenv("TMPDIR");
-        const std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_zmq_formats_" + std::to_string(getpid());
-        mkdir(dir.c_str(), 0755);
+        const std::string dir = os::tempDir() + "/wvt_zmq_formats_" + std::to_string(os::processId());
+        os::makeDir(dir);
         auto write = [&](const char* name, const char* text) {
             if (FILE* fp = fopen((dir + "/" + name).c_str(), "w")) {
                 fputs(text, fp);
@@ -614,8 +610,8 @@ void checkFormats() {
               "a bad file is listed with its error; other.ini is not a format file");
         check(l[3].format.id == "wvt" && !l[3].ok() && l[3].error.find("taken") != std::string::npos,
               "zmq_wvt.ini cannot take the built-in name: " + (l.size() > 3 ? l[3].error : std::string()));
-        for (const char* n : {"zmq_bad.ini", "zmq_wvt.ini", "zmq_good.ini", "other.ini"}) unlink((dir + "/" + n).c_str());
-        rmdir(dir.c_str());
+        for (const char* n : {"zmq_bad.ini", "zmq_wvt.ini", "zmq_good.ini", "other.ini"}) os::removeFile(dir + "/" + n);
+        os::removeDir(dir);
     }
 
     // The format by id from the config folder.
@@ -1152,9 +1148,8 @@ void checkProtoSchema() {
     printf(".proto field names (issue #118, phase 2)\n");
     std::string err;
     std::vector<std::string> warn;
-    const char* tmp = getenv("TMPDIR");
-    const std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_zmq_schema_" + std::to_string(getpid());
-    mkdir(dir.c_str(), 0755);
+    const std::string dir = os::tempDir() + "/wvt_zmq_schema_" + std::to_string(os::processId());
+    os::makeDir(dir);
     auto put = [&](const std::string& name, const char* text) {
         if (FILE* fp = fopen((dir + "/" + name).c_str(), "w")) {
             fputs(text, fp);
@@ -1266,8 +1261,8 @@ void checkProtoSchema() {
           "a name without proto: " + err);
     check(!load("samples = 2.6\nrate = double 3\n", f) && err.find("can be left out with proto = FILE") != std::string::npos,
           "no type without proto: " + err);
-    for (const char* name : {"zmq_t.ini", "flat.proto", "broken.proto"}) unlink((dir + "/" + name).c_str());
-    rmdir(dir.c_str());
+    for (const char* name : {"zmq_t.ini", "flat.proto", "broken.proto"}) os::removeFile(dir + "/" + name);
+    os::removeDir(dir);
 }
 
 #ifdef WVT_HAVE_ZMQ
@@ -1617,9 +1612,8 @@ void checkFormatDevice() {
 
     // 5. A sample index in the header: exact loss, then a new rate.
     {
-        const char* tmp = getenv("TMPDIR");
-        const std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_zmq_dev_" + std::to_string(getpid());
-        mkdir(dir.c_str(), 0755);
+        const std::string dir = os::tempDir() + "/wvt_zmq_dev_" + std::to_string(os::processId());
+        os::makeDir(dir);
         if (FILE* fp = fopen((dir + "/zmq_idx.ini").c_str(), "w")) {
             fputs("[socket]\ntype = sub\n[header]\nbytes = 16\nindex = u64le @ 0\nrate = f64le @ 8\n"
                   "[samples]\nformat = ci16\n",
@@ -1664,8 +1658,8 @@ void checkFormatDevice() {
                   "a new rate in the header stops the device: " + dev->fatalError());
             dev->stop();
         }
-        unlink((dir + "/zmq_idx.ini").c_str());
-        rmdir(dir.c_str());
+        os::removeFile(dir + "/zmq_idx.ini");
+        os::removeDir(dir);
     }
     setStreamFormatDir("");
 }
@@ -1811,9 +1805,8 @@ void checkFormatPublisher() {
     {
         // sint32 i and q arrays in a sub-message on PUSH / PULL, and unpacked
         // int32 with a message counter on udp (RADIO / DISH).
-        const char* tmp = getenv("TMPDIR");
-        const std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_zmq_pb_" + std::to_string(getpid());
-        mkdir(dir.c_str(), 0755);
+        const std::string dir = os::tempDir() + "/wvt_zmq_pb_" + std::to_string(os::processId());
+        os::makeDir(dir);
         const std::pair<const char*, const char*> files[] = {
             {"zmq_pb_iq.ini", "[format]\nencoding = protobuf\n[socket]\ntype = pull\n[protobuf]\n"
                               "index = uint64 1\nfc = double 2\nrate = uint32 3 * 1e3\ni = sint32 4.1\nq = sint32 4.2\n"},
@@ -1830,16 +1823,15 @@ void checkFormatPublisher() {
         a = "127.0.0.1:" + std::to_string(freeTcpPort());
         publishAndReceive("pb_iq", a, a, 1e6, 100e6, true);
         publishAndReceive("pb_udp", "127.0.0.1:15931", "127.0.0.1:15931", 1e6, 100e6, false);
-        for (const auto& [name, text] : files) unlink((dir + "/" + name).c_str());
-        rmdir(dir.c_str());
+        for (const auto& [name, text] : files) os::removeFile(dir + "/" + name);
+        os::removeDir(dir);
         setStreamFormatDir(WVT_CONFIG_EXAMPLES);
     }
 
     // A topic: two frames, the topic and the data.
     {
-        const char* tmp = getenv("TMPDIR");
-        const std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/wvt_zmq_pub_" + std::to_string(getpid());
-        mkdir(dir.c_str(), 0755);
+        const std::string dir = os::tempDir() + "/wvt_zmq_pub_" + std::to_string(os::processId());
+        os::makeDir(dir);
         if (FILE* fp = fopen((dir + "/zmq_topic.ini").c_str(), "w")) {
             fputs("[socket]\ntype = sub\ntopic = iq\n[header]\nbytes = 8\nindex = u64le @ 0\n"
                   "[samples]\nformat = ci16\n[stream]\nrate = 1e6\nfc = 100e6\n",
@@ -1849,8 +1841,8 @@ void checkFormatPublisher() {
         setStreamFormatDir(dir);
         a = "127.0.0.1:" + std::to_string(freeTcpPort());
         publishAndReceive("topic", a, a, 1e6, 100e6, true);
-        unlink((dir + "/zmq_topic.ini").c_str());
-        rmdir(dir.c_str());
+        os::removeFile(dir + "/zmq_topic.ini");
+        os::removeDir(dir);
         setStreamFormatDir(WVT_CONFIG_EXAMPLES);
     }
 
@@ -2080,9 +2072,8 @@ void checkSubscriber() {
           "its description has the source's: " + sub.stats().description);
 
     // A recording on the subscriber, over a retune of the source.
-    const char* tmp = getenv("TMPDIR");
     RecordConfig recCfg;
-    recCfg.prefix = std::string(tmp && *tmp ? tmp : "/tmp") + "/zmq_check_" + std::to_string(getpid());
+    recCfg.prefix = os::tempDir() + "/zmq_check_" + std::to_string(os::processId());
     check(sub.startRecording(recCfg, err), "a SigMF recording starts on the subscriber" + (err.empty() ? "" : ": " + err));
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     check(src.setCenterFreq(101e6, err), "the source tunes to 101 MHz");
@@ -2160,7 +2151,7 @@ void checkSubscriber() {
     // multicast route (some CI containers).
     src.stopPublishing();
     StreamConfig mc = rc;
-    mc.args = "239.10.0.1:" + std::to_string(15830 + getpid() % 100);
+    mc.args = "239.10.0.1:" + std::to_string(15830 + os::processId() % 100);
     if (src.startPublishing({mc.args, 1, ""}, err) && sub.start(mc, err)) {
         check(sub.stats().rate == 2e6, "multicast " + mc.args + ": the subscriber receives the stream");
         check(waitFor([&] { return sub.stats().received > 200000; }, 2), "multicast: samples arrive");

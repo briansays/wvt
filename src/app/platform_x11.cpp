@@ -1,4 +1,4 @@
-#include "app/platform_x11.h"
+#include "app/platform_window.h"
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "imgui_impl_opengl2.h"
+#include "app/platform_gl.h"
 #include "common/log.h"
 #include "app/sw_renderer.h"
 
@@ -107,7 +108,7 @@ std::string utf8ToLatin1(const std::string& s) {  // characters outside Latin-1 
 }
 }  // namespace
 
-struct X11Window::Impl {
+struct PlatformWindow::Impl {
     Display* dpy = nullptr;
     Window win = 0;
     Visual* visual = nullptr;
@@ -362,9 +363,9 @@ struct X11Window::Impl {
     }
 };
 
-X11Window::X11Window() : d(new Impl) {}
+PlatformWindow::PlatformWindow() : d(new Impl) {}
 
-X11Window::~X11Window() {
+PlatformWindow::~PlatformWindow() {
     if (!d->dpy) return;
     if (d->gl) {
         ImGui_ImplOpenGL2_Shutdown();
@@ -381,7 +382,7 @@ X11Window::~X11Window() {
     if (d->wakeFd[0] >= 0) { close(d->wakeFd[0]); close(d->wakeFd[1]); }
 }
 
-bool X11Window::create(const char* title, int w, int h, bool forceSoftware, std::string& err) {
+bool PlatformWindow::create(const char* title, int w, int h, bool forceSoftware, std::string& err) {
     XInitThreads();
     d->dpy = XOpenDisplay(nullptr);
     if (!d->dpy) {
@@ -519,7 +520,7 @@ bool X11Window::create(const char* title, int w, int h, bool forceSoftware, std:
     return true;
 }
 
-void X11Window::setTitle(const std::string& title) {
+void PlatformWindow::setTitle(const std::string& title) {
     if (!d->dpy) return;
     XStoreName(d->dpy, d->win, title.c_str());
     Atom netName = XInternAtom(d->dpy, "_NET_WM_NAME", False);
@@ -527,7 +528,7 @@ void X11Window::setTitle(const std::string& title) {
                     (int)title.size());
 }
 
-void X11Window::rebuildFonts() {
+void PlatformWindow::rebuildFonts() {
     ImGuiIO& io = ImGui::GetIO();
     if (d->gl) {
         ImGui_ImplOpenGL2_DestroyFontsTexture();
@@ -543,7 +544,7 @@ void X11Window::rebuildFonts() {
     io.Fonts->SetTexID((ImTextureID)(intptr_t)&d->fontTex);
 }
 
-bool X11Window::pumpEvents(double timeoutSec) {
+bool PlatformWindow::pumpEvents(double timeoutSec) {
     if (!XPending(d->dpy) && timeoutSec > 0) {
         int xfd = ConnectionNumber(d->dpy);
         fd_set fds;
@@ -570,14 +571,14 @@ bool X11Window::pumpEvents(double timeoutSec) {
     return true;
 }
 
-void X11Window::wake() {
+void PlatformWindow::wake() {
     if (d->wakeFd[1] >= 0) {
         char c = 1;
         (void)!write(d->wakeFd[1], &c, 1);
     }
 }
 
-void X11Window::newFrame() {
+void PlatformWindow::newFrame() {
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)d->w, (float)d->h);
     io.DisplayFramebufferScale = ImVec2(1, 1);
@@ -589,16 +590,9 @@ void X11Window::newFrame() {
     if (d->gl) ImGui_ImplOpenGL2_NewFrame();
 }
 
-static void drawGL(int w, int h, ImDrawData* dd, const ImVec4& c) {
-    glViewport(0, 0, w, h);
-    glClearColor(c.x, c.y, c.z, c.w);
-    glClear(GL_COLOR_BUFFER_BIT);
-    ImGui_ImplOpenGL2_RenderDrawData(dd);
-}
-
-void X11Window::render(ImDrawData* dd, const ImVec4& c) {
+void PlatformWindow::render(ImDrawData* dd, const ImVec4& c) {
     if (d->gl) {
-        drawGL(d->w, d->h, dd, c);
+        platform::glDrawFrame(d->w, d->h, dd, c);
         glXSwapBuffers(d->dpy, d->win);
         d->lastDraw = dd;
         d->lastClear = c;
@@ -617,93 +611,40 @@ void X11Window::render(ImDrawData* dd, const ImVec4& c) {
     XFlush(d->dpy);
 }
 
-ImTextureID X11Window::createTexture(int w, int h, const uint32_t* rgba) {
-    if (d->gl) {
-        GLuint tex;
-        glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        return (ImTextureID)(intptr_t)tex;
-    }
-    auto* t = new SwTexture;
-    t->w = w;
-    t->h = h;
-    t->px.assign(rgba, rgba + (size_t)w * h);
-    return (ImTextureID)(intptr_t)t;
+ImTextureID PlatformWindow::createTexture(int w, int h, const uint32_t* rgba) {
+    return d->gl ? platform::glCreateTexture(w, h, rgba) : platform::swCreateTexture(w, h, rgba);
 }
 
-void X11Window::updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) {
+void PlatformWindow::updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) {
     if (!id) {
         id = createTexture(w, h, rgba);
         return;
     }
-    if (d->gl) {
-        glBindTexture(GL_TEXTURE_2D, (GLuint)(intptr_t)id);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        return;
-    }
-    auto* t = (SwTexture*)(intptr_t)id;
-    t->w = w;
-    t->h = h;
-    t->px.assign(rgba, rgba + (size_t)w * h);
+    if (d->gl) platform::glUpdateTexture(id, w, h, rgba);
+    else platform::swUpdateTexture(id, w, h, rgba);
 }
 
-void X11Window::destroyTexture(ImTextureID id) {
+void PlatformWindow::destroyTexture(ImTextureID id) {
     if (!id) return;
-    if (d->gl) {
-        GLuint tex = (GLuint)(intptr_t)id;
-        glDeleteTextures(1, &tex);
-    } else {
-        delete (SwTexture*)(intptr_t)id;
-    }
+    if (d->gl) platform::glDestroyTexture(id);
+    else platform::swDestroyTexture(id);
 }
 
-bool X11Window::usingGL() const { return d->gl; }
-int X11Window::width() const { return d->w; }
-int X11Window::height() const { return d->h; }
+bool PlatformWindow::usingGL() const { return d->gl; }
+const char* PlatformWindow::rendererName() const { return d->gl ? "GLX" : "software"; }
+int PlatformWindow::width() const { return d->w; }
+int PlatformWindow::height() const { return d->h; }
 
-void X11Window::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
+void PlatformWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
     w = d->w;
     h = d->h;
-    rgb.resize((size_t)d->w * d->h * 3);
-    if (d->gl) {
-        std::vector<uint8_t> px((size_t)d->w * d->h * 4);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        if (d->lastDraw) {
-            // Draw the frame again, but do not swap: the back buffer is defined.
-            drawGL(d->w, d->h, d->lastDraw, d->lastClear);
-            glReadBuffer(GL_BACK);
-        } else {
-            glReadBuffer(GL_FRONT);
-        }
-        glReadPixels(0, 0, d->w, d->h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        for (int y = 0; y < d->h; ++y)
-            for (int x = 0; x < d->w; ++x)
-                for (int c = 0; c < 3; ++c)
-                    rgb[((size_t)y * d->w + x) * 3 + c] = px[((size_t)(d->h - 1 - y) * d->w + x) * 4 + c];
-    } else {
-        const uint32_t* p = d->sw.pixels();
-        for (size_t i = 0; i < (size_t)d->w * d->h; ++i) {
-            rgb[i * 3 + 0] = p[i] & 0xff;
-            rgb[i * 3 + 1] = (p[i] >> 8) & 0xff;
-            rgb[i * 3 + 2] = (p[i] >> 16) & 0xff;
-        }
-    }
+    if (d->gl) platform::glReadFrame(d->w, d->h, d->lastDraw, d->lastClear, rgb);
+    else platform::swReadFrame(d->sw, d->w, d->h, rgb);
 }
 
-bool X11Window::screenshot(const std::string& path) {
+bool PlatformWindow::screenshot(const std::string& path) {
     int w, h;
     std::vector<uint8_t> rgb;
     readFrame(w, h, rgb);
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    fprintf(f, "P6\n%d %d\n255\n", w, h);
-    fwrite(rgb.data(), 1, rgb.size(), f);
-    fclose(f);
-    return true;
+    return platform::writePpm(path, w, h, rgb);
 }

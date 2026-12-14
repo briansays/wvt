@@ -1,7 +1,5 @@
 #include "io/sigmf_annotate.h"
 
-#include <unistd.h>
-
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -11,6 +9,7 @@
 
 #include "common/json.h"
 #include "common/log.h"
+#include "common/os.h"
 
 namespace {
 
@@ -75,6 +74,8 @@ bool sigmfReplaceAnnotations(const std::string& metaPath, const std::string& gen
     }
     std::stringstream ss;
     ss << in.rdbuf();
+    // Close before the replace below: Windows cannot replace an open file.
+    in.close();
     JsonValue meta;
     if (!parseJson(ss.str(), meta, err)) {
         err = metaPath + " is not valid JSON: " + err;
@@ -114,15 +115,15 @@ bool sigmfReplaceAnnotations(const std::string& metaPath, const std::string& gen
     writeIndented(meta, 2, 0, text);
     text += '\n';
     const std::string tmp = metaPath + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = os::openFile(tmp, "wb");
     if (!f) {
         err = "cannot write " + tmp + ": " + errnoText(errno);
         return false;
     }
     const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-    if (fclose(f) != 0 || !ok || rename(tmp.c_str(), metaPath.c_str()) != 0) {
+    if (fclose(f) != 0 || !ok || !os::replaceFile(tmp, metaPath)) {
         err = "cannot write " + metaPath + ": " + errnoText(errno);
-        unlink(tmp.c_str());
+        os::removeFile(tmp);
         return false;
     }
     return true;

@@ -1,9 +1,5 @@
 #include "io/recorder.h"
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -15,6 +11,7 @@
 
 #include "common/json.h"
 #include "common/log.h"
+#include "common/os.h"
 
 namespace {
 
@@ -27,7 +24,7 @@ std::string isoTime(double t) {
     time_t s = (time_t)std::floor(t);
     int ms = std::min(999, (int)((t - (double)s) * 1000));
     struct tm tm{};
-    gmtime_r(&s, &tm);
+    os::utcTime(s, tm);
     char buf[64];
     snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
              tm.tm_hour, tm.tm_min, tm.tm_sec, ms);
@@ -43,20 +40,6 @@ std::string trimmed(double v, int keep) {
     while (s.size() > dot + 1 + keep && s.back() == '0') s.pop_back();
     if (s.back() == '.') s.pop_back();
     return s;
-}
-
-bool writeAll(int fd, const void* data, size_t n) {
-    const char* p = (const char*)data;
-    while (n > 0) {
-        ssize_t r = ::write(fd, p, n);
-        if (r < 0) {
-            if (errno == EINTR) continue;
-            return false;
-        }
-        p += r;
-        n -= (size_t)r;
-    }
-    return true;
 }
 
 const char* sigmfType(SampleFormat f) {
@@ -87,9 +70,11 @@ const char* rawFileExt(SampleFormat f) { return rawExt(f); }
 
 
 std::string expandHome(const std::string& path) {
-    if (path == "~" || path.rfind("~/", 0) == 0) {
-        const char* home = envVar("HOME");
-        if (home) return std::string(home) + path.substr(1);
+    // "~/x"; on Windows also "~\x". The home folder is $HOME, else (Windows)
+    // %USERPROFILE%.
+    if (path == "~" || (path.size() >= 2 && path[0] == '~' && os::isSep(path[1]))) {
+        const std::string home = os::homeDir();
+        if (!home.empty()) return home + path.substr(1);
     }
     return path;
 }
@@ -107,21 +92,20 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
     startWall_ = wallNow();
     time_t now = (time_t)startWall_;
     struct tm tm{};
-    gmtime_r(&now, &tm);
+    os::utcTime(now, tm);
     char stamp[32];
     strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", &tm);
     std::string rate = src.rate >= 1e6 ? trimmed(src.rate / 1e6, 0) + "MSps" : trimmed(src.rate / 1e3, 0) + "kSps";
     std::string prefix = expandHome(cfg.prefix.empty() ? "wvt" : cfg.prefix);
     std::string base = cfg.exactPath.empty() ? prefix + "_" + stamp + "_" + trimmed(src.fc / 1e6, 3) + "MHz_" + rate
                                              : expandHome(cfg.exactPath);
-    size_t sl = base.find_last_of('/');
-    if (sl != std::string::npos && !makeDirs(base.substr(0, sl), err)) {
+    if (const std::string dir = os::dirPart(base); !dir.empty() && !makeDirs(dir, err)) {
         LOG_DEBUG("record", "start failed: %s", err.c_str());
         return false;
     }
 
     std::string dataPath = cfg.sigmf ? base + ".sigmf-data" : base + rawExt(outFmt);
-    fd_ = ::open(dataPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+    fd_ = os::createNew(dataPath);
     if (fd_ < 0) {
         err = "cannot create '" + dataPath + "': " + errnoText(errno);
         LOG_DEBUG("record", "start failed: %s", err.c_str());
@@ -131,16 +115,16 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
     // replace a .sigmf-meta left from an older recording (issue #47).
     if (cfg.sigmf) {
         const std::string metaPath = base + ".sigmf-meta";
-        const int mfd = ::open(metaPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+        const int mfd = os::createNew(metaPath);
         if (mfd < 0) {
             err = "cannot create '" + metaPath + "': " + errnoText(errno);
             LOG_DEBUG("record", "start failed: %s", err.c_str());
-            ::close(fd_);
+            os::closeFd(fd_);
             fd_ = -1;
-            unlink(dataPath.c_str());
+            os::removeFile(dataPath);
             return false;
         }
-        ::close(mfd);
+        os::closeFd(mfd);
     }
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -157,10 +141,10 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
     }
     if (cfg.sigmf && !writeMeta(err)) {
         LOG_DEBUG("record", "start failed: %s", err.c_str());
-        ::close(fd_);
+        os::closeFd(fd_);
         fd_ = -1;
-        unlink(dataPath.c_str());
-        unlink((base + ".sigmf-meta").c_str());
+        os::removeFile(dataPath);
+        os::removeFile(base + ".sigmf-meta");
         return false;
     }
 
@@ -287,9 +271,9 @@ void Recorder::run() {
             bool ok;
             if (cfg_.cf32) {
                 decodeSamples(fp, raw.data(), n, fl.data());
-                ok = writeAll(fd_, fl.data(), (size_t)n * sizeof(std::complex<float>));
+                ok = os::writeAll(fd_, fl.data(), (size_t)n * sizeof(std::complex<float>));
             } else {
-                ok = writeAll(fd_, raw.data(), (size_t)n * bps);
+                ok = os::writeAll(fd_, raw.data(), (size_t)n * bps);
             }
             if (!ok) {
                 reason = std::string("write failed: ") + errnoText(errno);
@@ -322,7 +306,7 @@ void Recorder::run() {
 
     ring_->closeGate();
     handleGaps(true);
-    if (::close(fd_) != 0 && !failed) {
+    if (os::closeFd(fd_) != 0 && !failed) {
         reason = std::string("close failed: ") + errnoText(errno);
         failed = true;
     }
@@ -382,16 +366,17 @@ bool Recorder::writeMeta(std::string& err) {
     }
     // Write to a temporary file and rename, so the metadata is never half-written.
     std::string tmp = metaPath + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = os::openFile(tmp, "wb");
     if (!f) {
         err = "cannot write '" + tmp + "': " + errnoText(errno);
         return false;
     }
     bool ok = fwrite(j.data(), 1, j.size(), f) == j.size();
     ok = (fclose(f) == 0) && ok;
-    if (!ok || rename(tmp.c_str(), metaPath.c_str()) != 0) {
+    // os::replaceFile: Windows rename() fails when metaPath exists.
+    if (!ok || !os::replaceFile(tmp, metaPath)) {
         err = "cannot write '" + metaPath + "': " + errnoText(errno);
-        unlink(tmp.c_str());
+        os::removeFile(tmp);
         return false;
     }
     return true;
