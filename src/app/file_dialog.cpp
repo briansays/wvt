@@ -14,9 +14,10 @@
 #include "nfd.h"
 #endif
 
-#if defined(WVT_HAVE_NFD) && defined(__APPLE__)
-// file_dialog_mac.m: wvt is an X11 (XQuartz) client, not a Cocoa app, so the
-// panel would open behind the window without an activation first.
+#if defined(WVT_HAVE_NFD) && defined(WVT_XQUARTZ_DIALOGS)
+// file_dialog_mac.m: the XQuartz build of wvt is an X11 client, not a Cocoa
+// app, so the panel would open behind the window without an activation first.
+// The Cocoa window (platform_cocoa.mm) is a normal app and needs none of this.
 extern "C" void* wvt_dialog_begin(void);
 extern "C" void wvt_dialog_end(void* previous);
 extern "C" void wvt_dialog_pump(void);
@@ -79,11 +80,11 @@ std::string saveStart(const std::string& path) {
 // Makes the dialog usable from wvt's window, and afterwards drops the input
 // state the window still holds: the dialog took the key and button releases.
 struct Scope {
-#ifdef __APPLE__
+#ifdef WVT_XQUARTZ_DIALOGS
     void* prev = wvt_dialog_begin();
 #endif
     ~Scope() {
-#ifdef __APPLE__
+#ifdef WVT_XQUARTZ_DIALOGS
         wvt_dialog_end(prev);
 #endif
         if (ImGui::GetCurrentContext()) {
@@ -144,7 +145,7 @@ bool available(std::string* why) {
 }
 
 void pump() {
-#if defined(WVT_HAVE_NFD) && defined(__APPLE__)
+#if defined(WVT_HAVE_NFD) && defined(WVT_XQUARTZ_DIALOGS)
     wvt_dialog_pump();
 #endif
 }

@@ -365,6 +365,9 @@ struct NativeWindow::Impl {
 
 NativeWindow::NativeWindow() : d(new Impl) {}
 
+// The X server gives no usable scale.
+float NativeWindow::systemScale() { return 1.f; }
+
 NativeWindow::~NativeWindow() {
     if (!d->dpy) return;
     if (d->gl) {

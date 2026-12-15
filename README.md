@@ -1,6 +1,6 @@
 # wvt — IQ waveform visualization tool
 
-A desktop tool to examine raw IQ recordings from software-defined radios, for Linux and macOS (X11)
+A desktop tool to examine raw IQ recordings from software-defined radios, for Linux (X11), macOS
 and Windows.
 The left side shows a spectrum and a waterfall. The right side shows I/Q, AM, FM and PM plots
 that share one time axis. When you pan or zoom one plot, all the other plots follow.
@@ -26,8 +26,9 @@ that share one time axis. When you pan or zoom one plot, all the other plots fol
 
 ## Quick start
 
-Install a C++20 compiler, CMake 3.16 or later, and the X11 and OpenGL development packages
-(on macOS, [XQuartz](https://www.xquartz.org)). Then type:
+Install a C++20 compiler, CMake 3.16 or later, and on Linux the X11 and OpenGL development
+packages. On macOS, the Xcode Command Line Tools are enough: wvt opens a native window, without
+XQuartz. Then type:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

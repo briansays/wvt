@@ -5,6 +5,7 @@
 //   NativeWindow    the window of the platform; one implementation for each:
 //     platform_x11.cpp    Linux and macOS (XQuartz): Xlib, GLX, XPutImage
 //     platform_win32.cpp  Windows: Win32, WGL, StretchDIBits
+//     platform_cocoa.mm   macOS: Cocoa, NSOpenGL, a CGImage layer
 //   HeadlessWindow  platform_headless.cpp: no display at all. It renders with
 //                   the software rasterizer into memory, for --screenshot and
 //                   --save-session on a computer without a display (--headless).
@@ -62,8 +63,12 @@ public:
     int width() const override;
     int height() const override;
 
-private:
+    // The UI scale of the display, before a window exists: the Windows DPI
+    // setting, the Retina backing scale on macOS (Cocoa), 1 on X11.
+    static float systemScale();
     struct Impl;
+
+private:
     std::unique_ptr<Impl> d;
 };
 

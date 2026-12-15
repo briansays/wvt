@@ -56,13 +56,14 @@ Install the compiler, CMake, the X11 and OpenGL packages and libprotobuf for you
 | Debian / Ubuntu | `sudo apt install build-essential cmake libx11-dev libgl1-mesa-dev libprotobuf-dev libprotoc-dev` |
 | Fedora | `sudo dnf install gcc-c++ cmake libX11-devel mesa-libGL-devel protobuf-devel` |
 | Arch | `sudo pacman -S base-devel cmake libx11 mesa protobuf` |
-| macOS | Install [XQuartz](https://www.xquartz.org) and the Xcode Command Line Tools, then `brew install protobuf` |
+| macOS | Install the Xcode Command Line Tools, then `brew install protobuf` |
 
 On Linux, also install `zenity` (for example, `sudo apt install zenity`) to choose files in a
 dialog. Without it, you type the paths. Refer to [WVT_WITH_NFD](#wvt_with_nfd).
 
-On macOS, the build links `/opt/X11/lib/libX11` and `libGL` from XQuartz. Thus the binary is a
-real X11 client. On Apple silicon, use the ARM Homebrew (`/opt/homebrew`) for CMake and the
+On macOS, wvt opens a native Cocoa window with OpenGL. It does not need XQuartz or an X server.
+To build the earlier X11 client of XQuartz, refer to [WVT_MACOS_WINDOW](#wvt_macos_window). On
+Apple silicon, use the ARM Homebrew (`/opt/homebrew`) for CMake and the
 optional libraries, so that the binary is native ARM. The Intel Homebrew (`/usr/local`) makes an
 x86-64 binary that runs under Rosetta. That binary cannot use the Signal Hound BB60 library.
 
@@ -559,9 +560,19 @@ Sets the compiler optimization. If you do not give a value, wvt uses `Release`.
 - `Debug` compiles with `-g` and no optimization. Use it with a debugger.
 - `RelWithDebInfo` compiles with optimization and debug symbols.
 
+##### WVT_MACOS_WINDOW
+
+macOS only. Selects the window of wvt:
+
+- `cocoa` (the default): a native Cocoa window with OpenGL (`src/app/platform_cocoa.mm`). wvt is a
+  normal Mac app, with a Dock icon. It needs no XQuartz. On a Retina display, wvt draws with all
+  the pixels of the display.
+- `x11`: an X11 client of XQuartz (`src/app/platform_x11.cpp`), as in the earlier versions. It
+  needs XQuartz at build time and at run time. This build stays for one release, for comparison.
+
 ##### X11_ROOT
 
-macOS only. Sets the folder of XQuartz. The default is `/opt/X11`. The build links
+macOS with `WVT_MACOS_WINDOW=x11` only. Sets the folder of XQuartz. The default is `/opt/X11`. The build links
 `${X11_ROOT}/lib/libX11.dylib` and `${X11_ROOT}/lib/libGL.dylib`, and uses the headers in
 `${X11_ROOT}/include`. If `libX11.dylib` is not in this folder, the configure step stops.
 
@@ -1246,8 +1257,9 @@ wvt.
 | Paste | `Ctrl+V` |
 | Select all the text in the field | `Ctrl+A` |
 
-On macOS, the Command key (`⌘`) also does the `Ctrl` shortcuts, for example `⌘C` and `⌘V`. For
-this, XQuartz must send `⌘` keys to wvt, and must copy between the X11 clipboard and the macOS
+On macOS, the Command key (`⌘`) also does the `Ctrl` shortcuts, for example `⌘C` and `⌘V`. The
+native window copies to and pastes from the macOS clipboard, with no settings. With the XQuartz
+build (`WVT_MACOS_WINDOW=x11`), XQuartz must send `⌘` keys to wvt, and must copy between the X11 clipboard and the macOS
 clipboard. In **XQuartz → Settings**:
 
 - **Input:** clear **Enable key equivalents under X11**. If it is set, XQuartz uses the `⌘` keys

@@ -382,6 +382,9 @@ struct NativeWindow::Impl {
 
 NativeWindow::NativeWindow() : d(new Impl) {}
 
+// The display scale (125 %, 150 % ...) of Windows.
+float NativeWindow::systemScale() { return os::displayScale(); }
+
 NativeWindow::~NativeWindow() {
     if (d->gl) {
         ImGui_ImplOpenGL2_Shutdown();

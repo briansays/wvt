@@ -8,7 +8,8 @@
 # -DWVT=<wvt> -DDIR=<scratch folder> -DMODE=cli|window
 set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect)
 set(_draw --software)
-if(NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32)
+# NATIVE=1: the Cocoa window on macOS, which needs no DISPLAY.
+if(NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32 AND NOT NATIVE)
   set(_draw --headless)
 endif()
 file(REMOVE_RECURSE ${DIR})
@@ -95,7 +96,7 @@ foreach(k IN LISTS KINDS)
     --screenshot ${DIR}/${k}.ppm)
   execute_process(COMMAND ${WVT} --no-log-file --no-config ${_draw} ${_args}
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
-  if(out MATCHES "cannot open X display")
+  if(out MATCHES "cannot open X display|no display:")
     # DISPLAY is set, but the X server does not answer: draw in memory.
     set(_draw --headless)
     execute_process(COMMAND ${WVT} --no-log-file --no-config ${_draw} ${_args}

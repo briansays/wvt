@@ -55,18 +55,19 @@ jobs:
           ./build/wvt --list-devices
           ./build/iqgen /tmp/t.sigmf-data --fmt ci16
           ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --audio nfm --audio-out /tmp/t.wav --segment 0.5:1.5
+          ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/t.ppm
 
   macos:
-    name: macOS (Apple silicon, Metal, RTL-SDR, UHD)
+    name: macOS (Apple silicon, Cocoa, Metal, RTL-SDR, UHD)
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Install packages
         timeout-minutes: 10
-        # XQuartz gives the X11 and GLX libraries; Accelerate and Metal come with macOS.
+        # No XQuartz: the native Cocoa window (issue #135). Accelerate, Cocoa, OpenGL
+        # and Metal come with macOS.
         run: |
-          brew install --cask xquartz
           brew install pkgconf librtlsdr uhd protobuf
       - name: Configure
         run: >
@@ -81,6 +82,26 @@ jobs:
           ./build/wvt --list-devices
           ./build/iqgen /tmp/t.sigmf-data --fmt ci16
           ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --audio nfm --audio-out /tmp/t.wav --segment 0.5:1.5
+          ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/t.ppm
+          if otool -L build/wvt | grep -i x11; then echo "wvt links X11"; exit 1; fi
+
+  macos-xquartz:
+    # The X11 build for macOS (WVT_MACOS_WINDOW=x11) still compiles. It stays
+    # for one release, for comparison with the Cocoa window (issue #135).
+    name: macOS XQuartz build (compile only)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install packages
+        timeout-minutes: 10
+        run: brew install --cask xquartz
+      - name: Configure
+        run: >
+          cmake -S . -B build -DWVT_WERROR=ON -DWVT_MACOS_WINDOW=x11 -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF
+          -DWVT_WITH_ZMQ=OFF -DWVT_WITH_PROTOBUF=OFF
+      - name: Build
+        run: cmake --build build -j "$(sysctl -n hw.ncpu)" --target wvt clipboard_check
 
   sanitizers:
     name: Sanitizers (${{ matrix.sanitize }})

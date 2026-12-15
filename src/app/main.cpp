@@ -1297,9 +1297,10 @@ int main(int argc, char** argv) {
     }
     if (!positional.empty()) path = positional.back();
     if (!scaleGiven) {
-        // Windows: the scale of the display (125 %, 150 % ...). 1 on Linux and
-        // macOS, where the X server does not give a usable value.
-        const float ds = os::displayScale();
+        // Windows: the scale of the display (125 %, 150 % ...). macOS (Cocoa):
+        // 2 on a Retina display. 1 on X11, where the server gives no usable
+        // value, and with no display (--headless).
+        const float ds = headless ? 1.f : NativeWindow::systemScale();
         if (ds > 1.01f) {
             scale = ds;
             if (!sizeGiven && cfg.uiWidth == WvtConfig{}.uiWidth && cfg.uiHeight == WvtConfig{}.uiHeight) {
