@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "io/file_container.h"
 #include "io/iq_file.h"
 #include "common/sample_ring.h"
 
@@ -18,7 +19,7 @@ struct RecordConfig {
     // Path prefix, e.g. "~/wvt-recordings/wvt". "_YYYYMMDD_HHMMSS_<fc>_<rate>"
     // and the extension are appended. Missing directories are created.
     std::string prefix = "~/wvt-recordings/wvt";
-    bool sigmf = true;
+    FileContainer container = FileContainer::SigMF;
     bool cf32 = false;      // convert to complex float32 instead of the native format
     double maxSeconds = 0;  // 0 = no limit
     double maxBytes = 0;    // 0 = no limit
@@ -65,7 +66,8 @@ public:
     // Writes everything received up to now, then closes the files.
     void stop();
     bool active() const { return active_.load(); }
-    bool sigmf() const { return cfg_.sigmf; }
+    FileContainer container() const { return cfg_.container; }
+    bool sigmf() const { return cfg_.container == FileContainer::SigMF; }
     // Starts a new SigMF capture segment at the current stream position.
     void noteRetune(double fc);
     // Adds a SigMF annotation at ring position `at` (ignored for raw files and

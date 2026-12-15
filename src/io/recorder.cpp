@@ -104,7 +104,8 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
         return false;
     }
 
-    std::string dataPath = cfg.sigmf ? base + ".sigmf-data" : base + rawExt(outFmt);
+    const bool sigmf = cfg.container == FileContainer::SigMF;
+    std::string dataPath = sigmf ? base + ".sigmf-data" : base + rawExt(outFmt);
     fd_ = os::createNew(dataPath);
     if (fd_ < 0) {
         err = "cannot create '" + dataPath + "': " + errnoText(errno);
@@ -113,7 +114,7 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
     }
     // Claim the metadata name too: writeMeta() renames over it, which would
     // replace a .sigmf-meta left from an older recording (issue #47).
-    if (cfg.sigmf) {
+    if (sigmf) {
         const std::string metaPath = base + ".sigmf-meta";
         const int mfd = os::createNew(metaPath);
         if (mfd < 0) {
@@ -129,7 +130,7 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
     {
         std::lock_guard<std::mutex> lk(m_);
         dataPath_ = dataPath;
-        metaPath_ = cfg.sigmf ? base + ".sigmf-meta" : "";
+        metaPath_ = sigmf ? base + ".sigmf-meta" : "";
         stopReason_.clear();
         failed_ = false;
         captures_ = {{0, src.fc, cfg.startTime < 0 ? "" : isoTime(cfg.startTime > 0 ? cfg.startTime : startWall_)}};
@@ -139,7 +140,7 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
         samples_ = dropped_ = 0;
         bytes_ = 0;
     }
-    if (cfg.sigmf && !writeMeta(err)) {
+    if (sigmf && !writeMeta(err)) {
         LOG_DEBUG("record", "start failed: %s", err.c_str());
         os::closeFd(fd_);
         fd_ = -1;
@@ -155,7 +156,7 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
         lim = lim > 0 ? std::min(lim, b) : b;
     }
     maxSamples_ = lim;
-    LOG_INFO("record", "record start: %s, %s%s%s, %s", cfg.sigmf ? "SigMF" : "raw", formatName(outFmt),
+    LOG_INFO("record", "record start: %s, %s%s%s, %s", containerLabel(cfg.container), formatName(outFmt),
              cfg.maxSeconds > 0 ? (", stop after " + trimmed(cfg.maxSeconds, 3) + " s").c_str() : "",
              cfg.maxBytes > 0 ? (", stop after " + trimmed(cfg.maxBytes, 0) + " B").c_str() : "", dataPath.c_str());
 
@@ -177,7 +178,7 @@ void Recorder::stop() {
 }
 
 void Recorder::noteRetune(double fc) {
-    if (!active_ || !cfg_.sigmf) return;
+    if (!active_ || !sigmf()) return;
     std::lock_guard<std::mutex> lk(m_);
     // Approximate: the retune takes effect a few USB buffers after this point.
     int64_t at = std::max<int64_t>(0, ring_->written() - start_);
@@ -188,7 +189,7 @@ void Recorder::noteRetune(double fc) {
 }
 
 void Recorder::annotate(int64_t at, int64_t count, const std::string& label) {
-    if (!active_ || !cfg_.sigmf) return;
+    if (!active_ || !sigmf()) return;
     std::lock_guard<std::mutex> lk(m_);
     if (at < start_ || ++extraAnnotations_ > kMaxAnnotations) return;
     annotations_.push_back({at - start_, "", count, label});
@@ -295,7 +296,7 @@ void Recorder::run() {
             std::lock_guard<std::mutex> lk(m_);
             dirty = metaDirty_;
         }
-        if (cfg_.sigmf && dirty && clock::now() - lastMeta > std::chrono::seconds(2)) {
+        if (sigmf() && dirty && clock::now() - lastMeta > std::chrono::seconds(2)) {
             if (!writeMeta(err) && !metaWarned) {
                 LOG_WARN("record", "metadata update failed (retrying): %s", err.c_str());
                 metaWarned = true;
@@ -311,7 +312,7 @@ void Recorder::run() {
         failed = true;
     }
     fd_ = -1;
-    if (cfg_.sigmf && !writeMeta(err) && !failed) {
+    if (sigmf() && !writeMeta(err) && !failed) {
         reason = err;
         failed = true;
     }

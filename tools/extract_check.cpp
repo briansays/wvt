@@ -306,7 +306,7 @@ void testChecks(const std::string& dir) {
     expectErr("band wider than 80 %", [&](ExtractConfig& c) { c.fullBand = false; c.fLo = fc - 450e3; c.fHi = fc + 450e3; });
     expectErr("band narrower than fs / 100 000", [&](ExtractConfig& c) { c.fullBand = false; c.fLo = fc; c.fHi = fc + 5; });
     expectErr("no output name", [](ExtractConfig& c) { c.path = ""; });
-    expectErr("output = the source file", [&](ExtractConfig& c) { c.sigmf = false; c.path = src; });
+    expectErr("output = the source file", [&](ExtractConfig& c) { c.container = FileContainer::Raw; c.path = src; });
 
     // An existing output is kept unless overwrite is on.
     ExtractConfig c = base;
@@ -326,7 +326,7 @@ void testChecks(const std::string& dir) {
     r.fullBand = false;
     r.fLo = fc - 100e3;
     r.fHi = fc + 100e3;
-    r.sigmf = false;
+    r.container = FileContainer::Raw;
     const ExtractPlan p = planExtract(r);
     r.path = defaultExtractPath(dir + "/wvt_20261020_120000_100.000MHz_1MSps.cf32", 0.25, p.center, p.rate);
     auto st4 = runJob(r);

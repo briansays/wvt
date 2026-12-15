@@ -798,9 +798,9 @@ void App::drawRecordBar() {
             ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
             browsePrefixFolder("Folder...##recprefix", recPrefix_, sizeof recPrefix_);
             row("Format", "SigMF: .sigmf-data + .sigmf-meta with rate, frequency, retunes and dropped-sample notes.\nRaw: bare samples; rate and frequency are in the file name.");
-            int fmt = recCfg_.sigmf ? 0 : 1;
+            int fmt = (int)recCfg_.container;
             const char* fmts[] = {"SigMF", "Raw"};
-            if (ImGui::Combo("##recfmt", &fmt, fmts, 2)) recCfg_.sigmf = fmt == 0;
+            if (ImGui::Combo("##recfmt", &fmt, fmts, 2)) recCfg_.container = (FileContainer)fmt;
             row("Samples", "native: exactly what the device sends (smallest, lossless).\ncf32: complex float32, 2-4x larger, for tools that only read float.");
             std::string native = "native";
             if (running)
@@ -816,7 +816,7 @@ void App::drawRecordBar() {
         ImGui::EndPopup();
     }
     if (!rec) {
-        std::string where = std::string(recPrefix_) + (recCfg_.sigmf ? " (SigMF" : " (raw") + (recCfg_.cf32 ? ", cf32)" : ")");
+        std::string where = std::string(recPrefix_) + " (" + containerLabel(recCfg_.container) + (recCfg_.cf32 ? ", cf32)" : ")");
         flow(ImGui::CalcTextSize(where.c_str()).x);
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", where.c_str());

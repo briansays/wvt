@@ -13,6 +13,7 @@
 
 #include "device/sdr_device.h"
 #include "dsp/dsp.h"
+#include "io/file_container.h"
 #include "io/iq_file.h"
 
 // The settings of one SDR (sdr.N.* in the file). Fields that are not set keep
@@ -40,10 +41,10 @@ struct WvtConfig {
     std::string audioFolder = "~/wvt-recordings/";
 
     // File formats
-    bool recordingSigmf = true;
+    FileContainer recordingContainer = FileContainer::SigMF;
     bool recordingCf32 = false;  // false: the device's native samples
     double recordingMaxSeconds = 0;  // 0 = no limit
-    bool siggenSigmf = true;
+    FileContainer siggenContainer = FileContainer::SigMF;
     SampleFormat siggenSample = SampleFormat::CF32;
     bool exportBandCi16 = false;  // region export with a band filter: ci16, else cf32
 

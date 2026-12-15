@@ -424,7 +424,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
 }
 
 static int runExtract(const std::string& path, const CliOverrides& ov, double seg0, double seg1, bool haveRange, double t0,
-                      double t1, bool haveBand, double fLo, double fHi, bool ci16, bool sigmf, bool overwrite,
+                      double t1, bool haveBand, double fLo, double fHi, bool ci16, FileContainer container, bool overwrite,
                       const std::string& out) {
     FileMetaGuess g = guessMeta(path);
     std::string err;
@@ -464,7 +464,7 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
     c.fLo = fLo;
     c.fHi = fHi;
     c.ci16 = ci16;
-    c.sigmf = sigmf;
+    c.container = container;
     c.overwrite = overwrite;
     c.sourceStart = g.startTime;
     c.path = out;
@@ -623,7 +623,7 @@ int main(int argc, char** argv) {
             cfgFile.clear();  // no file: the built-in defaults
         }
     }
-    rc.sigmf = cfg.recordingSigmf;
+    rc.container = cfg.recordingContainer;
     rc.cf32 = cfg.recordingCf32;
     rc.maxSeconds = cfg.recordingMaxSeconds;
     pubCfg.ttl = cfg.zmqTtl;
@@ -944,8 +944,7 @@ int main(int argc, char** argv) {
     });
     cli.add(nullptr, "--record-format", "sigmf|raw", "(default sigmf)", [&](const char* v) {
         const std::string s = v;
-        if (s != "sigmf" && s != "raw") return bad("--record-format wants sigmf or raw");
-        rc.sigmf = s == "sigmf";
+        if (!parseContainerName(s, rc.container)) return bad("--record-format wants sigmf or raw");
         return haveRecordFormat = true;
     });
     cli.add(nullptr, "--record-sample", "native|cf32", "(default native: cu8 for RTL-SDR, ci16 for USRP and BB60)",
@@ -1337,10 +1336,10 @@ int main(int argc, char** argv) {
         eff.gpuDevice = gpuDevice;
         eff.logFolder = lc.dir;
         if (const char* e = envVar("WVT_LOG_DIR"); lc.dir.empty() && e && *e) eff.logFolder = e;
-        eff.recordingSigmf = rc.sigmf;
+        eff.recordingContainer = rc.container;
         eff.recordingCf32 = rc.cf32;
         eff.recordingMaxSeconds = rc.maxSeconds;
-        if (haveRecordFormat) eff.siggenSigmf = rc.sigmf;
+        if (haveRecordFormat) eff.siggenContainer = rc.container;
         eff.siggenSample = gc.fmt;
         eff.exportBandCi16 = extractCi16;
         eff.zmqTtl = pubCfg.ttl;
@@ -1471,7 +1470,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (haveGenOut) {
-            gc.rec.sigmf = haveRecordFormat ? rc.sigmf : cfg.siggenSigmf;
+            gc.rec.container = haveRecordFormat ? rc.container : cfg.siggenContainer;
             gc.seconds = genSeconds > 0 ? genSeconds : 1;
             if (gc.pulses > 0 && gp.mode == GenMode::CW && !gp.sweeping()) {
                 LOG_ERROR("main", "--gen-pulses needs --gen pulsed, --play, a chain or a sweep");
@@ -1621,7 +1620,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         return runExtract(path, ov, seg0, seg1, haveExtract, extract0, extract1, haveExtractBand, extractLo, extractHi,
-                          extractCi16, rc.sigmf, extractOverwrite, extractOut);
+                          extractCi16, rc.container, extractOverwrite, extractOut);
     }
     if (haveExtract || haveExtractBand) {
         LOG_ERROR("main", "--extract and --extract-band need --extract-out");

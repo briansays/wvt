@@ -138,8 +138,9 @@ ExtractPlan planExtract(const ExtractConfig& c) {
         p.err = "choose an output file name";
         return p;
     }
-    p.dataPath = c.sigmf ? p.base + ".sigmf-data" : p.base + rawFileExt(p.fmt);
-    p.metaPath = c.sigmf ? p.base + ".sigmf-meta" : "";
+    const bool sigmf = c.container == FileContainer::SigMF;
+    p.dataPath = sigmf ? p.base + ".sigmf-data" : p.base + rawFileExt(p.fmt);
+    p.metaPath = sigmf ? p.base + ".sigmf-meta" : "";
     if (os::sameFile(p.dataPath, s.file->path())) {
         p.err = "the output would replace the source file";
         return p;
@@ -180,7 +181,7 @@ bool ExtractJob::start(const ExtractConfig& c, std::string& err) {
     rs.fc = plan_.center;
     rs.hw = "wvt extract";
     RecordConfig rc;
-    rc.sigmf = c.sigmf;
+    rc.container = c.container;
     rc.exactPath = plan_.base;
     rc.startTime = c.sourceStart > 0 ? c.sourceStart + c.s0 / s.fs : -1;
     const std::string name = os::baseName(s.file->path());

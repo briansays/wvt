@@ -138,7 +138,7 @@ int main() {
         check(d.recordingFolder == "~/wvt-recordings/" && d.recordingName == "wvt" && d.fftSize == 1024 &&
                   d.fftWindow == WindowType::BlackmanHarris && d.fftOverlapPct == 50 && d.liveFftSize == 2048 &&
                   d.liveAvg == 0 && d.liveRowsPerSec == 30 && d.liveMaxColumns == 2048 && d.liveHistoryRows == 600 &&
-                  d.recordingSigmf && !d.recordingCf32 && d.siggenSample == SampleFormat::CF32 && d.gpu == "auto" &&
+                  d.recordingContainer == FileContainer::SigMF && !d.recordingCf32 && d.siggenSample == SampleFormat::CF32 && d.gpu == "auto" &&
                   d.uiWidth == 1600 && d.uiHeight == 950 && std::isnan(d.txMaxGainDb),
               "the defaults are wvt's built-in values");
     }
@@ -217,7 +217,7 @@ int main() {
         check(warned(p, {"t.conf:1:", "power of two"}) && p.cfg.fftSize == 1024, "fft.size 1000: not a power of two");
         check(p.cfg.liveFftSize == 4096, "live.fft_size 4096");
         check(warned(p, {"t.conf:3:", "live.avg"}) && p.cfg.liveAvg == 16, "live.avg 0 refused (use auto), 16 taken");
-        check(p.cfg.fftWindow == WindowType::Hann && p.cfg.recordingCf32 && !p.cfg.recordingSigmf &&
+        check(p.cfg.fftWindow == WindowType::Hann && p.cfg.recordingCf32 && p.cfg.recordingContainer == FileContainer::Raw &&
                   p.cfg.siggenSample == SampleFormat::CI8,
               "choices: window, sample, format");
         check(warned(p, {"t.conf:9:", "auto, on, off"}) && p.cfg.gpu == "auto", "gpu = maybe: the choices are listed");

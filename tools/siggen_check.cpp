@@ -409,7 +409,7 @@ int main(int argc, char** argv) {
         p.fc = 915e6;
         FileGenConfig c;
         c.rec.prefix = dir + "/sgcheck";
-        c.rec.sigmf = true;
+        c.rec.container = FileContainer::SigMF;
         c.fmt = SampleFormat::CI16;
         c.pulses = 5;
         c.annotatePulses = true;
@@ -439,7 +439,7 @@ int main(int argc, char** argv) {
             remove(st.rec.metaPath.c_str());
         }
         p.mode = GenMode::CW;
-        c.rec.sigmf = false;
+        c.rec.container = FileContainer::Raw;
         c.fmt = SampleFormat::CU8;
         c.pulses = 0;
         c.seconds = 0.25;
