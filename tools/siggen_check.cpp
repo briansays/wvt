@@ -76,7 +76,7 @@ int64_t widthAt(const std::vector<cf>& v, int64_t start, double amp) {
 }
 
 std::string readFile(const std::string& path) {
-    std::ifstream f(path);
+    std::ifstream f(path, std::ios::binary);  // samples too: Windows text mode would change CR LF
     std::stringstream ss;
     ss << f.rdbuf();
     return ss.str();
