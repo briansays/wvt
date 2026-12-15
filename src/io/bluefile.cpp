@@ -159,7 +159,7 @@ bool parseKeywords(const uint8_t* p, size_t n, bool bigEndian, std::vector<Keywo
     while (i + 8 <= n) {
         const int32_t lkey = get<int32_t>(p + i, bigEndian);
         const int16_t lext = get<int16_t>(p + i + 4, bigEndian);
-        const int ltag = (int)(int8_t)p[i + 6];
+        const int ltag = p[i + 6] < 0x80 ? (int)p[i + 6] : (int)p[i + 6] - 256;  // an i8
         const char type = (char)p[i + 7];
         if (lkey == 0) break;  // zero padding after the last record
         if (lkey < 8 || (size_t)lkey > n - i || lext < 8 || lext > lkey || ltag < 0 || 8 + (lkey - lext) + ltag > lkey) {
