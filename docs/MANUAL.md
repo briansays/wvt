@@ -226,6 +226,21 @@ wvt uses GLX and OpenGL when the X server supports them. If not, wvt uses its bu
 renderer. Thus wvt also works over `ssh -X`, in Xvfb, and in VNC sessions without GL. To use the
 software renderer always, start wvt with `--software`.
 
+#### No display (`--headless`)
+
+With `--headless`, wvt opens no window and needs no X server, no Xvfb and no OpenGL. It draws the
+window in memory with the software renderer. Use it on a server, in a container or in CI, with
+`--screenshot` or `--session-out`. wvt then writes the file and stops. Without one of these two
+options, wvt refuses `--headless`, because nobody can close a window that is not on a display.
+
+```sh
+wvt rec.sigmf-meta --chan 300k:150k --headless --geometry 1600x950 --screenshot view.ppm
+wvt rec.sigmf-meta --analyze pulses --headless --screenshot pulses.ppm
+```
+
+There is no mouse in headless mode, so the screenshot shows no hover highlights. To record or
+stream from a device without a window, use `--no-gui` (refer to the live view sections).
+
 #### Run wvt in a container
 
 The `docker/` folder of the repository has a Dockerfile and a Docker Compose file. They build wvt on
@@ -3344,6 +3359,7 @@ wvt [options] [file]
 | `--chan OFF:BW` | Start with the channel filter on, for example `--chan 300k:150k`. Refer to [The channel filter and the time plots](#the-channel-filter-and-the-time-plots) |
 | `--view T0:T1` | Start with this time range, for example `--view 0.5:0.52` |
 | `--software` | Use the software renderer. Refer to [Remote and virtual displays](#remote-and-virtual-displays) |
+| `--headless` | Draw the window in memory, with no display. Only with `--screenshot` or `--session-out`. Refer to [No display](#no-display---headless) |
 | `--scale S` | The UI scale. Use it on a high-resolution display |
 | `--geometry WxH` | The initial window size (default 1600x950) |
 | `--screenshot F` | Show one frame, write it to `F` as a PPM file, then stop |

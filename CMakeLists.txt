@@ -101,6 +101,8 @@ else()
   set(PLATFORM_LIBS X11::X11 OpenGL::GL)
   set(WVT_WINDOW_SRC src/app/platform_x11.cpp)
 endif()
+# Every platform: the backend selection and the headless backend (--headless).
+list(APPEND WVT_WINDOW_SRC src/app/platform_window.cpp src/app/platform_headless.cpp)
 find_package(Threads REQUIRED)
 if(APPLE)
   # dsp.cpp uses Accelerate (vDSP) for the FFT; every target that builds it needs it.
@@ -1242,12 +1244,15 @@ endforeach()
 if(NOT WIN32)
   set_tests_properties(clipboard_check PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Open a session and save it again through wvt itself (issue #76); needs an X server.
+# Open a session and save it again through wvt itself (issue #76): in a window
+# with an X server, else drawn in memory (--headless).
 add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DIQGEN=$<TARGET_FILE:iqgen>
   -DDIR=${CMAKE_BINARY_DIR}/session_roundtrip -P ${CMAKE_SOURCE_DIR}/tools/session_roundtrip.cmake)
-set_tests_properties(session_roundtrip PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+# The headless backend with no display at all (issue #135).
+add_test(NAME headless_run COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DIQGEN=$<TARGET_FILE:iqgen>
+  -DDIR=${CMAKE_BINARY_DIR}/headless_run -P ${CMAKE_SOURCE_DIR}/tools/headless_run.cmake)
 # The Analysis window (issue #111): --analyze for each kind without a window,
-# and each tab drawn in the window (needs an X server).
+# and each tab drawn in the window (with an X server, else --headless).
 # BLUE files through the command line (issue #133)
 add_test(NAME blue_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/blue_cli
   -P ${CMAKE_SOURCE_DIR}/tools/blue_cli.cmake)
@@ -1255,7 +1260,6 @@ add_test(NAME analysis_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DD
   -DMODE=cli -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
 add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_window
   -DMODE=window -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
-set_tests_properties(analysis_window PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
 # The configuration file (issue #88): the defaults written and shown without a file.
 add_test(NAME config_write COMMAND wvt --no-log-file --no-config --write-config -)
 add_test(NAME config_show COMMAND wvt --no-log-file --no-config --show-config)

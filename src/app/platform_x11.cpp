@@ -108,7 +108,7 @@ std::string utf8ToLatin1(const std::string& s) {  // characters outside Latin-1 
 }
 }  // namespace
 
-struct PlatformWindow::Impl {
+struct NativeWindow::Impl {
     Display* dpy = nullptr;
     Window win = 0;
     Visual* visual = nullptr;
@@ -363,9 +363,9 @@ struct PlatformWindow::Impl {
     }
 };
 
-PlatformWindow::PlatformWindow() : d(new Impl) {}
+NativeWindow::NativeWindow() : d(new Impl) {}
 
-PlatformWindow::~PlatformWindow() {
+NativeWindow::~NativeWindow() {
     if (!d->dpy) return;
     if (d->gl) {
         ImGui_ImplOpenGL2_Shutdown();
@@ -382,7 +382,7 @@ PlatformWindow::~PlatformWindow() {
     if (d->wakeFd[0] >= 0) { close(d->wakeFd[0]); close(d->wakeFd[1]); }
 }
 
-bool PlatformWindow::create(const char* title, int w, int h, bool forceSoftware, std::string& err) {
+bool NativeWindow::create(const char* title, int w, int h, bool forceSoftware, std::string& err) {
     XInitThreads();
     d->dpy = XOpenDisplay(nullptr);
     if (!d->dpy) {
@@ -520,7 +520,7 @@ bool PlatformWindow::create(const char* title, int w, int h, bool forceSoftware,
     return true;
 }
 
-void PlatformWindow::setTitle(const std::string& title) {
+void NativeWindow::setTitle(const std::string& title) {
     if (!d->dpy) return;
     XStoreName(d->dpy, d->win, title.c_str());
     Atom netName = XInternAtom(d->dpy, "_NET_WM_NAME", False);
@@ -528,7 +528,7 @@ void PlatformWindow::setTitle(const std::string& title) {
                     (int)title.size());
 }
 
-void PlatformWindow::rebuildFonts() {
+void NativeWindow::rebuildFonts() {
     ImGuiIO& io = ImGui::GetIO();
     if (d->gl) {
         ImGui_ImplOpenGL2_DestroyFontsTexture();
@@ -544,7 +544,7 @@ void PlatformWindow::rebuildFonts() {
     io.Fonts->SetTexID((ImTextureID)(intptr_t)&d->fontTex);
 }
 
-bool PlatformWindow::pumpEvents(double timeoutSec) {
+bool NativeWindow::pumpEvents(double timeoutSec) {
     if (!XPending(d->dpy) && timeoutSec > 0) {
         int xfd = ConnectionNumber(d->dpy);
         fd_set fds;
@@ -571,14 +571,14 @@ bool PlatformWindow::pumpEvents(double timeoutSec) {
     return true;
 }
 
-void PlatformWindow::wake() {
+void NativeWindow::wake() {
     if (d->wakeFd[1] >= 0) {
         char c = 1;
         (void)!write(d->wakeFd[1], &c, 1);
     }
 }
 
-void PlatformWindow::newFrame() {
+void NativeWindow::newFrame() {
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)d->w, (float)d->h);
     io.DisplayFramebufferScale = ImVec2(1, 1);
@@ -590,7 +590,7 @@ void PlatformWindow::newFrame() {
     if (d->gl) ImGui_ImplOpenGL2_NewFrame();
 }
 
-void PlatformWindow::render(ImDrawData* dd, const ImVec4& c) {
+void NativeWindow::render(ImDrawData* dd, const ImVec4& c) {
     if (d->gl) {
         platform::glDrawFrame(d->w, d->h, dd, c);
         glXSwapBuffers(d->dpy, d->win);
@@ -611,11 +611,11 @@ void PlatformWindow::render(ImDrawData* dd, const ImVec4& c) {
     XFlush(d->dpy);
 }
 
-ImTextureID PlatformWindow::createTexture(int w, int h, const uint32_t* rgba) {
+ImTextureID NativeWindow::createTexture(int w, int h, const uint32_t* rgba) {
     return d->gl ? platform::glCreateTexture(w, h, rgba) : platform::swCreateTexture(w, h, rgba);
 }
 
-void PlatformWindow::updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) {
+void NativeWindow::updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) {
     if (!id) {
         id = createTexture(w, h, rgba);
         return;
@@ -624,27 +624,20 @@ void PlatformWindow::updateTexture(ImTextureID& id, int w, int h, const uint32_t
     else platform::swUpdateTexture(id, w, h, rgba);
 }
 
-void PlatformWindow::destroyTexture(ImTextureID id) {
+void NativeWindow::destroyTexture(ImTextureID id) {
     if (!id) return;
     if (d->gl) platform::glDestroyTexture(id);
     else platform::swDestroyTexture(id);
 }
 
-bool PlatformWindow::usingGL() const { return d->gl; }
-const char* PlatformWindow::rendererName() const { return d->gl ? "GLX" : "software"; }
-int PlatformWindow::width() const { return d->w; }
-int PlatformWindow::height() const { return d->h; }
+bool NativeWindow::usingGL() const { return d->gl; }
+const char* NativeWindow::rendererName() const { return d->gl ? "GLX" : "software"; }
+int NativeWindow::width() const { return d->w; }
+int NativeWindow::height() const { return d->h; }
 
-void PlatformWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
+void NativeWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
     w = d->w;
     h = d->h;
     if (d->gl) platform::glReadFrame(d->w, d->h, d->lastDraw, d->lastClear, rgb);
     else platform::swReadFrame(d->sw, d->w, d->h, rgb);
-}
-
-bool PlatformWindow::screenshot(const std::string& path) {
-    int w, h;
-    std::vector<uint8_t> rgb;
-    readFrame(w, h, rgb);
-    return platform::writePpm(path, w, h, rgb);
 }
