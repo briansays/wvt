@@ -37,6 +37,9 @@ public:
     virtual void readFrame(int& w, int& h, std::vector<uint8_t>& rgb) = 0;
     virtual int width() const = 0;
     virtual int height() const = 0;
+    // The files that the system asked wvt to open since the last call (macOS:
+    // Finder's Open With, a drop on the Dock icon). Empty elsewhere.
+    virtual std::vector<std::string> takeOpenRequests() { return {}; }
 };
 
 // The window of the platform (platform_x11.cpp or platform_win32.cpp).
@@ -62,6 +65,7 @@ public:
     void readFrame(int& w, int& h, std::vector<uint8_t>& rgb) override;
     int width() const override;
     int height() const override;
+    std::vector<std::string> takeOpenRequests() override;
 
     // The UI scale of the display, before a window exists: the Windows DPI
     // setting, the Retina backing scale on macOS (Cocoa), 1 on X11.
@@ -133,6 +137,8 @@ public:
     void readFrame(int& w, int& h, std::vector<uint8_t>& rgb);
     int width() const;
     int height() const;
+    // The files that the system asked wvt to open (macOS Finder and Dock).
+    std::vector<std::string> takeOpenRequests();
 
 private:
     std::unique_ptr<WindowBackend> b_;

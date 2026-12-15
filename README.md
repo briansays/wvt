@@ -45,6 +45,9 @@ scripts/build.sh --help
 scripts/build.sh --no-cuda --test            # build, then run the self-checks
 ```
 
+On macOS, `cmake --install build --prefix /Applications` makes `wvt.app`, and
+`cd build && cpack` makes a `.dmg` file. Refer to "macOS" in the [User Manual](docs/MANUAL.md#macos).
+
 Or run wvt in a container, without the build tools or the SDR libraries on the computer (Docker,
 and an X server or a web browser). Refer to [docker/README.md](docker/README.md):
 

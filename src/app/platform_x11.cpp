@@ -637,6 +637,7 @@ bool NativeWindow::usingGL() const { return d->gl; }
 const char* NativeWindow::rendererName() const { return d->gl ? "GLX" : "software"; }
 int NativeWindow::width() const { return d->w; }
 int NativeWindow::height() const { return d->h; }
+std::vector<std::string> NativeWindow::takeOpenRequests() { return {}; }  // only macOS sends files
 
 void NativeWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
     w = d->w;

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Info.plist of wvt.app (CMakeLists.txt, "The macOS app"; issue #135).
+     configure_file() fills in the @...@ values. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>wvt</string>
+  <key>CFBundleIdentifier</key>
+  <string>@WVT_BUNDLE_ID@</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>wvt</string>
+  <key>CFBundleDisplayName</key>
+  <string>wvt</string>
+  <key>CFBundleGetInfoString</key>
+  <string>wvt @WVT_PLIST_VERSION@, IQ waveform visualization tool</string>
+  <key>CFBundleIconFile</key>
+  <string>wvt</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@WVT_PLIST_VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@WVT_PLIST_VERSION@</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>@WVT_MACOS_MIN@</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>MIT License. Refer to LICENSE and THIRD_PARTY_NOTICES.md in Contents/Resources.</string>
+  <!-- The microphone is not used. The audio window only plays sound. -->
+  <!-- The files that Finder can open with wvt (Open With, or a drop on the Dock icon).
+       "Alternate": wvt does not become the default program for these types. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>SigMF recording</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>sigmf-meta</string>
+        <string>sigmf-data</string>
+        <string>sigmf</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>wvt file session</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>json</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Raw IQ recording</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>cf32</string>
+        <string>fc32</string>
+        <string>cf64</string>
+        <string>fc64</string>
+        <string>cs16</string>
+        <string>ci16</string>
+        <string>sc16</string>
+        <string>cs8</string>
+        <string>ci8</string>
+        <string>sc8</string>
+        <string>cu8</string>
+        <string>cs32</string>
+        <string>ci32</string>
+        <string>sc32</string>
+        <string>iq</string>
+        <string>cfile</string>
+        <string>blue</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

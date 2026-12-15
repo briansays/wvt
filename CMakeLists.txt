@@ -134,6 +134,18 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -DIN=${FONT_TTF} -DOUT=${FONT_CPP} -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
   DEPENDS ${FONT_TTF} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake)
 
+# The app icon (assets/wvt-icon.png, made by tools/icon/make_icon.py). The
+# Cocoa window shows it in the Dock also when wvt runs outside wvt.app.
+if(WVT_COCOA)
+  set(ICON_PNG ${CMAKE_SOURCE_DIR}/assets/wvt-icon.png)
+  set(ICON_CPP ${CMAKE_BINARY_DIR}/embedded_icon.cpp)
+  add_custom_command(
+    OUTPUT ${ICON_CPP}
+    COMMAND ${CMAKE_COMMAND} -DIN=${ICON_PNG} -DOUT=${ICON_CPP} -DSYMBOL=g_embedded_icon_png
+            -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS ${ICON_PNG} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake)
+endif()
+
 # The author's GitHub picture for the About window.
 set(AVATAR_PNG ${CMAKE_SOURCE_DIR}/assets/github-avatar.png)
 set(AVATAR_CPP ${CMAKE_BINARY_DIR}/embedded_avatar.cpp)
@@ -225,7 +237,7 @@ add_executable(wvt
   src/app/app_analysis.cpp
   src/app/file_dialog.cpp
   ${FONT_CPP}
-  ${AVATAR_CPP})
+  ${AVATAR_CPP} ${ICON_CPP})
 target_include_directories(wvt PRIVATE src third_party/stb ${PLATFORM_INCLUDES})
 target_link_libraries(wvt PRIVATE imgui_implot ${PLATFORM_LIBS} Threads::Threads)
 target_compile_options(wvt PRIVATE ${WVT_WARNINGS})
@@ -1372,10 +1384,35 @@ endforeach()
 # wvt.exe is the portable configuration folder, and wvt then does not use
 # %APPDATA%\wvt (docs/MANUAL.md, "Configuration folder").
 # ---------------------------------------------------------------------------
+# The version of the packages: WVT_VERSION, else the last git tag (v1.1 -> 1.1),
+# else 1.0.0.
+set(WVT_VERSION "" CACHE STRING "The version of the packages (empty: the last git tag)")
+set(_wvt_version "${WVT_VERSION}")
+if(_wvt_version STREQUAL "")
+  execute_process(COMMAND git describe --tags --abbrev=0 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE _wvt_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  string(REGEX REPLACE "^v" "" _wvt_version "${_wvt_version}")
+  if(NOT _wvt_version MATCHES "^[0-9]+(\\.[0-9]+)*$")
+    set(_wvt_version 1.0.0)
+  endif()
+endif()
+if(NOT CPACK_PACKAGE_VERSION)
+  set(CPACK_PACKAGE_VERSION ${_wvt_version})
+endif()
+
 if(WIN32)
   set(_wvt_bin_dir .)
   set(_wvt_doc_dir .)
   set(_wvt_examples_dir examples)
+elseif(WVT_COCOA)
+  # The macOS app (issue #135): "cmake --install build --prefix /Applications"
+  # puts wvt.app there, and "cpack --config build/CPackConfig.cmake" makes
+  # wvt-<version>-macos-<arch>.dmg. The examples and documents are in
+  # Contents/Resources: not in a config/ folder next to or above the program,
+  # which wvt would use as its configuration folder (it uses ~/.config/wvt).
+  set(_wvt_bin_dir wvt.app/Contents/MacOS)
+  set(_wvt_doc_dir wvt.app/Contents/Resources)
+  set(_wvt_examples_dir wvt.app/Contents/Resources/examples)
 else()
   include(GNUInstallDirs)
   set(_wvt_bin_dir ${CMAKE_INSTALL_BINDIR})
@@ -1387,6 +1424,44 @@ install(FILES README.md LICENSE docs/MANUAL.md DESTINATION ${_wvt_doc_dir})
 install(FILES config/README.md config/wvt.conf.example config/protobuf_iq.proto config/zmq_example_header.ini
   config/zmq_gnuradio_sub_cf32.ini config/zmq_protobuf_iq.ini config/zmq_raw_pull_ci16.ini config/zmq_wvt_ci16.ini
   DESTINATION ${_wvt_examples_dir})
+if(WVT_COCOA)
+  install(FILES THIRD_PARTY_NOTICES.md DESTINATION ${_wvt_doc_dir})
+  set(WVT_BUNDLE_ID "io.github.briansays.wvt" CACHE STRING "The CFBundleIdentifier of wvt.app")
+  set(WVT_MACOS_MIN 13.0)
+  set(WVT_PLIST_VERSION ${_wvt_version})
+  configure_file(cmake/Info.plist.in ${CMAKE_BINARY_DIR}/Info.plist @ONLY)
+  add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/wvt.icns
+    COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/assets/wvt-icon.png -DOUT=${CMAKE_BINARY_DIR}/wvt.icns
+            -DTMP=${CMAKE_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/make_icns.cmake
+    DEPENDS ${CMAKE_SOURCE_DIR}/assets/wvt-icon.png ${CMAKE_SOURCE_DIR}/cmake/make_icns.cmake)
+  add_custom_target(wvt_icns ALL DEPENDS ${CMAKE_BINARY_DIR}/wvt.icns)
+  install(FILES ${CMAKE_BINARY_DIR}/Info.plist DESTINATION wvt.app/Contents)
+  install(FILES ${CMAKE_BINARY_DIR}/wvt.icns DESTINATION wvt.app/Contents/Resources)
+  # "-": ad-hoc signing (Apple silicon runs nothing unsigned). A "Developer ID
+  # Application: ..." identity adds the hardened runtime, for notarization.
+  set(WVT_CODESIGN_IDENTITY "-" CACHE STRING "The codesign identity of wvt.app (- : ad-hoc)")
+  set(_bundle_dirs "")
+  if(_bb_dir)
+    list(APPEND _bundle_dirs ${_bb_dir})
+  endif()
+  install(CODE "
+    set(APP \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/wvt.app\")
+    set(EXES \"$<TARGET_FILE:wvt>;$<TARGET_FILE:iqgen>\")
+    set(DIRS \"${_bundle_dirs}\")
+    set(IDENTITY \"${WVT_CODESIGN_IDENTITY}\")
+    include(\"${CMAKE_SOURCE_DIR}/cmake/macos_bundle.cmake\")")
+
+  set(CPACK_GENERATOR DragNDrop)
+  set(CPACK_PACKAGE_NAME wvt)
+  set(CPACK_PACKAGE_VENDOR "wvt")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "IQ waveform visualization tool")
+  set(CPACK_PACKAGE_FILE_NAME "wvt-${CPACK_PACKAGE_VERSION}-macos-${CMAKE_SYSTEM_PROCESSOR}")
+  set(CPACK_DMG_VOLUME_NAME "wvt ${CPACK_PACKAGE_VERSION}")
+  set(CPACK_DMG_FORMAT UDZO)
+  set(CPACK_PACKAGING_INSTALL_PREFIX "/")
+  include(CPack)
+endif()
 if(WIN32)
   # The DLLs that the SDR libraries need (wvt_copy_dll), and the DLLs of
   # imported targets (vcpkg packages: protobuf, abseil, libzmq).
