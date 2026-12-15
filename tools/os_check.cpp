@@ -137,6 +137,16 @@ void files(const std::string& dir) {
     fd = os::createNew(a);
     check(fd < 0 && errno == EEXIST, "createNew on an existing file: EEXIST");
     if (fd >= 0) os::closeFd(fd);
+    // writeAt: a header rewritten in place while samples are appended (BLUE, issue #133).
+    {
+        const std::string w = os::joinPath(dir, "w.bin");
+        const int wfd = os::createNew(w);
+        const bool ok = wfd >= 0 && os::writeAll(wfd, "abcdef", 6) && os::writeAt(wfd, 0, "XY", 2) && os::writeAll(wfd, "gh", 2) &&
+                        os::writeAt(wfd, 7, "Z", 1) && os::writeAll(wfd, "ij", 2);
+        if (wfd >= 0) os::closeFd(wfd);
+        check(ok && readAll(w) == "XYcdefgZij", "writeAt writes in place and leaves the position at the end: " + readAll(w));
+        os::removeFile(w);
+    }
     check(os::exists(a) && !os::exists(os::joinPath(dir, "none")), "exists");
     check(os::sameFile(a, os::joinPath(os::joinPath(dir, "."), "a.bin")), "sameFile through '.'");
 

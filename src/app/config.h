@@ -46,6 +46,7 @@ struct WvtConfig {
     double recordingMaxSeconds = 0;  // 0 = no limit
     FileContainer siggenContainer = FileContainer::SigMF;
     SampleFormat siggenSample = SampleFormat::CF32;
+    BlueOptions blue;  // BLUE files (format blue): type 1000, or 2000 with frames
     bool exportBandCi16 = false;  // region export with a band filter: ci16, else cf32
 
     // File waterfall

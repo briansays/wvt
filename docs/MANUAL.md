@@ -1019,6 +1019,37 @@ wvt does not open type 2000 files whose frames run along frequency (spectra), ot
 scalar (real) samples, detached headers or VAX byte order. Give `-f` (and `-H`) to read such a
 file as raw samples anyway.
 
+#### Write BLUE files
+
+Recordings, region exports and the generator's file output can be BLUE files: select **BLUE** as
+the format, give `--record-format blue`, or set `recording.format = blue` or
+`siggen.format = blue` in the configuration file. wvt writes one file, `<name>.tmp`:
+
+| Part | Contents |
+|---|---|
+| Header (512 bytes) | `EEEI` (little-endian), the format code, `data_start` 512, `data_size`, the start time in `timecode` (seconds since 1950), `xdelta` = 1 / rate, `xunits` 1 (seconds) |
+| Samples | From byte 512, in the format of the recording |
+| Extended header | At the next 512-byte block after the samples: the keywords below |
+
+| Keyword | Value |
+|---|---|
+| `RF_FREQ` | The center frequency, Hz |
+| `RECORDER` | `wvt` |
+| `HW` | The device, or `wvt signal generator` / `wvt extract` |
+| `DESCRIPTION` | The description (export and generator) |
+| `WVT_META` | The export or generator settings as JSON, as in the SigMF metadata |
+| `WVT_GAPS`, `WVT_DROPPED` | The number of gaps and of samples lost |
+| `WVT_RETUNES` | Frequency changes that the file could not record (only if there were any) |
+| `WVT_SOURCE_FORMAT` | `cu8` when the samples were converted (below) |
+
+- BLUE has no unsigned 8-bit format. wvt writes `cu8` samples (RTL-SDR) as `ci8` (`CB`): each
+  byte minus 128. Nothing is lost.
+- **Type 1000** (the default) is one stream of samples. **Type 2000** is the same stream in frames
+  of a fixed size: select **2000** and the frame size, give `--blue-type 2000 --blue-frame N`, or
+  set `blue.type = 2000` and `blue.frame_size = N`. The header then has `subsize` = N and
+  `ydelta` = N / rate. The last frame can be partial.
+- A BLUE file has no annotations: the generator's *Mark each pulse* option is for SigMF only.
+
 #### Large files
 
 wvt memory-maps the file. Thus wvt can open files that are larger than the memory of the
@@ -1259,7 +1290,7 @@ self-check `build/segment_check` tests the rules in this chapter.
 ### Export a region
 
 The export window writes a time range of the file, and as an option a frequency band, to a new
-SigMF or raw file.
+SigMF, BLUE or raw file.
 
 #### Open the export window
 
@@ -1345,7 +1376,8 @@ The SigMF metadata of the output has:
 | `--extract-overwrite` | Replace output files that exist |
 | `--export-window` | Open the export window with the `--chan` band, or with the view |
 
-`--segment` limits the export. `--record-format sigmf|raw` sets the file type.
+`--segment` limits the export. `--record-format sigmf|raw|blue` sets the file type, and
+`--blue-type` and `--blue-frame` set the BLUE layout (refer to [Write BLUE files](#write-blue-files)).
 
 ```sh
 wvt cap.sigmf-meta --extract 10:20 --extract-out part                               # 10 s, copied
@@ -2230,6 +2262,15 @@ exists, the recording does not start.
 - The file name has the rate and the frequency, where wvt can find them.
 - A raw file cannot record a frequency change. Thus wvt locks the tuning during a raw recording.
 
+**BLUE** writes one `.tmp` file for X-Midas, NeXtMidas or REDHAWK (refer to
+[Write BLUE files](#write-blue-files)).
+
+- The header has the sample format, the rate and the start time. Keywords after the samples have
+  the frequency, the device and the number of gaps and lost samples.
+- wvt updates the header about once a second. Thus a file is usable if the wvt process stops
+  unexpectedly; it then has no keywords, and the last second can be missing.
+- Like a raw file, a BLUE file cannot record a frequency change, so wvt locks the tuning.
+
 ##### Recording samples
 
 - *native* saves the samples that the device sends: `cu8` for an RTL-SDR and `ci16` for a USRP,
@@ -2437,7 +2478,9 @@ samples:
 | `--direct-sampling I\|Q` | RTL-SDR: HF direct sampling (v3: `Q`) |
 | `--ppm N` | RTL-SDR frequency correction |
 | `--record PREFIX` | Record to `PREFIX_<date>_<time>_<fc>_<rate>.<ext>` |
-| `--record-format sigmf\|raw` | The file type (default `sigmf`) |
+| `--record-format sigmf\|raw\|blue` | The file type (default `sigmf`) |
+| `--blue-type 1000\|2000` | BLUE files: one stream, or frames of `--blue-frame` samples (default `1000`) |
+| `--blue-frame N` | Samples per frame of a type 2000 BLUE file (default 1024) |
 | `--record-sample native\|cf32` | The sample format (default `native`) |
 | `--record-duration T` | Stop after `T` seconds |
 | `--no-gui` | Record or publish without a window. Ctrl+C stops |
@@ -2663,12 +2706,13 @@ Select one output with *Output* at the top of the window: **File (SigMF / raw)**
 
 ##### File output
 
-The generator writes SigMF or raw files in `cf32`, `ci16`, `ci8` or `cu8`. The file names have the
+The generator writes SigMF, BLUE or raw files in `cf32`, `ci16`, `ci8` or `cu8`. The file names have the
 same pattern as recordings.
 
 - The length is a duration. In pulsed mode, the length can also be a number of PRIs. With a sweep,
   it can be a number of sweep periods. With a chain, it can be a number of passes.
-- The SigMF metadata has all the generator settings (`wvt:siggen`).
+- The SigMF metadata has all the generator settings (`wvt:siggen`). A BLUE file has them in its
+  `WVT_META` keyword.
 - As an option, the metadata has one annotation for each pulse, play, sweep or chain item.
 - **Generate file** writes the file. **Open in viewer** opens the result.
 
@@ -3110,11 +3154,13 @@ If a key is in the file two times, wvt uses the last line, with a warning.
 
 | Key | Default | Values |
 |---|---|---|
-| `recording.format` | `sigmf` | `sigmf`, `raw` |
+| `recording.format` | `sigmf` | `sigmf`, `raw`, `blue` |
 | `recording.sample` | `native` | `native` (cu8 for RTL-SDR, ci16 for USRP, BB60 and Sidekiq), `cf32` |
 | `recording.max_seconds` | `0` | The maximum length of a recording. `0` is no limit |
-| `siggen.format` | `sigmf` | `sigmf`, `raw` |
+| `siggen.format` | `sigmf` | `sigmf`, `raw`, `blue` |
 | `siggen.sample` | `cf32` | `cf32`, `ci16`, `ci8`, `cu8` |
+| `blue.type` | `1000` | BLUE files: `1000` (one stream) or `2000` (frames); refer to [Write BLUE files](#write-blue-files) |
+| `blue.frame_size` | `1024` | Samples per frame of a type 2000 BLUE file, 1 to 16777216 |
 | `export.band_sample` | `cf32` | The format of a [region export](#export-a-region) with a band filter: `cf32`, `ci16` |
 
 ##### File waterfall keys

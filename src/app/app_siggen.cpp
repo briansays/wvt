@@ -759,13 +759,8 @@ void App::drawSigGenFile() {
         if (ImGui::Combo("##sgffmt", &fi, kFileFmtNames, 4)) c.fmt = kFileFmts[fi];
         tooltipAlways("cf32 keeps the waveform exactly. Integer formats quantize and clip at full scale.");
 
-        row("Container");
-        int cont = (int)c.rec.container;
-        ImGui::RadioButton("SigMF", &cont, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton("Raw", &cont, 1);
-        c.rec.container = (FileContainer)cont;
-        tooltipAlways("SigMF stores the rate, frequency and all generator settings in a .sigmf-meta file.\n"
+        containerRows("##sgcont", "Container", c.rec.container, c.rec.blue,
+                      "SigMF stores the rate, frequency and all generator settings in a .sigmf-meta file.",
                       "Raw is bare samples; rate and frequency go in the file name.");
 
         row("Length");

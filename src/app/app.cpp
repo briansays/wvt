@@ -51,6 +51,7 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     status_ = "No file loaded - type a path in the File box and press Enter (or run: wvt <file>)";
     recCfg_.prefix = configJoin(cfg.recordingFolder, cfg.recordingName);
     recCfg_.container = cfg.recordingContainer;
+    recCfg_.blue = exBlue_ = cfg.blue;
     recCfg_.cf32 = cfg.recordingCf32;
     recCfg_.maxSeconds = cfg.recordingMaxSeconds;
     snprintf(recPrefix_, sizeof recPrefix_, "%s", recCfg_.prefix.c_str());
@@ -64,6 +65,7 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     snprintf(sgPrefix_, sizeof sgPrefix_, "%s", configJoin(cfg.siggenFolder, cfg.siggenName).c_str());
     sgFileCfg_.fmt = cfg.siggenSample;
     sgFileCfg_.rec.container = cfg.siggenContainer;
+    sgFileCfg_.rec.blue = cfg.blue;
     // A build with the Sidekiq SDK but no UHD transmits with the Sidekiq (issue #86).
     if (const auto d = txDrivers(); !d.empty() && std::find(d.begin(), d.end(), txCfg_.driver) == d.end())
         txCfg_.driver = d.front();

@@ -25,7 +25,8 @@ std::string lower(std::string s) {
 std::string stripExt(const std::string& path) {
     static const char* exts[] = {".sigmf-data", ".sigmf-meta", ".sigmf", ".cf32", ".fc32", ".cf64", ".fc64", ".cs16",
                                  ".ci16",       ".sc16",       ".cs8",   ".ci8",  ".sc8",  ".cu8",  ".u8",   ".cs32",
-                                 ".ci32",       ".sc32",       ".raw",   ".iq",   ".bin",  ".dat",  ".cfile"};
+                                 ".ci32",       ".sc32",       ".raw",   ".iq",   ".bin",  ".dat",  ".cfile",
+                                 ".tmp",        ".blue"};
     const std::string lp = lower(path);
     for (const char* e : exts) {
         const size_t n = strlen(e);
@@ -131,16 +132,15 @@ ExtractPlan planExtract(const ExtractConfig& c) {
         p.fmt = c.ci16 ? SampleFormat::CI16 : SampleFormat::CF32;
         p.samples = (c.s1 - c.s0 + p.decim - 1) / p.decim;
     }
-    p.bytes = (double)p.samples * formatBytesPerSample(p.fmt);
+    p.bytes = (double)p.samples * formatBytesPerSample(fileSampleFormat(c.container, p.fmt)) + (double)outputOverheadBytes(c.container);
 
     p.base = stripExt(expandHome(c.path));
     if (p.base.empty() || os::isSep(p.base.back())) {
         p.err = "choose an output file name";
         return p;
     }
-    const bool sigmf = c.container == FileContainer::SigMF;
-    p.dataPath = sigmf ? p.base + ".sigmf-data" : p.base + rawFileExt(p.fmt);
-    p.metaPath = sigmf ? p.base + ".sigmf-meta" : "";
+    p.dataPath = outputDataPath(p.base, c.container, p.fmt);
+    p.metaPath = outputMetaPath(p.base, c.container);
     if (os::sameFile(p.dataPath, s.file->path())) {
         p.err = "the output would replace the source file";
         return p;
@@ -182,6 +182,7 @@ bool ExtractJob::start(const ExtractConfig& c, std::string& err) {
     rs.hw = "wvt extract";
     RecordConfig rc;
     rc.container = c.container;
+    rc.blue = c.blue;
     rc.exactPath = plan_.base;
     rc.startTime = c.sourceStart > 0 ? c.sourceStart + c.s0 / s.fs : -1;
     const std::string name = os::baseName(s.file->path());

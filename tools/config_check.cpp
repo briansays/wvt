@@ -207,6 +207,17 @@ int main() {
               "out of range: warning, default kept");
     }
 
+    printf("BLUE files (issue #133)\n");
+    {
+        const Parsed p = parse("recording.format = blue\nsiggen.format = BLUE\nblue.type = 2000\nblue.frame_size = 4096\n");
+        check(p.cfg.recordingContainer == FileContainer::Blue && p.cfg.siggenContainer == FileContainer::Blue,
+              "recording.format and siggen.format = blue");
+        check(p.cfg.blue.framed && p.cfg.blue.frame == 4096 && p.cfg.blue.type() == 2000, "blue.type 2000, blue.frame_size 4096");
+        const Parsed q = parse("blue.type = 3000\nblue.frame_size = 0\n");
+        check(warned(q, {"t.conf:1:", "1000, 2000"}) && warned(q, {"t.conf:2:"}) && !q.cfg.blue.framed && q.cfg.blue.frame == 1024,
+              "blue.type 3000 and frame size 0: warnings, defaults kept");
+    }
+
     printf("values\n");
     {
         const Parsed p = parse(

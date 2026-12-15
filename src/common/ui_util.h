@@ -2,6 +2,7 @@
 #include <string>
 
 #include "imgui.h"
+#include "io/file_container.h"
 
 // Engineering/SI formatting, e.g. fmtSI(2.4e6, "Hz") -> "2.4 MHz"
 std::string fmtSI(double v, const char* unit, int sig = 6);
@@ -44,6 +45,10 @@ void tooltipAlways(const char* text);
 // popup, 0 = the available width), row starts a row whose field fills the column.
 bool beginForm(const char* id, float labelEm, float widthEm = 0);
 void row(const char* label, const char* tip = nullptr);
+// Form rows for the file container: SigMF / BLUE / raw radio buttons, and for
+// BLUE its type (1000, or 2000 with the frame size). `id` keeps the widgets
+// apart; `what` is the label of the first row.
+void containerRows(const char* id, const char* what, FileContainer& c, BlueOptions& b, const char* sigmfTip, const char* rawTip);
 // A button in the transmit / record red.
 bool redButton(const char* label, const ImVec2& size = ImVec2(0, 0));
 // A square button with a gear that opens the popup `popupId` (call

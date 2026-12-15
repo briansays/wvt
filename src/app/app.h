@@ -456,6 +456,7 @@ private:
 
     RecordConfig recCfg_;
     FileContainer exContainer_ = FileContainer::SigMF;  // region export
+    BlueOptions exBlue_;
     char recPrefix_[1024] = {};
     std::string recErr_;
     bool recWasActive_ = false;  // for logging a recording that fails on its own

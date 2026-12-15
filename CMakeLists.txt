@@ -1248,6 +1248,9 @@ add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt
 set_tests_properties(session_roundtrip PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
 # The Analysis window (issue #111): --analyze for each kind without a window,
 # and each tab drawn in the window (needs an X server).
+# BLUE files through the command line (issue #133)
+add_test(NAME blue_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/blue_cli
+  -P ${CMAKE_SOURCE_DIR}/tools/blue_cli.cmake)
 add_test(NAME analysis_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_cli
   -DMODE=cli -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
 add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_window
