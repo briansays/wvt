@@ -44,13 +44,14 @@ scripts/build.sh --help
 scripts/build.sh --no-cuda --test            # build, then run the self-checks
 ```
 
-Or run wvt in a container, without the build tools or the SDR libraries on the computer (Docker
-and an X server). Refer to [docker/README.md](docker/README.md):
+Or run wvt in a container, without the build tools or the SDR libraries on the computer (Docker,
+and an X server or a web browser). Refer to [docker/README.md](docker/README.md):
 
 ```sh
 cd docker && cp .env.example .env            # then set your user ID and display in .env
 docker compose run --rm wvt                  # the window, the files and the simulator
 docker compose run --rm wvt-sdr              # Linux: also the USB SDRs, the host network and the sound
+docker compose run --rm --service-ports wvt-web   # no X server: the window at http://localhost:6080
 ```
 
 On Windows, use Visual Studio 2022 and, as an option, vcpkg for the libraries. In **Developer

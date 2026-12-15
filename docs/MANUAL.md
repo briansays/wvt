@@ -245,11 +245,12 @@ stream from a device without a window, use `--no-gui` (refer to the live view se
 
 The `docker/` folder of the repository has a Dockerfile and a Docker Compose file. They build wvt on
 Ubuntu 24.04 with the RTL-SDR, UHD, ZMQ and audio backends, and run it with the window on the X
-server of the computer. Refer to `docker/README.md`:
+server of the computer, or in a web browser with no X server. Refer to `docker/README.md`:
 
 ```sh
 cd docker && cp .env.example .env    # then set your user ID and display in .env
 docker compose run --rm wvt          # the window, the files and the simulator
+docker compose run --rm --service-ports wvt-web   # no X server: http://localhost:6080
 ```
 
 The default image does not have the BB60 or Sidekiq backends, because their SDKs are not open

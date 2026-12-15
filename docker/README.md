@@ -2,13 +2,14 @@
 
 This folder has the files to build wvt into a Docker image and to run it with Docker Compose. Use it
 on a computer that does not have the build tools or the SDR libraries. The window shows on the X
-server of the computer.
+server of the computer, or in a web browser with no X server (`wvt-web`).
 
 | File | Function |
 |---|---|
-| `compose.yaml` | The services: `wvt`, `wvt-sdr`, `wvt-cuda` and `test` |
+| `compose.yaml` | The services: `wvt`, `wvt-web`, `wvt-sdr`, `wvt-cuda` and `test` |
 | `compose.vendor.yaml` | An override file that adds the BB60 and Sidekiq SDKs to the build. Refer to [Vendor SDKs](#vendor-sdks) |
 | `Dockerfile` | The image. The build context is the repository root |
+| `wvt-web.sh` | The entry point of `wvt-web`: Xvfb, x11vnc, noVNC and wvt |
 | `Dockerfile.dockerignore` | The files that the build does not get (BuildKit reads it next to the Dockerfile) |
 | `.env.example` | The settings for your computer. Copy it to `.env` |
 | `wvt-data/` | The default data folder, mounted at `/data` |
@@ -29,7 +30,7 @@ add them, use `compose.vendor.yaml`. Refer to [Vendor SDKs](#vendor-sdks).
 
 - Docker with the Compose plugin (`docker compose`).
 - An X server: the desktop session on Linux (X11 or XWayland), or [XQuartz](https://www.xquartz.org)
-  on macOS.
+  on macOS. With `wvt-web`, you need only a web browser. Refer to [In a web browser](#in-a-web-browser).
 - For SDRs, sound and the host network: Linux. Docker Desktop on macOS and Windows cannot give USB
   devices to a container.
 - For CUDA: an NVIDIA driver and the
@@ -105,7 +106,47 @@ in the folder above the program, so the container uses the same `wvt.conf` and `
 [The config folder](../docs/MANUAL.md#the-config-folder). Paths in `wvt.conf` are paths in the
 container, for example `/data/...`.
 
+### In a web browser
+
+`wvt-web` needs no X server on the computer. The container has its own X server in memory (Xvfb),
+and shows the screen as a web page (noVNC). This works the same on Linux, macOS and Windows, and on
+a remote computer through an SSH tunnel.
+
+```sh
+docker compose build wvt-web                         # one time: the image wvt:web
+docker compose run --rm --service-ports wvt-web      # then open the address that it shows
+docker compose run --rm --service-ports wvt-web /data/capture.sigmf-meta --chan 300k:150k
+```
+
+Open <http://localhost:6080/vnc.html?autoconnect=1&resize=scale>. `--service-ports` is necessary:
+without it, `docker compose run` does not publish the port. When wvt stops (**File > Quit**), the
+container stops.
+
+| Variable | Default | Function |
+|---|---|---|
+| `WVT_WEB_PORT` | `6080` | The port on the host. Compose publishes it only on `127.0.0.1` |
+| `WVT_WEB_GEOMETRY` | `1600x950` | The size of the virtual screen and of the wvt window. The browser scales it |
+| `WVT_VNC_PASSWORD` | Empty | A password for the web page. Set one before you publish the port on a network |
+
+From a different computer, use an SSH tunnel, not an open port:
+`ssh -L 6080:localhost:6080 user@host`, then open the same address on your computer.
+
+Limits:
+
+- There is no GPU in the container. wvt uses Mesa (llvmpipe) or its software renderer. The waterfall
+  is slower than with a GPU.
+- No sound, no USB SDRs and no host network: `wvt-web` has the files, the simulator and the network
+  stream through the published ports only. For SDRs, use `wvt-sdr` on Linux.
+- Copy and paste with your computer go through the clipboard panel of noVNC (the arrow at the
+  left side of the page).
+- The window does not change size with the browser. Set `WVT_WEB_GEOMETRY`.
+
+To make only a screenshot or a session, with no window and no browser, use `--headless`:
+`docker compose run --rm wvt /data/capture.sigmf-meta --headless --screenshot /data/view.ppm`.
+
 ### macOS
+
+On macOS, `wvt-web` is the easiest method: it needs no XQuartz. To use XQuartz:
 
 1. Install XQuartz.
 2. In **XQuartz > Settings > Security**, select **Allow connections from network clients**.
@@ -113,13 +154,15 @@ container, for example `/data/...`.
 4. In `.env`, set `WVT_DISPLAY=host.docker.internal:0`.
 5. Run `docker compose run --rm wvt`.
 
-On macOS, only the `wvt` service is available: the window, the files and the simulator.
+On macOS, only the `wvt` and `wvt-web` services are available: the window, the files and the
+simulator.
 
 ## Services
 
 | Service | Function |
 |---|---|
 | `wvt` | The window and the files. Runs on all hosts with an X server |
+| `wvt-web` | The window and the files in a web browser (noVNC). Needs no X server. Uses the image `wvt:web` |
 | `wvt-sdr` | Linux. Adds the USB SDRs, the host network, `/dev/dri` and the sound |
 | `wvt-cuda` | Linux. `wvt-sdr` with an NVIDIA GPU. Uses the image `wvt:cuda` |
 | `test` | The build stage. Runs the self-checks: `docker compose run --rm test` |
@@ -161,6 +204,7 @@ docker compose run --rm wvt-sdr --device rtlsdr -c 100M -r 2.4M --no-gui \
 ```sh
 docker build -f docker/Dockerfile -t wvt .           # the image
 docker build -f docker/Dockerfile --target test .    # build, then run the self-checks
+docker build -f docker/Dockerfile --target web -t wvt:web .    # wvt-web: Xvfb and noVNC added
 ```
 
 The build has these arguments (`--build-arg NAME=VALUE`, or `args:` in `compose.yaml`):
@@ -261,7 +305,8 @@ computer. Set `WVT_CONFIG_DIR` in `.env` to a config folder there. The image is 
 
 | Problem | Cause and remedy |
 |---|---|
-| `cannot open display` | The X server did not accept the connection. On Linux, run `xhost +SI:localuser:$(id -un)`. On macOS, allow network clients in XQuartz and set `WVT_DISPLAY` |
+| `cannot open display` | The X server did not accept the connection. On Linux, run `xhost +SI:localuser:$(id -un)`. On macOS, allow network clients in XQuartz and set `WVT_DISPLAY`. Or use `wvt-web`, which needs no X server |
+| The web page of `wvt-web` does not open | Use `docker compose run --service-ports`. Make sure that no other program uses the port, or set `WVT_WEB_PORT` |
 | The status bar shows `software` | OpenGL is not available. wvt is slower, but it works. On Linux, use `wvt-sdr` for `/dev/dri` |
 | The device list does not show the SDR | Use `wvt-sdr`. Make sure that the udev rules are on the host, that the SDR shows in `lsusb`, and that `WVT_USB_GID` is the group of the device |
 | No sound | Use `wvt-sdr`. The session must have PulseAudio or PipeWire |
