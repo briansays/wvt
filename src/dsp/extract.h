@@ -1,6 +1,6 @@
 #pragma once
 // Exports a time range of a file, and optionally a frequency band, to a new
-// SigMF or raw file (issue #18, docs/design/region-export-plan.md).
+// SigMF, BLUE or raw file (issue #18, docs/design/region-export-plan.md).
 //
 // Full band: the raw bytes of the range are copied unchanged (same format,
 // rate and center frequency). With a band: the band center is mixed to 0 Hz
@@ -25,7 +25,8 @@ struct ExtractConfig {
     bool fullBand = true;
     double fLo = 0, fHi = 0;  // band in absolute Hz (without fullBand)
     bool ci16 = false;        // band output as ci16 instead of cf32
-    bool sigmf = true;
+    FileContainer container = FileContainer::SigMF;
+    BlueOptions blue;  // container Blue
     std::string path;        // output path; a known extension is removed
     bool overwrite = false;  // replace existing output files
     double sourceStart = 0;  // time of the file's sample 0 (s since 1970), 0 = unknown

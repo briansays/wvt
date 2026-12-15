@@ -31,6 +31,7 @@
 #include "common/json.h"
 #include "common/log.h"
 #include "common/os.h"
+#include "io/bluefile.h"
 
 const char* formatName(SampleFormat f) {
     switch (f) {
@@ -215,6 +216,7 @@ std::shared_ptr<IqFile> IqFile::open(const std::string& path, std::string& err) 
         if (f->slot_ < 0) f->mapping_ = mapping;
     }
     CloseHandle(h);  // the view keeps the file open
+    f->findDataEnd();
     LOG_DEBUG("file", "opened %s (%llu bytes)", path.c_str(), (unsigned long long)f->size_);
     return f;
 }
@@ -339,6 +341,7 @@ std::shared_ptr<IqFile> IqFile::open(const std::string& path, std::string& err) 
         f->slot_ = MapGuard::add(f.get());
     }
     ::close(fd);
+    f->findDataEnd();
     LOG_DEBUG("file", "opened %s (%llu bytes)", path.c_str(), (unsigned long long)f->size_);
     return f;
 }
@@ -350,10 +353,22 @@ IqFile::~IqFile() {
 
 #endif  // _WIN32
 
+void IqFile::findDataEnd() {
+    dataEnd_ = size_;
+    if (size_ < blue::kHeaderBytes || memcmp(data_, "BLUE", 4) != 0) return;
+    blue::Header h;
+    std::string err;
+    if (!blue::parseHeader(data_, size_, h, err) || h.detached || (h.type / 1000 != 1 && !h.framed())) return;
+    dataEnd_ = blue::dataEnd(h, size_);
+    if (dataEnd_ < size_)
+        LOG_DEBUG("file", "%s: BLUE samples end at byte %llu of %llu", path_.c_str(), (unsigned long long)dataEnd_,
+                  (unsigned long long)size_);
+}
+
 int64_t IqFile::numSamples(const FormatParams& fp) const {
     // A negative header would put sample 0 before the mapping (issue #39).
     if (fp.headerBytes < 0) return 0;
-    int64_t avail = (int64_t)size_ - fp.headerBytes;
+    int64_t avail = (int64_t)std::min(size_, dataEnd_) - fp.headerBytes;
     if (avail <= 0) return 0;
     return avail / formatBytesPerSample(fp.fmt);
 }
@@ -552,6 +567,60 @@ static void readAnnotations(const JsonValue& meta, FileMetaGuess& g) {
                  FileMetaGuess::kMaxAnnotations);
 }
 
+// A BLUE file (issue #133): everything comes from its header and keywords.
+static void readBlue(const blue::Header& h, FileMetaGuess& g) {
+    g.source = "BLUE header";
+    g.headerBytes = (int64_t)h.dataStart;
+    const std::string code(h.format, 2);
+    if (h.detached) {
+        g.unreadable = "detached BLUE header (the samples are in another file)";
+    } else if (h.type / 1000 != 1 && !h.framed()) {
+        g.unreadable = "BLUE type " + std::to_string(h.type) + " is not supported (wvt reads types 1000 and 2000)";
+    } else if (h.framed() && h.xunits != blue::kUnitsNone && h.xunits != blue::kUnitsTime) {
+        g.unreadable = "BLUE type " + std::to_string(h.type) + " frames along " +
+                       (h.xunits == blue::kUnitsHz ? std::string("frequency (spectra)") : "units " + std::to_string(h.xunits)) +
+                       ", not time: they are not IQ samples";
+    } else if (h.framed() && h.subsize <= 0) {
+        g.unreadable = "BLUE type " + std::to_string(h.type) + " without a frame size (subsize " + std::to_string(h.subsize) + ")";
+    } else if (blue::sampleFormat(h.format, g.fmt)) {
+        g.haveFmt = true;
+        g.bigEndian = h.dataBigEndian;
+    } else {
+        g.unreadable = "BLUE format '" + code + "' is not supported (wvt reads complex CB, CI, CL, CF and CD)";
+    }
+    if ((h.xunits == blue::kUnitsNone || h.xunits == blue::kUnitsTime) && std::isfinite(h.xdelta) && h.xdelta > 0) {
+        g.rate = 1 / h.xdelta;
+        g.haveRate = true;
+    }
+    // Type 2000 of time samples: the frames are read one after the other, as
+    // one stream. That is exact when each frame starts where the last ended.
+    if (g.unreadable.empty() && h.framed()) {
+        g.source = "BLUE header (type " + std::to_string(h.type) + ", " + std::to_string(h.subsize) + "-sample frames)";
+        const double span = h.subsize * h.xdelta;  // time the samples of one frame cover
+        if (g.haveRate && h.yunits == blue::kUnitsTime && std::isfinite(h.ydelta) && h.ydelta > 0 &&
+            std::fabs(h.ydelta - span) > 1e-6 * span) {
+            char note[160];
+            snprintf(note, sizeof note, "frames start every %.6g s but hold %.6g s of samples: the %s not shown", h.ydelta,
+                     span, h.ydelta > span ? "gaps between them are" : "overlaps are");
+            g.source += std::string(": ") + note;
+            LOG_WARN("file", "BLUE type %d: %s", (int)h.type, note);
+        }
+    }
+    for (const char* tag : {"RF_FREQ", "COL_RF", "CHAN_RF"}) {
+        double v;
+        if (const blue::Keyword* k = h.find(tag); k && k->number(v)) {
+            g.fc = v;
+            g.haveFc = true;
+            break;
+        }
+    }
+    if (h.timecode > 0) {
+        double t = h.timecode + blue::kEpoch1950, frac;
+        if (const blue::Keyword* k = h.find("TC_PREC"); k && k->number(frac) && std::fabs(frac) < 1) t += frac;
+        g.startTime = t > 0 ? t : 0;
+    }
+}
+
 static FileMetaGuess guessMetaImpl(const std::string& path) {
     FileMetaGuess g;
     g.dataPath = path;
@@ -617,6 +686,21 @@ static FileMetaGuess guessMetaImpl(const std::string& path) {
         }
     }
 
+    // BLUE, recognized by its header whatever the extension
+    {
+        blue::Header h;
+        std::string err;
+        if (blue::readFile(path, h, err)) {
+            readBlue(h, g);
+            return g;
+        }
+        if (err.rfind("BLUE", 0) == 0) {
+            g.unreadable = err;
+            g.source = "BLUE header";
+            return g;
+        }
+    }
+
     std::string base = os::baseName(path);
 
     // gqrx: gqrx_YYYYMMDD_HHMMSS_<fc>_<rate>_fc.raw
@@ -672,6 +756,10 @@ static FileMetaGuess guessMetaImpl(const std::string& path) {
 }
 
 bool metaReadable(const FileMetaGuess& g, std::string& err) {
+    if (!g.unreadable.empty()) {
+        err = g.dataPath + ": " + g.unreadable;
+        return false;
+    }
     if (g.badType.empty()) return true;
     err = g.dataPath + ": SigMF datatype '" + g.badType +
           "' is not supported (wvt reads complex cf64, cf32, ci32, ci16, ci8 and cu8, _le or _be)";
@@ -686,4 +774,12 @@ FileMetaGuess guessMeta(const std::string& path) {
     LOG_DEBUG("file", "%s: format %s, rate %s, fc %s (from %s)", path.c_str(), g.haveFmt ? formatName(g.fmt) : "?", rate, fc,
               g.source.empty() ? "nothing" : g.source.c_str());
     return g;
+}
+
+void applyMeta(const FileMetaGuess& g, FormatParams& fp) {
+    if (g.haveFmt) {
+        fp.fmt = g.fmt;
+        fp.bigEndian = g.bigEndian;
+    }
+    fp.headerBytes = g.headerBytes;
 }

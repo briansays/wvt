@@ -287,6 +287,41 @@ void row(const char* label, const char* tip) {
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
+void containerRows(const char* id, const char* what, FileContainer& c, BlueOptions& b, const char* sigmfTip, const char* rawTip) {
+    ImGui::PushID(id);
+    row(what);
+    // On screen: SigMF, BLUE, raw (the enum order is SigMF, raw, BLUE).
+    const FileContainer order[] = {FileContainer::SigMF, FileContainer::Blue, FileContainer::Raw};
+    const char* tips[] = {sigmfTip,
+                          "BLUE (X-Midas, NeXtMidas, REDHAWK): one .tmp file, a 512-byte header with the rate,\n"
+                          "format and start time, and keywords after the samples (RF_FREQ, source, gaps).\n"
+                          "cu8 is written as ci8 (minus 128). No retunes or annotations.",
+                          rawTip};
+    for (int i = 0; i < 3; ++i) {
+        if (i) ImGui::SameLine();
+        if (ImGui::RadioButton(containerLabel(order[i]), c == order[i])) c = order[i];
+        tooltipAlways(tips[i]);
+    }
+    if (c == FileContainer::Blue) {
+        row("BLUE type");
+        int t = b.framed ? 1 : 0;
+        ImGui::RadioButton("1000", &t, 0);
+        tooltipAlways("Type 1000: one stream of samples (what most tools expect).");
+        ImGui::SameLine();
+        ImGui::RadioButton("2000", &t, 1);
+        tooltipAlways("Type 2000: the same samples in frames of a fixed size (subsize).");
+        b.framed = t == 1;
+        if (b.framed) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int n = b.frame;
+            if (ImGui::InputInt("##frame", &n, 0)) b.frame = n < 1 ? 1 : n > BlueOptions::kMaxFrame ? BlueOptions::kMaxFrame : n;
+            tooltipAlways("Samples per frame");
+        }
+    }
+    ImGui::PopID();
+}
+
 bool redButton(const char* label, const ImVec2& size) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.12f, 0.12f, 1.f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.18f, 0.18f, 1.f));

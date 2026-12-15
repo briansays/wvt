@@ -272,13 +272,13 @@ static int runAudioExport(const std::string& path, const CliOverrides& ov, bool 
     }
     Source src;
     src.file = f;
-    if (g.haveFmt) { src.fp.fmt = g.fmt; src.fp.bigEndian = g.bigEndian; }
+    applyMeta(g, src.fp);
     if (g.haveRate) src.fs = g.rate;
     if (g.haveFc) src.fc = g.fc;
     if (ov.haveFmt) { src.fp.fmt = ov.fmt; src.fp.bigEndian = ov.bigEndian; }
     if (ov.haveRate) src.fs = ov.rate;
     if (ov.haveFc) src.fc = ov.fc;
-    src.fp.headerBytes = ov.header >= 0 ? ov.header : 0;
+    if (ov.header >= 0) src.fp.headerBytes = ov.header;
     src.fp.swapIQ = ov.swapIQ;
     if (!g.haveRate && !ov.haveRate) LOG_WARN("audio", "sample rate unknown, assuming %s (use -r)", fmtSI(src.fs, "S/s", 4).c_str());
     const int64_t n = f->numSamples(src.fp);
@@ -343,13 +343,13 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
     r.kind = kind;
     Source& src = r.reg.src;
     src.file = f;
-    if (g.haveFmt) { src.fp.fmt = g.fmt; src.fp.bigEndian = g.bigEndian; }
+    applyMeta(g, src.fp);
     if (g.haveRate) src.fs = g.rate;
     if (g.haveFc) src.fc = g.fc;
     if (ov.haveFmt) { src.fp.fmt = ov.fmt; src.fp.bigEndian = ov.bigEndian; }
     if (ov.haveRate) src.fs = ov.rate;
     if (ov.haveFc) src.fc = ov.fc;
-    src.fp.headerBytes = ov.header >= 0 ? ov.header : 0;
+    if (ov.header >= 0) src.fp.headerBytes = ov.header;
     src.fp.swapIQ = ov.swapIQ;
     if (!g.haveRate && !ov.haveRate) LOG_WARN("analysis", "sample rate unknown, assuming %s (use -r)", fmtSI(src.fs, "S/s", 4).c_str());
     const int64_t n = f->numSamples(src.fp);
@@ -424,7 +424,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
 }
 
 static int runExtract(const std::string& path, const CliOverrides& ov, double seg0, double seg1, bool haveRange, double t0,
-                      double t1, bool haveBand, double fLo, double fHi, bool ci16, bool sigmf, bool overwrite,
+                      double t1, bool haveBand, double fLo, double fHi, bool ci16, FileContainer container, const BlueOptions& blue, bool overwrite,
                       const std::string& out) {
     FileMetaGuess g = guessMeta(path);
     std::string err;
@@ -440,13 +440,13 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
     ExtractConfig c;
     Source& src = c.src;
     src.file = f;
-    if (g.haveFmt) { src.fp.fmt = g.fmt; src.fp.bigEndian = g.bigEndian; }
+    applyMeta(g, src.fp);
     if (g.haveRate) src.fs = g.rate;
     if (g.haveFc) src.fc = g.fc;
     if (ov.haveFmt) { src.fp.fmt = ov.fmt; src.fp.bigEndian = ov.bigEndian; }
     if (ov.haveRate) src.fs = ov.rate;
     if (ov.haveFc) src.fc = ov.fc;
-    src.fp.headerBytes = ov.header >= 0 ? ov.header : 0;
+    if (ov.header >= 0) src.fp.headerBytes = ov.header;
     src.fp.swapIQ = ov.swapIQ;
     if (!g.haveRate && !ov.haveRate) LOG_WARN("extract", "sample rate unknown, assuming %s (use -r)", fmtSI(src.fs, "S/s", 4).c_str());
     const int64_t n = f->numSamples(src.fp);
@@ -464,7 +464,8 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
     c.fLo = fLo;
     c.fHi = fHi;
     c.ci16 = ci16;
-    c.sigmf = sigmf;
+    c.container = container;
+    c.blue = blue;
     c.overwrite = overwrite;
     c.sourceStart = g.startTime;
     c.path = out;
@@ -623,7 +624,8 @@ int main(int argc, char** argv) {
             cfgFile.clear();  // no file: the built-in defaults
         }
     }
-    rc.sigmf = cfg.recordingSigmf;
+    rc.container = cfg.recordingContainer;
+    rc.blue = cfg.blue;
     rc.cf32 = cfg.recordingCf32;
     rc.maxSeconds = cfg.recordingMaxSeconds;
     pubCfg.ttl = cfg.zmqTtl;
@@ -942,11 +944,25 @@ int main(int argc, char** argv) {
         rc.prefix = v;
         return haveRecord = true;
     });
-    cli.add(nullptr, "--record-format", "sigmf|raw", "(default sigmf)", [&](const char* v) {
+    cli.add(nullptr, "--record-format", "sigmf|raw|blue", "(default sigmf; blue = a BLUE .tmp file)", [&](const char* v) {
         const std::string s = v;
-        if (s != "sigmf" && s != "raw") return bad("--record-format wants sigmf or raw");
-        rc.sigmf = s == "sigmf";
+        if (!parseContainerName(s, rc.container)) return bad("--record-format wants sigmf, raw or blue");
         return haveRecordFormat = true;
+    });
+    cli.add(nullptr, "--blue-type", "1000|2000", "BLUE files: one stream, or frames of --blue-frame (default 1000)",
+            [&](const char* v) {
+                const std::string s = v;
+                if (s != "1000" && s != "2000") return bad("--blue-type wants 1000 or 2000");
+                rc.blue.framed = s == "2000";
+                return true;
+            });
+    cli.add(nullptr, "--blue-frame", "N", "samples per frame of a type 2000 BLUE file (default 1024)", [&](const char* v) {
+        char* end = nullptr;
+        const long long n = strtoll(v, &end, 10);
+        if (end == v || *end || n < 1 || n > BlueOptions::kMaxFrame)
+            return bad("--blue-frame wants 1 to %s samples", std::to_string(BlueOptions::kMaxFrame).c_str());
+        rc.blue.frame = (int)n;
+        return true;
     });
     cli.add(nullptr, "--record-sample", "native|cf32", "(default native: cu8 for RTL-SDR, ci16 for USRP and BB60)",
             [&](const char* v) {
@@ -1198,8 +1214,8 @@ int main(int argc, char** argv) {
                 return true;
             });
 
-    cli.section("export part of a file (the --segment limits it; --record-format sigmf|raw):");
-    cli.add(nullptr, "--extract-out", "PATH", "write it to PATH (.sigmf-data / .sigmf-meta, or raw) and exit",
+    cli.section("export part of a file (the --segment limits it; --record-format sigmf|raw|blue):");
+    cli.add(nullptr, "--extract-out", "PATH", "write it to PATH (.sigmf-data / .sigmf-meta, .tmp, or raw) and exit",
             text(extractOut));
     cli.add(nullptr, "--extract", "T0:T1", "time range in seconds (default: the whole segment)",
             pair("--extract wants T0:T1", extract0, extract1, [&] { return haveExtract = true; }));
@@ -1337,10 +1353,11 @@ int main(int argc, char** argv) {
         eff.gpuDevice = gpuDevice;
         eff.logFolder = lc.dir;
         if (const char* e = envVar("WVT_LOG_DIR"); lc.dir.empty() && e && *e) eff.logFolder = e;
-        eff.recordingSigmf = rc.sigmf;
+        eff.recordingContainer = rc.container;
         eff.recordingCf32 = rc.cf32;
         eff.recordingMaxSeconds = rc.maxSeconds;
-        if (haveRecordFormat) eff.siggenSigmf = rc.sigmf;
+        if (haveRecordFormat) eff.siggenContainer = rc.container;
+        eff.blue = rc.blue;
         eff.siggenSample = gc.fmt;
         eff.exportBandCi16 = extractCi16;
         eff.zmqTtl = pubCfg.ttl;
@@ -1358,6 +1375,8 @@ int main(int argc, char** argv) {
         source("recording.sample", nullptr, "--record-sample");
         source("recording.max_seconds", nullptr, "--record-duration");
         source("siggen.format", nullptr, "--record-format");
+        source("blue.type", nullptr, "--blue-type");
+        source("blue.frame_size", nullptr, "--blue-frame");
         source("siggen.sample", nullptr, "--gen-sample");
         source("export.band_sample", nullptr, "--extract-format");
         source("zmq.ttl", nullptr, "--publish-ttl");
@@ -1450,9 +1469,9 @@ int main(int argc, char** argv) {
             return 2;
         }
         gp.playPath = g.dataPath;
-        if (g.haveFmt) { gp.playFp.fmt = g.fmt; gp.playFp.bigEndian = g.bigEndian; }
+        applyMeta(g, gp.playFp);
         if (ov.haveFmt) { gp.playFp.fmt = ov.fmt; gp.playFp.bigEndian = ov.bigEndian; }
-        if (ov.header > 0) gp.playFp.headerBytes = ov.header;
+        if (ov.header >= 0) gp.playFp.headerBytes = ov.header;
         gp.playFp.swapIQ = ov.swapIQ;
         gp.playRate = playRate > 0 ? playRate : g.haveRate ? g.rate : 0;
         if (!ov.haveRate && gp.playRate > 0) gp.rate = gp.playRate;
@@ -1471,7 +1490,8 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (haveGenOut) {
-            gc.rec.sigmf = haveRecordFormat ? rc.sigmf : cfg.siggenSigmf;
+            gc.rec.container = haveRecordFormat ? rc.container : cfg.siggenContainer;
+            gc.rec.blue = rc.blue;
             gc.seconds = genSeconds > 0 ? genSeconds : 1;
             if (gc.pulses > 0 && gp.mode == GenMode::CW && !gp.sweeping()) {
                 LOG_ERROR("main", "--gen-pulses needs --gen pulsed, --play, a chain or a sweep");
@@ -1621,7 +1641,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         return runExtract(path, ov, seg0, seg1, haveExtract, extract0, extract1, haveExtractBand, extractLo, extractHi,
-                          extractCi16, rc.sigmf, extractOverwrite, extractOut);
+                          extractCi16, rc.container, rc.blue, extractOverwrite, extractOut);
     }
     if (haveExtract || haveExtractBand) {
         LOG_ERROR("main", "--extract and --extract-band need --extract-out");

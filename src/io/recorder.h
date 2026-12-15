@@ -1,7 +1,7 @@
 #pragma once
-// Writes a live sample stream to disk as SigMF (.sigmf-data + .sigmf-meta) or
-// as a bare raw file whose name carries the rate and frequency so wvt can
-// reopen it without options. A dedicated thread drains the SampleRing through
+// Writes a live sample stream to disk as SigMF (.sigmf-data + .sigmf-meta), as
+// a BLUE file (.tmp, issue #133), or as a bare raw file whose name carries the
+// rate and frequency so wvt can reopen it without options. A dedicated thread drains the SampleRing through
 // its lossless gate; samples lost upstream become SigMF annotations.
 #include <atomic>
 #include <cstdint>
@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "io/file_container.h"
 #include "io/iq_file.h"
 #include "common/sample_ring.h"
 
@@ -18,7 +19,8 @@ struct RecordConfig {
     // Path prefix, e.g. "~/wvt-recordings/wvt". "_YYYYMMDD_HHMMSS_<fc>_<rate>"
     // and the extension are appended. Missing directories are created.
     std::string prefix = "~/wvt-recordings/wvt";
-    bool sigmf = true;
+    FileContainer container = FileContainer::SigMF;
+    BlueOptions blue;  // container Blue: type 1000 or 2000
     bool cf32 = false;      // convert to complex float32 instead of the native format
     double maxSeconds = 0;  // 0 = no limit
     double maxBytes = 0;    // 0 = no limit
@@ -65,8 +67,10 @@ public:
     // Writes everything received up to now, then closes the files.
     void stop();
     bool active() const { return active_.load(); }
-    bool sigmf() const { return cfg_.sigmf; }
-    // Starts a new SigMF capture segment at the current stream position.
+    FileContainer container() const { return cfg_.container; }
+    bool sigmf() const { return cfg_.container == FileContainer::SigMF; }
+    // Starts a new SigMF capture segment at the current stream position. A
+    // BLUE file keeps its first frequency and counts the retunes.
     void noteRetune(double fc);
     // Adds a SigMF annotation at ring position `at` (ignored for raw files and
     // outside the recording). Annotations beyond `kMaxAnnotations` are dropped.
@@ -78,6 +82,9 @@ private:
     void run();
     void handleGaps(bool all);
     bool writeMeta(std::string& err);
+    // The BLUE header with the sample count so far; with `final`, also the
+    // extended header (keywords) appended after the samples.
+    bool writeBlueHeader(bool final, std::string& err);
 
     struct Capture {
         int64_t start;
@@ -101,6 +108,9 @@ private:
     int64_t start_ = 0, pos_ = 0, maxSamples_ = 0;
     size_t gapCursor_ = 0;
     int outBps_ = 0;
+    SampleFormat outFmt_ = SampleFormat::CF32;
+    bool toCi8_ = false;  // BLUE has no cu8: the samples are written as ci8 (minus 128)
+    double startTime_ = -1;  // time of the first sample, s since 1970; < 0 = unknown
     double startWall_ = 0;
 
     mutable std::mutex m_;  // guards everything below
@@ -112,6 +122,7 @@ private:
     bool metaDirty_ = false;
     int64_t samples_ = 0, dropped_ = 0;
     uint64_t bytes_ = 0;
+    int retunes_ = 0;     // retunes in a BLUE file
     int gapsLogged_ = 0;  // gaps logged one by one, up to kMaxGapLogs
     static constexpr int kMaxGapLogs = 50;
 };
@@ -120,3 +131,11 @@ private:
 std::string expandHome(const std::string& path);
 // Extension of a raw recording in format f, e.g. ".cs16"
 const char* rawFileExt(SampleFormat f);
+// The format of the samples in the file: cu8 becomes ci8 in a BLUE file.
+SampleFormat fileSampleFormat(FileContainer c, SampleFormat outFmt);
+// The files of an output named `base` (no extension): "<base>.sigmf-data",
+// "<base>.tmp" or "<base>.cs16"; the metadata file is empty unless SigMF.
+std::string outputDataPath(const std::string& base, FileContainer c, SampleFormat outFmt);
+std::string outputMetaPath(const std::string& base, FileContainer c);
+// Bytes in an output file besides the samples: the BLUE header and keywords (about).
+int64_t outputOverheadBytes(FileContainer c);

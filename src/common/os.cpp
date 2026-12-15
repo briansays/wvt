@@ -485,6 +485,35 @@ bool writeAll(int fd, const void* data, size_t n) {
     return true;
 }
 
+bool writeAt(int fd, uint64_t offset, const void* data, size_t n) {
+#ifdef _WIN32
+    const __int64 pos = _lseeki64(fd, 0, SEEK_CUR);
+    if (pos < 0 || _lseeki64(fd, (__int64)offset, SEEK_SET) < 0) return false;
+    const bool ok = writeAll(fd, data, n);
+    const int e = errno;
+    if (_lseeki64(fd, pos, SEEK_SET) < 0) return false;
+    errno = e;
+    return ok;
+#else
+    const char* p = static_cast<const char*>(data);
+    while (n > 0) {
+        const ssize_t r = ::pwrite(fd, p, n, (off_t)offset);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (r == 0) {
+            errno = EIO;
+            return false;
+        }
+        p += r;
+        n -= (size_t)r;
+        offset += (uint64_t)r;
+    }
+    return true;
+#endif
+}
+
 int closeFd(int fd) {
 #ifdef _WIN32
     return _close(fd);

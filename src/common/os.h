@@ -124,6 +124,9 @@ FILE* openNewFile(const std::string& p);
 // Writes all n bytes (retries EINTR and short writes). False (errno set) on
 // error.
 bool writeAll(int fd, const void* data, size_t n);
+// Writes all n bytes at byte `offset`, then leaves the file position where
+// it was (pwrite; Windows: seek, write, seek back). False (errno set) on error.
+bool writeAt(int fd, uint64_t offset, const void* data, size_t n);
 // close(). 0 or -1 (errno set).
 int closeFd(int fd);
 // fopen() with a UTF-8 path. Use "b" in the mode for binary data.

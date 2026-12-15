@@ -43,7 +43,8 @@ ExtractConfig App::exportConfig() const {
     c.fLo = std::min(exLo_, exHi_);
     c.fHi = std::max(exLo_, exHi_);
     c.ci16 = exCi16_;
-    c.sigmf = exSigmf_;
+    c.container = exContainer_;
+    c.blue = exBlue_;
     c.path = exPathAuto_ ? "" : exPath_;
     c.sourceStart = fileStart_;
     return c;
@@ -228,13 +229,7 @@ void App::drawExportWindow() {
             exCi16_ = f == 1;
             tooltipAlways("ci16 is half the size; values above full scale are clipped (counted).");
         }
-        row("File type");
-        int t = exSigmf_ ? 0 : 1;
-        ImGui::RadioButton("SigMF", &t, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton("raw", &t, 1);
-        exSigmf_ = t == 0;
-        tooltipAlways("SigMF: .sigmf-data + .sigmf-meta with the rate, frequency and source.\n"
+        containerRows("##exfmt", "File type", exContainer_, exBlue_, "SigMF: .sigmf-data + .sigmf-meta with the rate, frequency and source.",
                       "raw: the samples only; the name carries the rate and frequency.");
 
         // The plan: again when the region changes, and each second (free space, existing files).

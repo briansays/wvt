@@ -125,10 +125,7 @@ ChainItem makeChainItem(const std::string& path, const WaveformParams& p, std::s
     const FileMetaGuess g = guessMeta(expandHome(path));
     ChainItem c;
     c.path = g.dataPath;
-    if (g.haveFmt) {
-        c.fp.fmt = g.fmt;
-        c.fp.bigEndian = g.bigEndian;
-    }
+    applyMeta(g, c.fp);
     c.fileRate = g.haveRate ? g.rate : 0;
     std::string n = g.source.empty() ? "no metadata found: set its format and rate" : "settings from " + g.source;
     if (g.haveFc) {

@@ -50,7 +50,8 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     demod_.chanBw = 50e3;
     status_ = "No file loaded - type a path in the File box and press Enter (or run: wvt <file>)";
     recCfg_.prefix = configJoin(cfg.recordingFolder, cfg.recordingName);
-    recCfg_.sigmf = cfg.recordingSigmf;
+    recCfg_.container = cfg.recordingContainer;
+    recCfg_.blue = exBlue_ = cfg.blue;
     recCfg_.cf32 = cfg.recordingCf32;
     recCfg_.maxSeconds = cfg.recordingMaxSeconds;
     snprintf(recPrefix_, sizeof recPrefix_, "%s", recCfg_.prefix.c_str());
@@ -63,7 +64,8 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     sgFile_ = std::make_unique<FileGenJob>();
     snprintf(sgPrefix_, sizeof sgPrefix_, "%s", configJoin(cfg.siggenFolder, cfg.siggenName).c_str());
     sgFileCfg_.fmt = cfg.siggenSample;
-    sgFileCfg_.rec.sigmf = cfg.siggenSigmf;
+    sgFileCfg_.rec.container = cfg.siggenContainer;
+    sgFileCfg_.rec.blue = cfg.blue;
     // A build with the Sidekiq SDK but no UHD transmits with the Sidekiq (issue #86).
     if (const auto d = txDrivers(); !d.empty() && std::find(d.begin(), d.end(), txCfg_.driver) == d.end())
         txCfg_.driver = d.front();
@@ -201,7 +203,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
     file_ = f;
     truncWarned_ = false;
     snprintf(pathBuf_, sizeof pathBuf_, "%s", g.dataPath.c_str());
-    if (g.haveFmt) { fp_.fmt = g.fmt; fp_.bigEndian = g.bigEndian; }
+    applyMeta(g, fp_);
     if (g.haveRate) fs_ = g.rate;
     if (g.haveFc) fc_ = g.fc;
     fileStart_ = g.startTime;
@@ -209,7 +211,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
     if (o.haveFmt) { fp_.fmt = o.fmt; fp_.bigEndian = o.bigEndian; }
     if (o.haveRate) fs_ = o.rate;
     if (o.haveFc) fc_ = o.fc;
-    fp_.headerBytes = o.header >= 0 ? o.header : 0;
+    if (o.header >= 0) fp_.headerBytes = o.header;
     if (o.swapIQ) fp_.swapIQ = true;
     metaNote_ = g.source.empty() ? "no metadata found - set format / rate below" : "settings from " + g.source;
     LOG_INFO("app", "opened %s: %s%s, %s at %s, %s (%s)", g.dataPath.c_str(), formatName(fp_.fmt), fp_.bigEndian ? " big-endian" : "",
@@ -629,7 +631,7 @@ void App::drawToolbar() {
         openFile(pathBuf_);
     ImGui::SameLine(0, st.ItemInnerSpacing.x);
     if (ImGui::Button("Open")) openFile(pathBuf_);
-    ImGui::SetItemTooltip("Open the path typed in the File box (Enter also works).\nSigMF .sigmf-meta/.sigmf-data, gqrx names and common extensions are auto-detected.");
+    ImGui::SetItemTooltip("Open the path typed in the File box (Enter also works).\nSigMF .sigmf-meta/.sigmf-data, BLUE files, gqrx names and common extensions are auto-detected.");
     ImGui::SameLine(0, st.ItemInnerSpacing.x);
     if (filedlg::button("Browse...##file", "Choose a recording or a session file in a file browser")) browseOpenFile();
 

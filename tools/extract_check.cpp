@@ -16,6 +16,7 @@
 
 #include "dsp/dsp.h"
 #include "dsp/extract.h"
+#include "io/bluefile.h"
 #include "io/iq_file.h"
 #include "common/os.h"
 
@@ -306,7 +307,7 @@ void testChecks(const std::string& dir) {
     expectErr("band wider than 80 %", [&](ExtractConfig& c) { c.fullBand = false; c.fLo = fc - 450e3; c.fHi = fc + 450e3; });
     expectErr("band narrower than fs / 100 000", [&](ExtractConfig& c) { c.fullBand = false; c.fLo = fc; c.fHi = fc + 5; });
     expectErr("no output name", [](ExtractConfig& c) { c.path = ""; });
-    expectErr("output = the source file", [&](ExtractConfig& c) { c.sigmf = false; c.path = src; });
+    expectErr("output = the source file", [&](ExtractConfig& c) { c.container = FileContainer::Raw; c.path = src; });
 
     // An existing output is kept unless overwrite is on.
     ExtractConfig c = base;
@@ -326,7 +327,7 @@ void testChecks(const std::string& dir) {
     r.fullBand = false;
     r.fLo = fc - 100e3;
     r.fHi = fc + 100e3;
-    r.sigmf = false;
+    r.container = FileContainer::Raw;
     const ExtractPlan p = planExtract(r);
     r.path = defaultExtractPath(dir + "/wvt_20261020_120000_100.000MHz_1MSps.cf32", 0.25, p.center, p.rate);
     auto st4 = runJob(r);
@@ -391,6 +392,103 @@ void testCancel(const std::string& dir) {
     file.reset();
     os::removeFile(src);
 }
+
+// BLUE output (issue #133): the plan, the bytes, the header and keywords, and
+// a type 2000 band export that opens again with its settings.
+void testBlue(const std::string& dir) {
+    printf("BLUE output\n");
+    const double fs = 1e6, fc = 100e6;
+    const int64_t n = 50'000;
+    const std::string src = dir + "/blue_src.cf32";
+    writeFile(src, tones(n, fs, {{2e3, 0.5}}), SampleFormat::CF32);
+    std::string err;
+    auto file = IqFile::open(src, err);
+
+    // Full band: the samples are copied after a 512-byte header.
+    ExtractConfig c = baseConfig(file, SampleFormat::CF32, fs, fc, dir + "/blue_out.tmp");
+    c.container = FileContainer::Blue;
+    c.sourceStart = 1767225600.0;  // 2026-01-01
+    c.s0 = 1000;
+    const ExtractPlan p = planExtract(c);
+    check(p.err.empty() && p.dataPath == dir + "/blue_out.tmp" && p.metaPath.empty(),
+          "plan: the name keeps .tmp, one file, no metadata file: " + p.dataPath);
+    check(p.bytes > (double)(n - 1000) * 8 + 512, "plan: the bytes include the header");
+    auto st = runJob(c);
+    check(st.done && st.metaPath.empty(), "export done" + (st.error.empty() ? "" : ": " + st.error));
+    const std::string got = readAll(p.dataPath), all = readAll(src);
+    check(got.size() > 512 + (size_t)(n - 1000) * 8 && got.compare(0, 4, "BLUE") == 0 &&
+              got.compare(512, (size_t)(n - 1000) * 8, all, 1000 * 8, (size_t)(n - 1000) * 8) == 0,
+          "the samples follow the header unchanged");
+    const FileMetaGuess g = guessMeta(p.dataPath);
+    check(g.source == "BLUE header" && g.fmt == SampleFormat::CF32 && g.rate == fs && g.fc == fc && g.headerBytes == 512,
+          "wvt reads it back: cf32, rate, RF_FREQ, header size");
+    check(std::fabs(g.startTime - (1767225600.0 + 1000 / fs)) < 1e-5, "start time = the source time + t0: " + fmt("%.6f", g.startTime));
+    {
+        auto f = IqFile::open(p.dataPath, err);
+        FormatParams fp;
+        applyMeta(g, fp);
+        check(f && f->numSamples(fp) == n - 1000, "the keywords after the samples are not samples");
+    }
+    blue::Header h;
+    check(blue::readFile(p.dataPath, h, err) && h.type == 1000 && h.find("WVT_META") &&
+              h.find("WVT_META")->text.find("\"wvt:extract\": {\"source\"") != std::string::npos && h.find("DESCRIPTION") &&
+              h.find("RECORDER") && h.find("RECORDER")->text == "wvt" && h.find("WVT_GAPS") && h.find("WVT_GAPS")->num == 0,
+          "keywords: RECORDER, DESCRIPTION, WVT_META with the export settings, WVT_GAPS");
+    check(planExtract(c).exists && !runJob(c).error.empty(), "an existing BLUE file is not replaced");
+    c.overwrite = true;
+    check(runJob(c).done, "with overwrite it is");
+    os::removeFile(p.dataPath);
+
+    // A band to type 2000, ci16: opens with the frames, the rate and the band center.
+    ExtractConfig b = baseConfig(file, SampleFormat::CF32, fs, fc, dir + "/blue_band");
+    b.container = FileContainer::Blue;
+    b.blue.framed = true;
+    b.blue.frame = 1000;
+    b.fullBand = false;
+    b.fLo = fc - 10e3;
+    b.fHi = fc + 20e3;
+    b.ci16 = true;
+    const ExtractPlan bp = planExtract(b);
+    auto bs = runJob(b);
+    const FileMetaGuess bg = guessMeta(bs.dataPath);
+    check(bs.done && bg.fmt == SampleFormat::CI16 && std::fabs(bg.rate - bp.rate) < 1e-6 && bg.fc == bp.center &&
+              bg.source == "BLUE header (type 2000, 1000-sample frames)",
+          "band, type 2000, ci16: " + bg.source + fmt(", %.6g S/s at %.9g Hz", bg.rate, bg.fc));
+    {
+        auto f = IqFile::open(bs.dataPath, err);
+        FormatParams fp;
+        applyMeta(bg, fp);
+        check(f && f->numSamples(fp) == bp.samples, "all the band samples, the last frame partial");
+    }
+    os::removeFile(bs.dataPath);
+
+    // A cu8 source: BLUE has no cu8, the copy is ci8 (minus 128), lossless.
+    {
+        const std::string usrc = dir + "/blue_src.cu8";
+        std::string bytes(20'000, '\0');
+        for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = (char)(uint8_t)(i * 7);
+        FILE* f = fopen(usrc.c_str(), "wb");
+        fwrite(bytes.data(), 1, bytes.size(), f);
+        fclose(f);
+        auto uf = IqFile::open(usrc, err);
+        ExtractConfig u = baseConfig(uf, SampleFormat::CU8, fs, fc, dir + "/blue_cu8");
+        u.container = FileContainer::Blue;
+        auto us = runJob(u);
+        const std::string ub = readAll(us.dataPath);
+        bool same = ub.size() > 512 + bytes.size();
+        for (size_t i = 0; same && i < bytes.size(); ++i) same = (uint8_t)ub[512 + i] == ((uint8_t)bytes[i] ^ 0x80);
+        const FileMetaGuess ug = guessMeta(us.dataPath);
+        blue::Header uh;
+        blue::readFile(us.dataPath, uh, err);
+        check(us.done && same && ug.fmt == SampleFormat::CI8 && uh.find("WVT_SOURCE_FORMAT"),
+              "cu8 is written as ci8 (each byte minus 128), and a keyword says so");
+        uf.reset();
+        os::removeFile(us.dataPath);
+        os::removeFile(usrc);
+    }
+    file.reset();
+    os::removeFile(src);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -409,6 +507,7 @@ int main(int argc, char** argv) {
     testBand(dir);
     testChecks(dir);
     testCancel(dir);
+    testBlue(dir);
     if (!tmp.empty()) os::removeDir(tmp);
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

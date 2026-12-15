@@ -466,10 +466,7 @@ void App::setPlaybackFile(const std::string& path, bool fromViewer) {
     p.playPath = g.dataPath;
     snprintf(sgPlayPath_, sizeof sgPlayPath_, "%s", p.playPath.c_str());
     p.playFp = {};
-    if (g.haveFmt) {
-        p.playFp.fmt = g.fmt;
-        p.playFp.bigEndian = g.bigEndian;
-    }
+    applyMeta(g, p.playFp);
     if (fromViewer) {  // read it the way the viewer does, overrides included
         p.playFp = fp_;
         g.haveRate = g.haveFc = true;
@@ -762,13 +759,8 @@ void App::drawSigGenFile() {
         if (ImGui::Combo("##sgffmt", &fi, kFileFmtNames, 4)) c.fmt = kFileFmts[fi];
         tooltipAlways("cf32 keeps the waveform exactly. Integer formats quantize and clip at full scale.");
 
-        row("Container");
-        int cont = c.rec.sigmf ? 0 : 1;
-        ImGui::RadioButton("SigMF", &cont, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton("Raw", &cont, 1);
-        c.rec.sigmf = cont == 0;
-        tooltipAlways("SigMF stores the rate, frequency and all generator settings in a .sigmf-meta file.\n"
+        containerRows("##sgcont", "Container", c.rec.container, c.rec.blue,
+                      "SigMF stores the rate, frequency and all generator settings in a .sigmf-meta file.",
                       "Raw is bare samples; rate and frequency go in the file name.");
 
         row("Length");
@@ -799,7 +791,7 @@ void App::drawSigGenFile() {
         } else {
             InputSI("##sglen", &c.seconds, "s", -FLT_MIN);
         }
-        if (counted && c.rec.sigmf) {
+        if (counted && c.rec.container == FileContainer::SigMF) {
             row("Annotations");
             ImGui::Checkbox(("Mark each " + std::string(sg_.mode == GenMode::Chain ? "item" : eventName(sg_)) + "##sgann").c_str(),
                             &c.annotatePulses);

@@ -366,7 +366,7 @@ private:
     // region export
     bool exOpen_ = false;
     double exT0_ = 0, exT1_ = 0, exLo_ = 0, exHi_ = 0;  // seconds, absolute Hz
-    bool exFullBand_ = true, exCi16_ = false, exSigmf_ = true, exInSamples_ = false, exCenterBw_ = false;
+    bool exFullBand_ = true, exCi16_ = false, exInSamples_ = false, exCenterBw_ = false;
     char exPath_[1024] = {};
     bool exPathAuto_ = true;  // the name follows the region until it is edited
     std::unique_ptr<ExtractJob> exJob_;
@@ -455,6 +455,8 @@ private:
     double liveViewFc_ = NAN, liveViewFs_ = NAN;
 
     RecordConfig recCfg_;
+    FileContainer exContainer_ = FileContainer::SigMF;  // region export
+    BlueOptions exBlue_;
     char recPrefix_[1024] = {};
     std::string recErr_;
     bool recWasActive_ = false;  // for logging a recording that fails on its own

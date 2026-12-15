@@ -282,18 +282,18 @@ const std::vector<Key>& keys() {
         {"audio.folder", {Kind::Folder}, "", [](WvtConfig& c, const Value& v) { c.audioFolder = v.text; },
          [](const WvtConfig& c) { return c.audioFolder; }},
         // file formats
-        {"recording.format", {Kind::Choice, 0, 0, "sigmf|raw"}, "sigmf | raw",
-         [](WvtConfig& c, const Value& v) { c.recordingSigmf = v.choice == 0; },
-         [](const WvtConfig& c) { return std::string(c.recordingSigmf ? "sigmf" : "raw"); }, nullptr, nullptr, "file formats"},
+        {"recording.format", {Kind::Choice, 0, 0, containerChoices()}, "sigmf | raw | blue",
+         [](WvtConfig& c, const Value& v) { c.recordingContainer = (FileContainer)v.choice; },
+         [](const WvtConfig& c) { return std::string(containerName(c.recordingContainer)); }, nullptr, nullptr, "file formats"},
         {"recording.sample", {Kind::Choice, 0, 0, "native|cf32"}, "native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32",
          [](WvtConfig& c, const Value& v) { c.recordingCf32 = v.choice == 1; },
          [](const WvtConfig& c) { return std::string(c.recordingCf32 ? "cf32" : "native"); }},
         {"recording.max_seconds", {Kind::Number, 0, kBig}, "0 = no limit",
          [](WvtConfig& c, const Value& v) { c.recordingMaxSeconds = v.num; },
          [](const WvtConfig& c) { return fmtValue(c.recordingMaxSeconds); }},
-        {"siggen.format", {Kind::Choice, 0, 0, "sigmf|raw"}, "sigmf | raw",
-         [](WvtConfig& c, const Value& v) { c.siggenSigmf = v.choice == 0; },
-         [](const WvtConfig& c) { return std::string(c.siggenSigmf ? "sigmf" : "raw"); }},
+        {"siggen.format", {Kind::Choice, 0, 0, containerChoices()}, "sigmf | raw | blue",
+         [](WvtConfig& c, const Value& v) { c.siggenContainer = (FileContainer)v.choice; },
+         [](const WvtConfig& c) { return std::string(containerName(c.siggenContainer)); }},
         {"siggen.sample", {Kind::Choice, 0, 0, "cf32|ci16|ci8|cu8"}, "cf32 | ci16 | ci8 | cu8",
          [](WvtConfig& c, const Value& v) {
              const SampleFormat f[] = {SampleFormat::CF32, SampleFormat::CI16, SampleFormat::CI8, SampleFormat::CU8};
@@ -305,6 +305,12 @@ const std::vector<Key>& keys() {
                                 : c.siggenSample == SampleFormat::CU8 ? "cu8"
                                                                        : "cf32");
          }},
+        {"blue.type", {Kind::Choice, 0, 0, "1000|2000"}, "BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)",
+         [](WvtConfig& c, const Value& v) { c.blue.framed = v.choice == 1; },
+         [](const WvtConfig& c) { return std::to_string(c.blue.type()); }},
+        {"blue.frame_size", {Kind::Whole, 1, BlueOptions::kMaxFrame}, "samples per frame of a type 2000 BLUE file",
+         [](WvtConfig& c, const Value& v) { c.blue.frame = (int)v.whole; },
+         [](const WvtConfig& c) { return std::to_string(c.blue.frame); }},
         {"export.band_sample", {Kind::Choice, 0, 0, "cf32|ci16"}, "region export with a band filter: cf32 | ci16",
          [](WvtConfig& c, const Value& v) { c.exportBandCi16 = v.choice == 1; },
          [](const WvtConfig& c) { return std::string(c.exportBandCi16 ? "ci16" : "cf32"); }},

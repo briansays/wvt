@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "dsp/dsp.h"
+#include "io/bluefile.h"
 #include "io/iq_file.h"
 #include "common/os.h"
 #include "io/sigmf_annotate.h"
@@ -75,7 +76,7 @@ int64_t widthAt(const std::vector<cf>& v, int64_t start, double amp) {
 }
 
 std::string readFile(const std::string& path) {
-    std::ifstream f(path);
+    std::ifstream f(path, std::ios::binary);  // samples too: Windows text mode would change CR LF
     std::stringstream ss;
     ss << f.rdbuf();
     return ss.str();
@@ -409,7 +410,7 @@ int main(int argc, char** argv) {
         p.fc = 915e6;
         FileGenConfig c;
         c.rec.prefix = dir + "/sgcheck";
-        c.rec.sigmf = true;
+        c.rec.container = FileContainer::SigMF;
         c.fmt = SampleFormat::CI16;
         c.pulses = 5;
         c.annotatePulses = true;
@@ -439,7 +440,7 @@ int main(int argc, char** argv) {
             remove(st.rec.metaPath.c_str());
         }
         p.mode = GenMode::CW;
-        c.rec.sigmf = false;
+        c.rec.container = FileContainer::Raw;
         c.fmt = SampleFormat::CU8;
         c.pulses = 0;
         c.seconds = 0.25;
@@ -1248,6 +1249,88 @@ int main(int argc, char** argv) {
         g = guess("{\"global\": {\"core:sample_rate\": 2e6");
         check(g.source != "SigMF metadata", "SigMF: invalid JSON falls back to the file name", g.source);
         remove(meta.c_str());
+    }
+
+    // --- BLUE file output (issue #133) ---
+    {
+        WaveformParams p;
+        p.mode = GenMode::CW;
+        p.fc = 915e6;
+        p.rate = 1e6;
+        const SampleFormat fmts[] = {SampleFormat::CF32, SampleFormat::CI16, SampleFormat::CI8, SampleFormat::CU8};
+        for (SampleFormat f : fmts) {
+            // The same waveform as SigMF and as BLUE: the same samples (cu8: minus 128).
+            std::string data[2], err;
+            FileGenJob::Status st[2];
+            for (int k = 0; k < 2; ++k) {
+                FileGenConfig c;
+                c.rec.exactPath = dir + "/sgcheck_blue_" + std::to_string(k);
+                c.rec.container = k ? FileContainer::Blue : FileContainer::SigMF;
+                c.fmt = f;
+                c.seconds = 0.02;
+                FileGenJob job;
+                if (!job.start(p, c, err)) {
+                    check(false, "BLUE: file starts", err);
+                    continue;
+                }
+                st[k] = waitJob(job);
+                data[k] = readFile(st[k].rec.dataPath);
+            }
+            const size_t nb = (size_t)20000 * formatBytesPerSample(f);
+            bool same = data[0].size() == nb && data[1].size() > 512 + nb;
+            for (size_t i = 0; same && i < nb; ++i)
+                same = (uint8_t)data[1][512 + i] == ((uint8_t)data[0][i] ^ (f == SampleFormat::CU8 ? 0x80 : 0));
+            const FileMetaGuess g = guessMeta(st[1].rec.dataPath);
+            const SampleFormat want = f == SampleFormat::CU8 ? SampleFormat::CI8 : f;
+            check(same && st[1].rec.metaPath.empty() && st[1].rec.dataPath.size() > 4 &&
+                      st[1].rec.dataPath.compare(st[1].rec.dataPath.size() - 4, 4, ".tmp") == 0,
+                  (std::string("BLUE ") + formatName(f) + ": one .tmp file, the samples of the SigMF file").c_str());
+            check(g.haveFmt && g.fmt == want && g.rate == 1e6 && g.fc == 915e6 && g.startTime > 1.7e9,
+                  (std::string("BLUE ") + formatName(f) + ": wvt reads the format, rate, frequency and time back").c_str(),
+                  g.source);
+            blue::Header h;
+            check(blue::readFile(st[1].rec.dataPath, h, err) && h.find("WVT_META") &&
+                      h.find("WVT_META")->text.find("\"wvt:siggen\": {\"mode\": \"cw\"") != std::string::npos,
+                  "BLUE: the generator settings are in the WVT_META keyword");
+            for (const auto& x : st) {
+                remove(x.rec.dataPath.c_str());
+                if (!x.rec.metaPath.empty()) remove(x.rec.metaPath.c_str());
+            }
+        }
+    }
+
+    // --- BLUE: the header follows the recording, so a file cut short opens ---
+    {
+        const std::string base = dir + "/sgcheck_blue_live";
+        RecordConfig rc;
+        rc.exactPath = base;
+        rc.container = FileContainer::Blue;
+        rc.blue.framed = true;
+        rc.blue.frame = 0;
+        RecordSource src;
+        src.fmt = SampleFormat::CI16;
+        src.rate = 1e6;
+        src.fc = 433.92e6;
+        auto ring = std::make_shared<SampleRing>(1 << 16, 4);
+        Recorder rec;
+        std::string err;
+        check(!rec.start(ring, src, rc, err) && !os::exists(base + ".tmp"), "BLUE type 2000 with frame size 0 is refused", err);
+        rc.blue.frame = 4096;
+        const bool started = rec.start(ring, src, rc, err);
+        std::vector<uint8_t> buf((size_t)10000 * 4, 1);
+        ring->push(buf.data(), 10000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        blue::Header h;
+        std::string herr;
+        const bool mid = blue::readFile(base + ".tmp", h, herr) && h.dataSize == 40000 && h.extSize == 0 && h.framed() &&
+                         h.subsize == 4096 && h.ydelta == 4096e-6;
+        check(started && mid, "while recording: the header has data_size, type 2000, subsize and ydelta", err + herr);
+        rec.noteRetune(915e6);
+        rec.stop();
+        check(blue::readFile(base + ".tmp", h, herr) && h.dataSize == 40000 && h.extStart > 0 && h.find("WVT_RETUNES") &&
+                  h.find("WVT_RETUNES")->num == 1 && h.find("RF_FREQ")->num == 433.92e6,
+              "after stop: the keywords, the first frequency and the retune count", herr);
+        remove((base + ".tmp").c_str());
     }
 
     // --- the recorder never replaces an existing .sigmf-meta (issue #47) ---

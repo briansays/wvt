@@ -334,7 +334,7 @@ void App::drawDeviceToolbar() {
     const ImGuiStyle& st = ImGui::GetStyle();
     const bool running = live_ && live_->running();
     const bool rec = liveRecording();
-    const bool recRaw = rec && !live_->recorder().sigmf();
+    const bool recRaw = rec && !live_->recorder().sigmf();  // raw or BLUE: one frequency per file
     std::string err;
 
     // --- device ---
@@ -425,7 +425,9 @@ void App::drawDeviceToolbar() {
         }
         ImGui::EndDisabled();
         if (zmq) tooltipAlways("The source sets the frequency");
-        else tooltipAlways(recRaw ? "A raw recording can't store a frequency change.\nStop recording, or record SigMF instead."
+        else tooltipAlways(recRaw ? (live_->recorder().container() == FileContainer::Blue
+                                         ? "A BLUE recording can't store a frequency change.\nStop recording, or record SigMF instead."
+                                         : "A raw recording can't store a frequency change.\nStop recording, or record SigMF instead.")
                              : "Accepts SI suffixes, e.g. 915M, 100.1M, 7.074M");
         label("Sample rate", fieldW(13));
         double rate = running ? liveStats_.rate : devCfg_.rate;
@@ -797,10 +799,9 @@ void App::drawRecordBar() {
             ImGui::InputText("##recprefix", recPrefix_, sizeof recPrefix_);
             ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
             browsePrefixFolder("Folder...##recprefix", recPrefix_, sizeof recPrefix_);
-            row("Format", "SigMF: .sigmf-data + .sigmf-meta with rate, frequency, retunes and dropped-sample notes.\nRaw: bare samples; rate and frequency are in the file name.");
-            int fmt = recCfg_.sigmf ? 0 : 1;
-            const char* fmts[] = {"SigMF", "Raw"};
-            if (ImGui::Combo("##recfmt", &fmt, fmts, 2)) recCfg_.sigmf = fmt == 0;
+            containerRows("##recfmt", "Format", recCfg_.container, recCfg_.blue,
+                          "SigMF: .sigmf-data + .sigmf-meta with rate, frequency, retunes and dropped-sample notes.",
+                          "Raw: bare samples; rate and frequency are in the file name.");
             row("Samples", "native: exactly what the device sends (smallest, lossless).\ncf32: complex float32, 2-4x larger, for tools that only read float.");
             std::string native = "native";
             if (running)
@@ -816,7 +817,7 @@ void App::drawRecordBar() {
         ImGui::EndPopup();
     }
     if (!rec) {
-        std::string where = std::string(recPrefix_) + (recCfg_.sigmf ? " (SigMF" : " (raw") + (recCfg_.cf32 ? ", cf32)" : ")");
+        std::string where = std::string(recPrefix_) + " (" + containerLabel(recCfg_.container) + (recCfg_.cf32 ? ", cf32)" : ")");
         flow(ImGui::CalcTextSize(where.c_str()).x);
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", where.c_str());

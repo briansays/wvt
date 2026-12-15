@@ -13,11 +13,13 @@ siggen.name         = siggen
 audio.folder        = ~/wvt-recordings/
 
 # ---- file formats -----------------------------------------------------------
-recording.format    = sigmf              # sigmf | raw
+recording.format    = sigmf              # sigmf | raw | blue
 recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
 recording.max_seconds = 0                # 0 = no limit
-siggen.format       = sigmf              # sigmf | raw
+siggen.format       = sigmf              # sigmf | raw | blue
 siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
 export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
 
 # ---- file waterfall FFT -----------------------------------------------------

@@ -158,7 +158,7 @@ add_executable(wvt
   src/app/app.cpp
   src/dsp/engine.cpp
   src/dsp/dsp.cpp
-  src/io/iq_file.cpp
+  src/io/iq_file.cpp src/io/bluefile.cpp
   ${WVT_WINDOW_SRC}
   src/app/platform_gl.cpp
   src/app/sw_renderer.cpp
@@ -1083,14 +1083,14 @@ endif()
 # Signal generator self-test (DSP and file output; no device needed)
 add_executable(siggen_check tools/siggen_check.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/io/recorder.cpp
   src/io/sigmf_annotate.cpp
-  src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/io/iq_file.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
+  src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(siggen_check PRIVATE src)
 target_link_libraries(siggen_check PRIVATE imgui_implot Threads::Threads)
 target_compile_options(siggen_check PRIVATE ${WVT_WARNINGS})
 
 # Audio demodulator self-test (no sound device needed)
 add_executable(audio_check tools/audio_check.cpp src/audio/audio_dsp.cpp src/io/wav_writer.cpp src/io/recorder.cpp
-  src/io/iq_file.cpp src/common/json.cpp src/dsp/dsp.cpp src/common/log.cpp)
+  src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/dsp/dsp.cpp src/common/log.cpp)
 target_include_directories(audio_check PRIVATE src)
 target_link_libraries(audio_check PRIVATE Threads::Threads)
 target_compile_options(audio_check PRIVATE ${WVT_WARNINGS})
@@ -1102,7 +1102,7 @@ target_link_libraries(log_check PRIVATE Threads::Threads)
 target_compile_options(log_check PRIVATE ${WVT_WARNINGS})
 
 # Time segment self-test (segment rules, overview on a sample range)
-add_executable(segment_check tools/segment_check.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/io/iq_file.cpp src/common/json.cpp
+add_executable(segment_check tools/segment_check.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
   src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(segment_check PRIVATE src)
 target_link_libraries(segment_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
@@ -1110,13 +1110,13 @@ target_compile_options(segment_check PRIVATE ${WVT_WARNINGS})
 
 # Region export self-test (copies, band filter, metadata, checks, cancel)
 add_executable(extract_check tools/extract_check.cpp src/dsp/extract.cpp src/io/recorder.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
-  src/io/iq_file.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
+  src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(extract_check PRIVATE src)
 target_link_libraries(extract_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
 target_compile_options(extract_check PRIVATE ${WVT_WARNINGS})
 
 # GPU self-test and benchmark (CPU times; GPU vs CPU once a GPU backend exists)
-add_executable(gpu_check tools/gpu_check.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/dsp/analysis.cpp src/dsp/detect.cpp src/io/iq_file.cpp
+add_executable(gpu_check tools/gpu_check.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/dsp/analysis.cpp src/dsp/detect.cpp src/io/iq_file.cpp src/io/bluefile.cpp
   src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(gpu_check PRIVATE src)
 target_link_libraries(gpu_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
@@ -1134,7 +1134,7 @@ if(NOT WIN32)
 endif()
 
 # Session file self-test (issue #76)
-add_executable(session_check tools/session_check.cpp src/io/session.cpp src/io/iq_file.cpp src/io/recorder.cpp
+add_executable(session_check tools/session_check.cpp src/io/session.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/io/recorder.cpp
   src/dsp/measure.cpp src/common/json.cpp src/common/log.cpp src/common/ui_util.cpp)
 target_include_directories(session_check PRIVATE src)
 target_link_libraries(session_check PRIVATE imgui_implot Threads::Threads)
@@ -1147,7 +1147,7 @@ target_compile_options(measure_check PRIVATE ${WVT_WARNINGS})
 
 # Analysis self-test (issue #111): each kind of the Analysis window on known signals
 add_executable(analysis_check tools/analysis_check.cpp src/dsp/analysis.cpp src/dsp/detect.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
-  src/io/iq_file.cpp src/siggen/siggen.cpp src/io/recorder.cpp src/common/json.cpp
+  src/io/iq_file.cpp src/io/bluefile.cpp src/siggen/siggen.cpp src/io/recorder.cpp src/common/json.cpp
   src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(analysis_check PRIVATE src)
 target_link_libraries(analysis_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
@@ -1159,10 +1159,16 @@ target_include_directories(config_check PRIVATE src)
 target_compile_options(config_check PRIVATE ${WVT_WARNINGS})
 
 # Operating system layer self-test (docs/design/windows-port-plan.md, Phase 1)
-add_executable(os_check tools/os_check.cpp src/io/iq_file.cpp src/common/json.cpp src/common/log.cpp)
+add_executable(os_check tools/os_check.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
 target_include_directories(os_check PRIVATE src)
 target_link_libraries(os_check PRIVATE Threads::Threads)
 target_compile_options(os_check PRIVATE ${WVT_WARNINGS})
+
+# BLUE file self-test (issue #133): header layout, keywords, reading
+add_executable(blue_check tools/blue_check.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
+target_include_directories(blue_check PRIVATE src)
+target_link_libraries(blue_check PRIVATE wvt_os Threads::Threads)
+target_compile_options(blue_check PRIVATE ${WVT_WARNINGS})
 
 add_executable(snapshot_check tools/snapshot_check.cpp src/io/snapshot.cpp)
 target_include_directories(snapshot_check PRIVATE src third_party/stb)
@@ -1170,7 +1176,7 @@ target_compile_options(snapshot_check PRIVATE ${WVT_WARNINGS})
 
 # Device self-test (UHD search results, device arguments, sample rate rules)
 add_executable(device_check tools/device_check.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/io/recorder.cpp
-  src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/io/iq_file.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
+  src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(device_check PRIVATE src)
 target_link_libraries(device_check PRIVATE imgui_implot Threads::Threads)
 target_compile_options(device_check PRIVATE ${WVT_WARNINGS})
@@ -1178,7 +1184,7 @@ target_compile_options(device_check PRIVATE ${WVT_WARNINGS})
 # BB60 backend self-test against the simulated device (only with WVT_BB_SIM)
 if(WVT_BB_SIM)
   add_executable(bb_check tools/bb_check.cpp src/device/sdr_bb60.cpp src/device/live.cpp src/net/zmq_wire.cpp src/net/zmq_pub.cpp src/io/recorder.cpp src/device/sdr_device.cpp
-    src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/dsp/engine.cpp src/io/iq_file.cpp
+    src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/dsp/engine.cpp src/io/iq_file.cpp src/io/bluefile.cpp
     src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
   target_include_directories(bb_check PRIVATE src)
   target_compile_definitions(bb_check PRIVATE WVT_HAVE_BB)
@@ -1190,7 +1196,7 @@ endif()
 # the backend against the simulated card with WVT_SKIQ_SIM
 add_executable(skiq_check tools/skiq_check.cpp src/device/sdr_device.cpp src/device/sdr_sim.cpp
   src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/io/recorder.cpp
-  src/io/iq_file.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
+  src/io/iq_file.cpp src/io/bluefile.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(skiq_check PRIVATE src)
 target_link_libraries(skiq_check PRIVATE imgui_implot Threads::Threads)
 target_compile_options(skiq_check PRIVATE ${WVT_WARNINGS})
@@ -1204,7 +1210,7 @@ endif()
 # ZMQ also the sockets, the publisher, and a zmq device in a live engine
 add_executable(zmq_check tools/zmq_check.cpp src/net/zmq_wire.cpp src/net/zmq_pub.cpp src/net/zmq_format.cpp
   src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp
-  src/common/paths.cpp src/io/iq_file.cpp src/common/json.cpp src/common/log.cpp)
+  src/common/paths.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
 target_include_directories(zmq_check PRIVATE src)
 target_compile_definitions(zmq_check PRIVATE WVT_CONFIG_EXAMPLES="${CMAKE_SOURCE_DIR}/config")
 target_link_libraries(zmq_check PRIVATE Threads::Threads wvt_protobuf)
@@ -1223,7 +1229,7 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
-  session_check measure_check config_check skiq_check zmq_check analysis_check os_check)
+  session_check measure_check config_check skiq_check zmq_check analysis_check os_check blue_check)
 if(NOT WIN32)
   list(APPEND WVT_CHECKS clipboard_check)
 endif()
@@ -1242,6 +1248,9 @@ add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt
 set_tests_properties(session_roundtrip PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
 # The Analysis window (issue #111): --analyze for each kind without a window,
 # and each tab drawn in the window (needs an X server).
+# BLUE files through the command line (issue #133)
+add_test(NAME blue_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/blue_cli
+  -P ${CMAKE_SOURCE_DIR}/tools/blue_cli.cmake)
 add_test(NAME analysis_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_cli
   -DMODE=cli -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
 add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_window
@@ -1285,12 +1294,12 @@ if(WVT_FUZZ)
   # name: sources beyond the target's own .cpp
   set(_fuzz_json src/common/json.cpp)
   set(_fuzz_chain src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/io/recorder.cpp src/device/sdr_device.cpp src/device/sdr_sim.cpp
-    src/device/sdr_siggen.cpp src/io/iq_file.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
-  set(_fuzz_meta src/io/iq_file.cpp src/common/json.cpp src/common/log.cpp)
+    src/device/sdr_siggen.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
+  set(_fuzz_meta src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
   set(_fuzz_parse_si src/common/ui_util.cpp src/common/log.cpp)
   set(_fuzz_config src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp)
   set(_fuzz_zmq_wire src/net/zmq_wire.cpp)
-  set(_fuzz_zmq_format src/net/zmq_format.cpp src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/net/zmq_wire.cpp src/common/paths.cpp src/io/iq_file.cpp src/common/json.cpp
+  set(_fuzz_zmq_format src/net/zmq_format.cpp src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/net/zmq_wire.cpp src/common/paths.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
     src/common/log.cpp)
   foreach(_f json chain meta parse_si config zmq_wire zmq_format)
     add_executable(fuzz_${_f} tools/fuzz/fuzz_${_f}.cpp ${_fuzz_${_f}})
