@@ -959,9 +959,11 @@ wvt gets the sample format, the sample rate and the center frequency from these 
 order:
 
 1. **SigMF** `.sigmf-meta` and `.sigmf-data` files.
-2. **gqrx** file names, for example `gqrx_YYYYMMDD_HHMMSS_<fc>_<rate>_fc.raw`.
-3. Values in the file name, for example `2.4MSps` or `915MHz`.
-4. The file extension, for example `.cu8`, `.cs8`, `.cs16`, `.cf32`, `.cfile` or `.raw`.
+2. **BLUE** files (X-Midas, NeXtMidas, REDHAWK), whatever their extension (refer to
+   [BLUE files](#blue-files)).
+3. **gqrx** file names, for example `gqrx_YYYYMMDD_HHMMSS_<fc>_<rate>_fc.raw`.
+4. Values in the file name, for example `2.4MSps` or `915MHz`.
+5. The file extension, for example `.cu8`, `.cs8`, `.cs16`, `.cf32`, `.cfile` or `.raw`.
 
 From SigMF, wvt reads `core:datatype` from `global`. It reads `core:sample_rate`,
 `core:frequency` and `core:datetime` from `global` or from the first capture. It also reads the
@@ -985,6 +987,27 @@ The command-line options override all the values that wvt finds:
 
 While the file is open, you can change each value in the file row. The **Format** drop-down has
 the sample format, the I/Q swap, the byte order and the header size.
+
+#### BLUE files
+
+wvt recognizes a BLUE file by the `BLUE` at the start of its 512-byte header, so the extension
+(`.tmp`, `.blue`, `.prm` or another one) does not matter. From the header and its keywords, wvt
+reads:
+
+| Value | From |
+|---|---|
+| Sample format and byte order | `format` (`CB` = `ci8`, `CI` = `ci16`, `CL` = `ci32`, `CF` = `cf32`, `CD` = `cf64`) and `data_rep` (`EEEI` little-endian, `IEEE` big-endian) |
+| Header size | `data_start` |
+| Sample rate | 1 / `xdelta` |
+| Center frequency | The first of the keywords `RF_FREQ`, `COL_RF` and `CHAN_RF` |
+| Start time | `timecode` (seconds since 1950), plus the `TC_PREC` keyword |
+
+The samples end at `data_start` + `data_size`, so the extended header that follows them is not
+shown as samples. If `data_size` is 0, the samples go to the extended header or to the end of
+the file.
+
+wvt reads type 1000 files (one dimension) of complex samples. It does not open type 2000
+(framed) files, scalar (real) samples, detached headers or VAX byte order.
 
 #### Large files
 

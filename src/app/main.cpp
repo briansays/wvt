@@ -272,13 +272,13 @@ static int runAudioExport(const std::string& path, const CliOverrides& ov, bool 
     }
     Source src;
     src.file = f;
-    if (g.haveFmt) { src.fp.fmt = g.fmt; src.fp.bigEndian = g.bigEndian; }
+    applyMeta(g, src.fp);
     if (g.haveRate) src.fs = g.rate;
     if (g.haveFc) src.fc = g.fc;
     if (ov.haveFmt) { src.fp.fmt = ov.fmt; src.fp.bigEndian = ov.bigEndian; }
     if (ov.haveRate) src.fs = ov.rate;
     if (ov.haveFc) src.fc = ov.fc;
-    src.fp.headerBytes = ov.header >= 0 ? ov.header : 0;
+    if (ov.header >= 0) src.fp.headerBytes = ov.header;
     src.fp.swapIQ = ov.swapIQ;
     if (!g.haveRate && !ov.haveRate) LOG_WARN("audio", "sample rate unknown, assuming %s (use -r)", fmtSI(src.fs, "S/s", 4).c_str());
     const int64_t n = f->numSamples(src.fp);
@@ -343,13 +343,13 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
     r.kind = kind;
     Source& src = r.reg.src;
     src.file = f;
-    if (g.haveFmt) { src.fp.fmt = g.fmt; src.fp.bigEndian = g.bigEndian; }
+    applyMeta(g, src.fp);
     if (g.haveRate) src.fs = g.rate;
     if (g.haveFc) src.fc = g.fc;
     if (ov.haveFmt) { src.fp.fmt = ov.fmt; src.fp.bigEndian = ov.bigEndian; }
     if (ov.haveRate) src.fs = ov.rate;
     if (ov.haveFc) src.fc = ov.fc;
-    src.fp.headerBytes = ov.header >= 0 ? ov.header : 0;
+    if (ov.header >= 0) src.fp.headerBytes = ov.header;
     src.fp.swapIQ = ov.swapIQ;
     if (!g.haveRate && !ov.haveRate) LOG_WARN("analysis", "sample rate unknown, assuming %s (use -r)", fmtSI(src.fs, "S/s", 4).c_str());
     const int64_t n = f->numSamples(src.fp);
@@ -440,13 +440,13 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
     ExtractConfig c;
     Source& src = c.src;
     src.file = f;
-    if (g.haveFmt) { src.fp.fmt = g.fmt; src.fp.bigEndian = g.bigEndian; }
+    applyMeta(g, src.fp);
     if (g.haveRate) src.fs = g.rate;
     if (g.haveFc) src.fc = g.fc;
     if (ov.haveFmt) { src.fp.fmt = ov.fmt; src.fp.bigEndian = ov.bigEndian; }
     if (ov.haveRate) src.fs = ov.rate;
     if (ov.haveFc) src.fc = ov.fc;
-    src.fp.headerBytes = ov.header >= 0 ? ov.header : 0;
+    if (ov.header >= 0) src.fp.headerBytes = ov.header;
     src.fp.swapIQ = ov.swapIQ;
     if (!g.haveRate && !ov.haveRate) LOG_WARN("extract", "sample rate unknown, assuming %s (use -r)", fmtSI(src.fs, "S/s", 4).c_str());
     const int64_t n = f->numSamples(src.fp);
@@ -1449,9 +1449,9 @@ int main(int argc, char** argv) {
             return 2;
         }
         gp.playPath = g.dataPath;
-        if (g.haveFmt) { gp.playFp.fmt = g.fmt; gp.playFp.bigEndian = g.bigEndian; }
+        applyMeta(g, gp.playFp);
         if (ov.haveFmt) { gp.playFp.fmt = ov.fmt; gp.playFp.bigEndian = ov.bigEndian; }
-        if (ov.header > 0) gp.playFp.headerBytes = ov.header;
+        if (ov.header >= 0) gp.playFp.headerBytes = ov.header;
         gp.playFp.swapIQ = ov.swapIQ;
         gp.playRate = playRate > 0 ? playRate : g.haveRate ? g.rate : 0;
         if (!ov.haveRate && gp.playRate > 0) gp.rate = gp.playRate;

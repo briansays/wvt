@@ -466,10 +466,7 @@ void App::setPlaybackFile(const std::string& path, bool fromViewer) {
     p.playPath = g.dataPath;
     snprintf(sgPlayPath_, sizeof sgPlayPath_, "%s", p.playPath.c_str());
     p.playFp = {};
-    if (g.haveFmt) {
-        p.playFp.fmt = g.fmt;
-        p.playFp.bigEndian = g.bigEndian;
-    }
+    applyMeta(g, p.playFp);
     if (fromViewer) {  // read it the way the viewer does, overrides included
         p.playFp = fp_;
         g.haveRate = g.haveFc = true;

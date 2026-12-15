@@ -50,6 +50,10 @@ public:
     // The file got shorter after open(): the samples past its new end read as zeros.
     bool truncated() const { return truncated_.load(std::memory_order_relaxed); }
 
+    // The byte where the samples end: the file size, or for a BLUE file the
+    // end of its data (the extended header after it is not samples).
+    uint64_t dataEnd() const { return dataEnd_; }
+
     // Reads `count` complex samples starting at sample `start`, normalized to
     // roughly [-1, 1]. Samples outside the file are zero-filled.
     void read(const FormatParams& fp, int64_t start, int64_t count, std::complex<float>* out) const;
@@ -59,11 +63,13 @@ private:
     std::string path_;
     const uint8_t* data_ = nullptr;
     uint64_t size_ = 0;
+    uint64_t dataEnd_ = 0;
     int slot_ = -1;  // in the SIGBUS (Windows: exception) handler's table of mappings
 #ifdef _WIN32
     void* mapping_ = nullptr;  // the mapping handle when slot_ is -1
 #endif
     std::atomic<bool> truncated_{false};
+    void findDataEnd();
     friend struct MapGuard;
 };
 
@@ -87,8 +93,10 @@ struct FileMetaGuess {
     bool haveFc = false;
     double fc = 0;
     double startTime = 0;  // SigMF core:datetime of the first capture (s since 1970, UTC); 0 = unknown
+    int64_t headerBytes = 0;  // bytes before the first sample (a BLUE header)
     std::string source;  // human-readable note of where the guess came from
     std::string badType;  // SigMF core:datatype that wvt cannot read (e.g. "ri16_le"); empty = none
+    std::string unreadable;  // why wvt cannot read the samples (a BLUE file it does not support); empty = none
     // SigMF annotations, by core:sample_start; at most kMaxAnnotations (the
     // rest are counted in annotationsDropped).
     static constexpr size_t kMaxAnnotations = 1'000'000;
@@ -96,6 +104,8 @@ struct FileMetaGuess {
     size_t annotationsDropped = 0;
 };
 FileMetaGuess guessMeta(const std::string& path);
+// Sets the format, byte order and header size that `g` found; the rest of fp stays.
+void applyMeta(const FileMetaGuess& g, FormatParams& fp);
 // False, with a message in `err`, if the file has a SigMF datatype that wvt
 // cannot read (issue #44). Reading it as cf32 would show noise.
 bool metaReadable(const FileMetaGuess& g, std::string& err);

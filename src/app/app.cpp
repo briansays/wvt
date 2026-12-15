@@ -201,7 +201,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
     file_ = f;
     truncWarned_ = false;
     snprintf(pathBuf_, sizeof pathBuf_, "%s", g.dataPath.c_str());
-    if (g.haveFmt) { fp_.fmt = g.fmt; fp_.bigEndian = g.bigEndian; }
+    applyMeta(g, fp_);
     if (g.haveRate) fs_ = g.rate;
     if (g.haveFc) fc_ = g.fc;
     fileStart_ = g.startTime;
@@ -209,7 +209,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
     if (o.haveFmt) { fp_.fmt = o.fmt; fp_.bigEndian = o.bigEndian; }
     if (o.haveRate) fs_ = o.rate;
     if (o.haveFc) fc_ = o.fc;
-    fp_.headerBytes = o.header >= 0 ? o.header : 0;
+    if (o.header >= 0) fp_.headerBytes = o.header;
     if (o.swapIQ) fp_.swapIQ = true;
     metaNote_ = g.source.empty() ? "no metadata found - set format / rate below" : "settings from " + g.source;
     LOG_INFO("app", "opened %s: %s%s, %s at %s, %s (%s)", g.dataPath.c_str(), formatName(fp_.fmt), fp_.bigEndian ? " big-endian" : "",
@@ -629,7 +629,7 @@ void App::drawToolbar() {
         openFile(pathBuf_);
     ImGui::SameLine(0, st.ItemInnerSpacing.x);
     if (ImGui::Button("Open")) openFile(pathBuf_);
-    ImGui::SetItemTooltip("Open the path typed in the File box (Enter also works).\nSigMF .sigmf-meta/.sigmf-data, gqrx names and common extensions are auto-detected.");
+    ImGui::SetItemTooltip("Open the path typed in the File box (Enter also works).\nSigMF .sigmf-meta/.sigmf-data, BLUE files, gqrx names and common extensions are auto-detected.");
     ImGui::SameLine(0, st.ItemInnerSpacing.x);
     if (filedlg::button("Browse...##file", "Choose a recording or a session file in a file browser")) browseOpenFile();
 
