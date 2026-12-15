@@ -358,7 +358,7 @@ void IqFile::findDataEnd() {
     if (size_ < blue::kHeaderBytes || memcmp(data_, "BLUE", 4) != 0) return;
     blue::Header h;
     std::string err;
-    if (!blue::parseHeader(data_, size_, h, err) || h.detached || h.type / 1000 != 1) return;
+    if (!blue::parseHeader(data_, size_, h, err) || h.detached || (h.type / 1000 != 1 && !h.framed())) return;
     dataEnd_ = blue::dataEnd(h, size_);
     if (dataEnd_ < size_)
         LOG_DEBUG("file", "%s: BLUE samples end at byte %llu of %llu", path_.c_str(), (unsigned long long)dataEnd_,
@@ -574,17 +574,37 @@ static void readBlue(const blue::Header& h, FileMetaGuess& g) {
     const std::string code(h.format, 2);
     if (h.detached) {
         g.unreadable = "detached BLUE header (the samples are in another file)";
-    } else if (h.type / 1000 != 1) {
-        g.unreadable = "BLUE type " + std::to_string(h.type) + " is not supported (wvt reads type 1000)";
+    } else if (h.type / 1000 != 1 && !h.framed()) {
+        g.unreadable = "BLUE type " + std::to_string(h.type) + " is not supported (wvt reads types 1000 and 2000)";
+    } else if (h.framed() && h.xunits != blue::kUnitsNone && h.xunits != blue::kUnitsTime) {
+        g.unreadable = "BLUE type " + std::to_string(h.type) + " frames along " +
+                       (h.xunits == blue::kUnitsHz ? std::string("frequency (spectra)") : "units " + std::to_string(h.xunits)) +
+                       ", not time: they are not IQ samples";
+    } else if (h.framed() && h.subsize <= 0) {
+        g.unreadable = "BLUE type " + std::to_string(h.type) + " without a frame size (subsize " + std::to_string(h.subsize) + ")";
     } else if (blue::sampleFormat(h.format, g.fmt)) {
         g.haveFmt = true;
         g.bigEndian = h.dataBigEndian;
     } else {
         g.unreadable = "BLUE format '" + code + "' is not supported (wvt reads complex CB, CI, CL, CF and CD)";
     }
-    if ((h.xunits == 0 || h.xunits == 1) && std::isfinite(h.xdelta) && h.xdelta > 0) {
+    if ((h.xunits == blue::kUnitsNone || h.xunits == blue::kUnitsTime) && std::isfinite(h.xdelta) && h.xdelta > 0) {
         g.rate = 1 / h.xdelta;
         g.haveRate = true;
+    }
+    // Type 2000 of time samples: the frames are read one after the other, as
+    // one stream. That is exact when each frame starts where the last ended.
+    if (g.unreadable.empty() && h.framed()) {
+        g.source = "BLUE header (type " + std::to_string(h.type) + ", " + std::to_string(h.subsize) + "-sample frames)";
+        const double span = h.subsize * h.xdelta;  // time the samples of one frame cover
+        if (g.haveRate && h.yunits == blue::kUnitsTime && std::isfinite(h.ydelta) && h.ydelta > 0 &&
+            std::fabs(h.ydelta - span) > 1e-6 * span) {
+            char note[160];
+            snprintf(note, sizeof note, "frames start every %.6g s but hold %.6g s of samples: the %s not shown", h.ydelta,
+                     span, h.ydelta > span ? "gaps between them are" : "overlaps are");
+            g.source += std::string(": ") + note;
+            LOG_WARN("file", "BLUE type %d: %s", (int)h.type, note);
+        }
     }
     for (const char* tag : {"RF_FREQ", "COL_RF", "CHAN_RF"}) {
         double v;

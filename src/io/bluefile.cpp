@@ -18,6 +18,7 @@ enum : size_t {
     kVersion = 0, kHeadRep = 4, kDataRep = 8, kDetached = 12, kExtStart = 24, kExtSize = 28,
     kDataStart = 32, kDataSize = 40, kType = 48, kFormat = 52, kTimecode = 56,
     kKeyLength = 160, kKeywords = 164, kKeywordsMax = 92, kXstart = 256, kXdelta = 264, kXunits = 272,
+    kSubsize = 276, kYstart = 280, kYdelta = 288, kYunits = 296,
 };
 
 bool hostBigEndian() {
@@ -133,6 +134,12 @@ bool parseHeader(const uint8_t* p, size_t n, Header& h, std::string& err) {
     h.xstart = get<double>(p + kXstart, be);
     h.xdelta = get<double>(p + kXdelta, be);
     h.xunits = get<int32_t>(p + kXunits, be);
+    if (h.framed()) {
+        h.subsize = get<int32_t>(p + kSubsize, be);
+        h.ystart = get<double>(p + kYstart, be);
+        h.ydelta = get<double>(p + kYdelta, be);
+        h.yunits = get<int32_t>(p + kYunits, be);
+    }
     if (!std::isfinite(h.dataStart) || h.dataStart < 0 || h.dataStart > 1e18 || !std::isfinite(h.dataSize) ||
         h.dataSize < 0 || h.dataSize > 1e18) {
         err = "BLUE header: bad data_start or data_size";
@@ -245,6 +252,12 @@ std::vector<uint8_t> serializeHeader(const Header& h) {
     put<double>(b, kXstart, h.xstart);
     put<double>(b, kXdelta, h.xdelta);
     put<int32_t>(b, kXunits, h.xunits);
+    if (h.framed()) {
+        put<int32_t>(b, kSubsize, h.subsize);
+        put<double>(b, kYstart, h.ystart);
+        put<double>(b, kYdelta, h.ydelta);
+        put<int32_t>(b, kYunits, h.yunits);
+    }
     return b;
 }
 

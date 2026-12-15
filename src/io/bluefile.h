@@ -1,8 +1,9 @@
 #pragma once
 // BLUE files (X-Midas, NeXtMidas, REDHAWK; issue #133): a 512-byte header
 // control block (HCB), the samples, and an optional extended header of typed
-// keywords, usually after the samples. wvt reads type 1000 files (one
-// dimension) of complex samples, and writes them.
+// keywords, usually after the samples. wvt reads complex samples from type
+// 1000 files (one dimension) and from type 2000 files whose frames hold time
+// samples (a stream cut into frames of `subsize` samples), and writes them.
 //
 // Header fields used here (byte offset, type; numbers in the header's byte
 // order, head_rep):
@@ -10,7 +11,9 @@
 //   12 detached i32      24 ext_start i32 (512-byte blocks)  28 ext_size i32 (bytes)
 //   32 data_start f64    40 data_size f64 (bytes)   48 type i32   52 format char[2]
 //   56 timecode f64 (s since 1950-01-01 UTC)   160 keylength i32   164 keywords char[92]
-//  256 adjunct; type 1000: xstart f64, 264 xdelta f64, 272 xunits i32 (1 = seconds)
+//  256 adjunct: xstart f64, 264 xdelta f64, 272 xunits i32 (1 = seconds, 3 = Hz);
+//      type 2000 also: 276 subsize i32 (elements per frame), 280 ystart f64,
+//      288 ydelta f64 (frame to frame), 296 yunits i32
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -23,6 +26,7 @@ namespace blue {
 constexpr size_t kHeaderBytes = 512;
 constexpr double kEpoch1950 = -631152000.0;  // 1950-01-01 00:00 UTC in s since 1970
 constexpr size_t kMaxExtBytes = 16 << 20;    // larger extended headers are not read
+constexpr int32_t kUnitsNone = 0, kUnitsTime = 1, kUnitsHz = 3;  // xunits / yunits
 
 // A keyword of the extended header, or of the header's own keyword field.
 struct Keyword {
@@ -45,7 +49,13 @@ struct Header {
     char format[2] = {'C', 'F'};
     double timecode = 0;  // s since 1950-01-01 UTC; 0 = unknown
     double xstart = 0, xdelta = 0;
-    int32_t xunits = 1;
+    int32_t xunits = kUnitsTime;
+    // Type 2000 only (also written for it)
+    int32_t subsize = 0;
+    double ystart = 0, ydelta = 0;
+    int32_t yunits = kUnitsTime;
+
+    bool framed() const { return type / 1000 == 2; }
     std::vector<Keyword> mainKeywords;  // "TAG=value" pairs from the header's 92-byte field
     std::vector<Keyword> keywords;      // the extended header
 

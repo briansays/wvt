@@ -64,6 +64,16 @@ Bytes hcb(bool be, const char* format, double dataSize, int32_t type = 1000, dou
     return h;
 }
 
+// Type 2000: frames of `subsize` samples, `ydelta` seconds apart (xdelta 1 us).
+Bytes framedHcb(bool be, const char* format, double dataSize, int32_t subsize, double ydelta) {
+    Bytes h = hcb(be, format, dataSize, 2000);
+    h.set<int32_t>(276, subsize);
+    h.set<double>(280, 0);
+    h.set<double>(288, ydelta);
+    h.set<int32_t>(296, 1);
+    return h;
+}
+
 // One extended header keyword record (lkey, lext, ltag, type, value, tag, padding).
 void keyword(Bytes& out, const std::string& tag, char type, const std::vector<uint8_t>& value) {
     size_t lkey = 8 + value.size() + tag.size();
@@ -120,6 +130,21 @@ void testSerialize() {
     want.text(164, std::string("IO=wvt\0", 7));
     check(b.size() == 512, "the header is 512 bytes");
     check(b == want.b, "every field at its X-Midas offset (version, reps, data_start/size, type, format, timecode, keywords, xdelta, xunits)");
+
+    {
+        blue::Header f2;
+        f2.type = 2000;
+        f2.xdelta = 1e-6;
+        f2.subsize = 256;
+        f2.ydelta = 256e-6;
+        Bytes want2 = framedHcb(false, "CF", 0, 256, 256e-6);
+        check(blue::serializeHeader(f2) == want2.b, "type 2000: subsize, ystart, ydelta, yunits at 276-296");
+        blue::Header back2;
+        std::string e2;
+        check(blue::parseHeader(want2.b.data(), 512, back2, e2) && back2.framed() && back2.subsize == 256 &&
+                  back2.ydelta == 256e-6 && back2.yunits == 1,
+              "type 2000 fields read back");
+    }
 
     blue::Header back;
     std::string err;
@@ -247,6 +272,45 @@ void testRead(const std::string& dir) {
         check(f && f->numSamples(raw) == 10, "the limit holds with read settings set by hand");
     }
 
+    // Type 2000 of time samples: frames read one after the other.
+    {
+        const int sub = 100, frames = 5;
+        Bytes file = framedHcb(false, "CI", sub * frames * 4.0, sub, sub * 1e-6);
+        for (int i = 0; i < sub * frames; ++i) {
+            file.add<int16_t>((int16_t)i);
+            file.add<int16_t>(0);
+        }
+        Bytes ext;
+        keyword(ext, "RF_FREQ", 'D', num<double>(1e9, false));
+        attachExt(file, ext);
+        const std::string path = dir + "/framed.tmp";
+        writeFile(path, file.b);
+        const FileMetaGuess g = guessMeta(path);
+        std::string e;
+        auto f = IqFile::open(path, err);
+        FormatParams fp;
+        applyMeta(g, fp);
+        check(metaReadable(g, e) && g.fmt == SampleFormat::CI16 && g.rate == 1e6 && g.fc == 1e9, "type 2000 of time samples: readable");
+        check(g.source == "BLUE header (type 2000, 100-sample frames)", "the note names the frames: " + g.source);
+        check(f && f->numSamples(fp) == sub * frames, "all frames, as one stream, without the extended header");
+        if (f) {
+            std::complex<float> s;
+            f->read(fp, 250, 1, &s);
+            check(std::fabs(s.real() - 250 / 32768.f) < 1e-7f, "sample 250 is in frame 3, in order");
+        }
+    }
+    for (const double ydelta : {150e-6, 50e-6}) {
+        Bytes file = framedHcb(false, "CF", 800, 100, ydelta);
+        file.b.resize(512 + 800, 0);
+        const std::string path = dir + "/framed_gaps.tmp";
+        writeFile(path, file.b);
+        const FileMetaGuess g = guessMeta(path);
+        std::string e;
+        const char* word = ydelta > 100e-6 ? "gaps" : "overlaps";
+        check(metaReadable(g, e) && g.source.find(word) != std::string::npos,
+              std::string("frames with ") + word + ": read, and the note says so: " + g.source);
+    }
+
     // The frequency in the header's own keyword field.
     {
         Bytes file = hcb(false, "CF", 16);
@@ -270,7 +334,13 @@ void testRead(const std::string& dir) {
         const bool ok = !metaReadable(g, e) && e.find(needle) != std::string::npos;
         check(ok, std::string(what) + ": " + e);
     };
-    refused("type 2000", hcb(false, "CF", 64, 2000), "type 2000");
+    refused("type 3000", hcb(false, "CF", 64, 3000), "type 3000");
+    {
+        Bytes s = framedHcb(false, "CF", 64, 8, 8e-6);
+        s.set<int32_t>(272, 3);  // xunits Hz: each frame is a spectrum
+        refused("type 2000 of spectra", s, "frequency (spectra)");
+    }
+    refused("type 2000 without a frame size", framedHcb(false, "CF", 64, 0, 0), "subsize 0");
     refused("scalar data", hcb(false, "SF", 64), "format 'SF'");
     {
         Bytes d = hcb(false, "CF", 64);

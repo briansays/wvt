@@ -1006,8 +1006,18 @@ The samples end at `data_start` + `data_size`, so the extended header that follo
 shown as samples. If `data_size` is 0, the samples go to the extended header or to the end of
 the file.
 
-wvt reads type 1000 files (one dimension) of complex samples. It does not open type 2000
-(framed) files, scalar (real) samples, detached headers or VAX byte order.
+wvt reads complex samples from these BLUE types:
+
+- **Type 1000** (one dimension): one stream of samples.
+- **Type 2000** (frames) whose frames hold time samples (`xunits` 1 = seconds, or 0): wvt reads
+  the frames of `subsize` samples one after the other, as one stream. If the frames do not
+  follow each other exactly (`ydelta` is not `subsize` × `xdelta`), wvt still reads them and
+  warns: the plots do not show the gaps or overlaps between frames. The **settings from** note
+  shows the frame size and this warning.
+
+wvt does not open type 2000 files whose frames run along frequency (spectra), other types,
+scalar (real) samples, detached headers or VAX byte order. Give `-f` (and `-H`) to read such a
+file as raw samples anyway.
 
 #### Large files
 
