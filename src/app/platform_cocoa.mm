@@ -35,7 +35,15 @@
 #include "common/log.h"
 #include "imgui_impl_opengl2.h"
 
+// assets/wvt-icon.png (CMakeLists.txt): the Dock icon outside wvt.app.
+extern const unsigned char g_embedded_icon_png[];
+extern const size_t g_embedded_icon_png_size;
+
 namespace {
+
+// The files from Finder and the Dock. They can come before the window exists
+// (during finishLaunching), so they are not in Impl.
+std::vector<std::string> g_openRequests;
 
 ImGuiKey mapKey(unsigned short k) {
     switch (k) {
@@ -161,8 +169,9 @@ NSEventModifierFlags flagOfKey(unsigned short k) {
 @property(nonatomic, assign) NativeWindow::Impl* impl;
 @end
 
-// The window delegate and the menu target: close, focus, size and scale.
-@interface WvtWindowDelegate : NSObject <NSWindowDelegate>
+// The window delegate, the application delegate and the menu target: close,
+// quit, focus, size and scale, and the files from Finder.
+@interface WvtWindowDelegate : NSObject <NSWindowDelegate, NSApplicationDelegate>
 @property(nonatomic, assign) NativeWindow::Impl* impl;
 - (void)requestQuit:(id)sender;
 @end
@@ -361,7 +370,22 @@ struct NativeWindow::Impl {
     self.impl->closeRequested = true;  // main.cpp then quits, as for the X11 close button
     return NO;
 }
-- (void)requestQuit:(id)sender { self.impl->closeRequested = true; }
+- (void)requestQuit:(id)sender {
+    if (self.impl) self.impl->closeRequested = true;
+}
+// Quit from the Dock menu, or a logout: wvt stops through its own loop, as for
+// the close button, so it ends a recording and writes its files.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
+    if (!self.impl) return NSTerminateNow;
+    self.impl->closeRequested = true;
+    return NSTerminateCancel;
+}
+// Finder's Open With, a double-click on a file type of Info.plist, or a drop on
+// the Dock icon. wvt opens the last one (one file view).
+- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {
+    for (NSURL* u in urls)
+        if ([u isFileURL] && [u fileSystemRepresentation]) g_openRequests.emplace_back([u fileSystemRepresentation]);
+}
 - (void)windowDidResize:(NSNotification*)n { self.impl->updateSize(); }
 - (void)windowDidChangeBackingProperties:(NSNotification*)n { self.impl->updateSize(); }
 - (void)windowDidBecomeKey:(NSNotification*)n { ImGui::GetIO().AddFocusEvent(true); }
@@ -403,7 +427,7 @@ NativeWindow::~NativeWindow() {
         [d->glc clearDrawable];
     }
     d->view.impl = nullptr;
-    d->delegate.impl = nullptr;
+    d->delegate.impl = nullptr;  // a Quit after this ends the process (NSTerminateNow)
     [d->window setDelegate:nil];
     [d->window close];
 }
@@ -426,6 +450,12 @@ bool NativeWindow::create(const char* title, int w, int h, bool forceSoftware, s
         }
         if (!d->delegate) d->delegate = [[WvtWindowDelegate alloc] init];
         d->delegate.impl = d.get();
+        [NSApp setDelegate:d->delegate];
+        // Outside wvt.app (build/wvt), macOS has no icon file: use the embedded one.
+        if (![[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]) {
+            NSData* png = [NSData dataWithBytes:g_embedded_icon_png length:g_embedded_icon_png_size];
+            if (NSImage* icon = [[NSImage alloc] initWithData:png]) [NSApp setApplicationIconImage:icon];
+        }
         [NSApp finishLaunching];
 
         NSScreen* screen = [NSScreen mainScreen];
@@ -638,6 +668,14 @@ bool NativeWindow::usingGL() const { return d->gl; }
 const char* NativeWindow::rendererName() const { return d->gl ? "NSOpenGL" : "software"; }
 int NativeWindow::width() const { return d->w; }
 int NativeWindow::height() const { return d->h; }
+
+std::vector<std::string> NativeWindow::takeOpenRequests() {
+    std::vector<std::string> out;
+    out.swap(g_openRequests);
+    // One file view: only the last file matters.
+    if (out.size() > 1) out.erase(out.begin(), out.end() - 1);
+    return out;
+}
 
 void NativeWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
     w = d->w;

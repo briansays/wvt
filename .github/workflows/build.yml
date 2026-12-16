@@ -84,6 +84,31 @@ jobs:
           ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --audio nfm --audio-out /tmp/t.wav --segment 0.5:1.5
           ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/t.ppm
           if otool -L build/wvt | grep -i x11; then echo "wvt links X11"; exit 1; fi
+      - name: The app package (.dmg) starts by itself
+        # wvt.app with its Homebrew libraries in Contents/Frameworks, signed ad-hoc
+        # (issue #135). Homebrew is moved away, so a library that is not in the app
+        # makes the start fail.
+        run: |
+          cd build && cpack --config CPackConfig.cmake && cd ..
+          dmg=$(ls build/wvt-*-macos-*.dmg)
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/wvt-dmg "$dmg"
+          test -L /tmp/wvt-dmg/Applications
+          codesign --verify --deep --strict /tmp/wvt-dmg/wvt.app
+          mkdir /tmp/empty && cp -R /tmp/wvt-dmg/wvt.app /tmp/empty/
+          hdiutil detach /tmp/wvt-dmg
+          sudo mv /opt/homebrew /opt/homebrew.away
+          app=/tmp/empty/wvt.app/Contents/MacOS
+          $app/wvt --help > /dev/null
+          $app/wvt --list-devices
+          $app/iqgen /tmp/a.sigmf-data --fmt ci16
+          $app/wvt /tmp/a.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/a.ppm
+          sudo mv /opt/homebrew.away /opt/homebrew
+      - name: Keep the app package
+        uses: actions/upload-artifact@v4
+        with:
+          name: wvt-macos-arm64
+          path: build/wvt-*-macos-*.dmg
+          if-no-files-found: error
 
   macos-xquartz:
     # The X11 build for macOS (WVT_MACOS_WINDOW=x11) still compiles. It stays

@@ -440,6 +440,82 @@ it, delete the folder.
 To keep the configuration with the program (a portable installation), make a `config\` folder next
 to `wvt.exe`. wvt then uses this folder and not `%APPDATA%\wvt\`.
 
+### macOS
+
+wvt on macOS is a usual Mac app, `wvt.app`, with a native window. It does not need XQuartz.
+
+#### Install the app
+
+1. Open `wvt-<version>-macos-arm64.dmg`.
+2. Drag `wvt.app` to the **Applications** folder.
+3. Start wvt from **Applications**, Launchpad or Spotlight.
+
+The app has the libraries for the RTL-SDR, the USRP, the network stream and Protobuf in it. It does
+not need Homebrew. It does not have the BB60 or Sidekiq backends. To use them, build wvt from the
+source with the vendor SDK.
+
+The CI and the local builds sign the app ad hoc: they do not have an Apple Developer ID. The first
+time that you start a downloaded copy, macOS says that it cannot check the developer. To start it,
+Control-click `wvt.app` in Finder and select **Open**, then **Open** again. Or remove the quarantine
+mark in the Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/wvt.app
+```
+
+#### Open files from Finder
+
+Control-click a recording, then select **Open With → wvt**. wvt opens SigMF files, raw IQ files
+(for example `.cf32`, `.cs16`, `.cu8`), BLUE files and file sessions (`.wvtsession.json`). You can
+also drop a file on the wvt icon in the Dock. wvt is not the default program for these types.
+
+#### Use wvt from the Terminal
+
+The program in the app accepts all the options of this manual, for example `--no-gui`, `--analyze`
+and `--headless`. Make a link to it in a folder of your `PATH`:
+
+```sh
+sudo ln -s /Applications/wvt.app/Contents/MacOS/wvt /usr/local/bin/wvt
+sudo ln -s /Applications/wvt.app/Contents/MacOS/iqgen /usr/local/bin/iqgen
+```
+
+#### Settings and files
+
+| Item | Folder |
+|---|---|
+| Configuration (`wvt.conf`, `zmq_*.ini`) | `~/.config/wvt` |
+| Example configuration files | `/Applications/wvt.app/Contents/Resources/examples` |
+| This manual, the license and the third-party notices | `/Applications/wvt.app/Contents/Resources` |
+
+#### USRP FPGA images
+
+The app does not have the UHD FPGA and firmware images. A USB USRP (B200, B205mini, B210) needs
+them. When `UHD_IMAGES_DIR` is not set, wvt uses the first one of these folders that exists:
+
+1. `~/Library/Application Support/wvt/uhd_images`
+2. `/opt/homebrew/share/uhd/images` (Homebrew `uhd`, after `uhd_images_downloader`)
+3. `/usr/local/share/uhd/images`
+
+An app that you start from Finder or the Dock does not get the variables of your shell. To put the
+images in the first folder:
+
+```sh
+uhd_images_downloader -t b2xx -i ~/Library/Application\ Support/wvt/uhd_images
+```
+
+#### Make the package
+
+On macOS, the build makes `wvt.app` when you install it, and CPack makes the `.dmg` file:
+
+```sh
+cmake --install build --prefix /Applications       # wvt.app in /Applications
+cd build && cpack --config CPackConfig.cmake       # build/wvt-<version>-macos-arm64.dmg
+```
+
+The install step copies the libraries that are not part of macOS into
+`wvt.app/Contents/Frameworks`, changes the programs to find them there, and signs the app. Refer to
+[WVT_CODESIGN_IDENTITY](#wvt_codesign_identity) and [WVT_VERSION](#wvt_version).
+
 ### Build reference
 
 This chapter gives all the CMake settings of wvt, what each setting enables or disables, and the
@@ -569,6 +645,17 @@ macOS only. Selects the window of wvt:
   the pixels of the display.
 - `x11`: an X11 client of XQuartz (`src/app/platform_x11.cpp`), as in the earlier versions. It
   needs XQuartz at build time and at run time. This build stays for one release, for comparison.
+
+##### WVT_CODESIGN_IDENTITY
+
+macOS only. The `codesign` identity of `wvt.app`. The default, `-`, signs ad hoc. Apple silicon
+does not start a program that has no signature. A `Developer ID Application: ...` identity also
+turns on the hardened runtime, which notarization needs. Notarization is not part of the build.
+
+##### WVT_VERSION
+
+The version of the packages: the `.dmg` file name and the version in `wvt.app`. Empty (the
+default): the last git tag without the `v` (`v1.1` gives `1.1`), else `1.0.0`.
 
 ##### X11_ROOT
 

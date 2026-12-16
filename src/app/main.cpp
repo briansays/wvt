@@ -561,8 +561,32 @@ static int runAudioLive(const StreamConfig& dev, const AudioParams& ap, const st
     return as.wavError.empty() && devErr.empty() ? 0 : 1;
 }
 
+#ifdef __APPLE__
+// wvt.app has its own copy of libuhd (CMakeLists.txt, "The macOS app"), so UHD
+// does not find the FPGA images in the Homebrew folder by itself, and an app
+// that Finder or the Dock starts gets no variables from the shell. Without
+// UHD_IMAGES_DIR, use the first usual folder that exists (issue #135).
+static void defaultUhdImagesDir() {
+    if (const char* e = envVar("UHD_IMAGES_DIR"); e && *e) return;
+    const char* home = envVar("HOME");
+    const std::string candidates[] = {
+        home ? std::string(home) + "/Library/Application Support/wvt/uhd_images" : std::string(),
+        "/opt/homebrew/share/uhd/images",
+        "/usr/local/share/uhd/images",
+    };
+    for (const std::string& d : candidates)
+        if (!d.empty() && isDirectory(d)) {
+            os::setEnv("UHD_IMAGES_DIR", d);
+            return;
+        }
+}
+#endif
+
 int main(int argc, char** argv) {
     os::initConsole();
+#ifdef __APPLE__
+    defaultUhdImagesDir();
+#endif
     CliOverrides ov;
     std::string path, shotPath, sessionOut;
     std::string analyzeOut, analyzeOpts;
@@ -1756,6 +1780,12 @@ int main(int argc, char** argv) {
                           !shotPath.empty() || !sessionOut.empty();
             if (!win.pumpEvents(active ? 1.0 / 60.0 : 0.5) || app.quitRequested()) break;
             filedlg::pump();  // macOS: the Cocoa events a file dialog leaves queued
+            // macOS: a file from Finder (Open With) or dropped on the Dock icon.
+            for (const std::string& p : win.takeOpenRequests()) {
+                LOG_INFO("main", "opening %s (from Finder)", p.c_str());
+                app.openFile(p);
+                lastActivity = now;
+            }
             // Any input (or worker wake-up) keeps the loop running at frame rate for a moment.
             if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || io.MouseWheel != 0 || ImGui::IsAnyItemActive() ||
                 io.InputQueueCharacters.Size > 0 || ImGui::IsAnyMouseDown())

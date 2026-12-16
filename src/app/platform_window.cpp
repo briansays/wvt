@@ -37,6 +37,9 @@ bool PlatformWindow::headless() const { return headless_; }
 void PlatformWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) { b_->readFrame(w, h, rgb); }
 int PlatformWindow::width() const { return b_ ? b_->width() : 0; }
 int PlatformWindow::height() const { return b_ ? b_->height() : 0; }
+std::vector<std::string> PlatformWindow::takeOpenRequests() {
+    return b_ ? b_->takeOpenRequests() : std::vector<std::string>{};
+}
 
 bool PlatformWindow::screenshot(const std::string& path) {
     int w, h;

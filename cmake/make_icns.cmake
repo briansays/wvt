@@ -1,0 +1,22 @@
+# Makes the macOS icon file (wvt.icns) from one large PNG, with the macOS
+# tools sips and iconutil: -DIN=<png, 1024 px> -DOUT=<icns> -DTMP=<scratch folder>
+set(set_dir ${TMP}/wvt.iconset)
+file(REMOVE_RECURSE ${set_dir})
+file(MAKE_DIRECTORY ${set_dir})
+foreach(size 16 32 128 256 512)
+  math(EXPR size2 "${size} * 2")
+  foreach(pair "${size};icon_${size}x${size}.png" "${size2};icon_${size}x${size}@2x.png")
+    list(GET pair 0 px)
+    list(GET pair 1 name)
+    execute_process(COMMAND sips -z ${px} ${px} ${IN} --out ${set_dir}/${name}
+                    RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
+    if(rc)
+      message(FATAL_ERROR "sips failed for ${name}: ${err}")
+    endif()
+  endforeach()
+endforeach()
+execute_process(COMMAND iconutil -c icns ${set_dir} -o ${OUT} RESULT_VARIABLE rc ERROR_VARIABLE err)
+if(rc)
+  message(FATAL_ERROR "iconutil failed: ${err}")
+endif()
+file(REMOVE_RECURSE ${set_dir})
