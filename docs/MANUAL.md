@@ -1,7 +1,8 @@
 # wvt User Manual
 
 wvt is a desktop tool for raw IQ recordings from software-defined radios (SDRs). It runs on Linux
-and macOS (X11) and on Windows (refer to [Windows](#windows)).
+(X11), on macOS as a native app (refer to [macOS](#macos)) and on Windows (refer to
+[Windows](#windows)).
 
 - The left side of the window shows a spectrum and a waterfall.
 - The right side shows I/Q, AM, FM and PM plots. These plots share one time axis.
@@ -40,7 +41,8 @@ This manual has four parts:
 
 - A C++20 compiler.
 - CMake 3.16 or later. A CUDA build needs CMake 3.18 or later.
-- The X11 and OpenGL headers and libraries. On Windows, refer to [Build on Windows](#build-on-windows).
+- On Linux, the X11 and OpenGL headers and libraries. macOS has the Cocoa and OpenGL frameworks.
+  On Windows, refer to [Build on Windows](#build-on-windows).
 - libprotobuf, with the headers of its `.proto` parser. Refer to
   [WVT_WITH_PROTOBUF](#wvt_with_protobuf) to build without it.
 
@@ -223,9 +225,11 @@ To pan, drag a plot. To zoom, turn the mouse wheel. For all the controls, refer 
 
 #### Remote and virtual displays
 
-wvt uses GLX and OpenGL when the X server supports them. If not, wvt uses its built-in software
-renderer. Thus wvt also works over `ssh -X`, in Xvfb, and in VNC sessions without GL. To use the
-software renderer always, start wvt with `--software`.
+On Linux, wvt uses GLX and OpenGL when the X server supports them. If not, wvt uses its built-in
+software renderer. Thus wvt also works over `ssh -X`, in Xvfb, and in VNC sessions without GL. On
+macOS, wvt uses OpenGL in its Cocoa window, and the software renderer if OpenGL is not available.
+To use the software renderer always, start wvt with `--software`. The status bar shows the
+renderer: `GLX`, `NSOpenGL`, `WGL`, `software` or `headless`.
 
 #### No display (`--headless`)
 
@@ -415,7 +419,7 @@ Run `wvt.exe --list-devices` to see the devices that wvt finds.
 
 | Item | Linux and macOS | Windows |
 |---|---|---|
-| Window | X11 with GLX, or the software renderer | A Win32 window with WGL (OpenGL), or the software renderer |
+| Window | Linux: X11 with GLX. macOS: a Cocoa window with NSOpenGL. Or the software renderer | A Win32 window with WGL (OpenGL), or the software renderer |
 | Config folder (last item) | `~/.config/wvt/` | `%APPDATA%\wvt\` |
 | Log folder (last items) | `$TMPDIR`, then `/tmp` | `%TEMP%` |
 | Path separator | `/` | `\` or `/`. wvt accepts the two |
@@ -590,7 +594,10 @@ scripts/build.sh -- -DCMAKE_CUDA_ARCHITECTURES=89  # extra CMake arguments
 | Option | Values | Default | Platform |
 |---|---|---|---|
 | [`CMAKE_BUILD_TYPE`](#cmake_build_type) | `Release`, `Debug`, `RelWithDebInfo`, `MinSizeRel` | `Release` | All |
-| [`X11_ROOT`](#x11_root) | A folder | `/opt/X11` | macOS |
+| [`WVT_MACOS_WINDOW`](#wvt_macos_window) | `cocoa`, `x11` | `cocoa` | macOS |
+| [`X11_ROOT`](#x11_root) | A folder | `/opt/X11` | macOS, `WVT_MACOS_WINDOW=x11` |
+| [`WVT_CODESIGN_IDENTITY`](#wvt_codesign_identity) | `-` or a codesign identity | `-` (ad hoc) | macOS |
+| [`WVT_VERSION`](#wvt_version) | A version | Empty (the last git tag) | All |
 | [`WVT_WITH_RTLSDR`](#wvt_with_rtlsdr) | `AUTO`, `ON`, `OFF` | `AUTO` | All |
 | [`WVT_WITH_UHD`](#wvt_with_uhd) | `AUTO`, `ON`, `OFF` | `AUTO` | All |
 | [`WVT_WITH_BB`](#wvt_with_bb) | `AUTO`, `ON`, `OFF` | `AUTO` | Linux, macOS ARM |
@@ -992,7 +999,7 @@ cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 | `config_check` | Self-check for the configuration file parser |
 | `measure_check` | Self-check for the point measurements |
 | `analysis_check` | Self-check for the tools of the Analysis window |
-| `clipboard_check` | Self-check for the system clipboard. It needs an X server. Without one, CTest skips it |
+| `clipboard_check` | Self-check for the X11 clipboard. It needs an X server. Without one, CTest skips it. Not built on Windows or with the macOS Cocoa window |
 | `device_check` | Self-check for the device list and the sample rate rules |
 | `bb_check` | Self-check for the BB60 backend, with the simulated device. Only with `WVT_BB_SIM=ON` |
 | `skiq_check` | Self-check for the Sidekiq logic. With `WVT_SKIQ_SIM=ON`, also for the backend with the simulated card |
@@ -3496,7 +3503,8 @@ The chapter of each function has the full table of its options:
 | `WVT_TX_MAX_GAIN` | The maximum TX gain, as `--tx-max-gain` |
 | `WVT_TX_ALLOW` | The bands where wvt can transmit, as `--tx-allow` |
 | `WVT_GPU_FORCE_FAIL` | Set to `1` to make each GPU call fail. For tests of the CPU fallback |
-| `DISPLAY` | The X server |
+| `DISPLAY` | The X server (Linux, and the macOS build with `WVT_MACOS_WINDOW=x11`). The macOS app does not use it |
+| `UHD_IMAGES_DIR` | The UHD FPGA and firmware images. Refer to [USRP FPGA images](#usrp-fpga-images) for the macOS app |
 
 ## Part 4: In the weeds
 
