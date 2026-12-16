@@ -232,6 +232,10 @@ void HelpMarker(const char* text) {
 }
 
 void SetupStyle(float scale) {
+    // From the default sizes each time: ScaleAllSizes() multiplies the sizes
+    // that are there, and main.cpp calls this again when the display scale
+    // changes (macOS: a Retina display and an external display).
+    ImGui::GetStyle() = ImGuiStyle();
     ImGui::StyleColorsDark();
     ImGuiStyle& s = ImGui::GetStyle();
     s.WindowRounding = 0;

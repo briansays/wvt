@@ -25,6 +25,7 @@
 #include "io/sigmf_annotate.h"
 #include "gpu/gpu.h"
 #include "imgui.h"
+#include "imgui_internal.h"  // scaleImGuiWindows
 #include "implot.h"
 #include "common/log.h"
 #include "common/os.h"
@@ -559,6 +560,17 @@ static int runAudioLive(const StreamConfig& dev, const AudioParams& ap, const st
     if (!as.wavError.empty()) LOG_ERROR("audio", "WAV error: %s", as.wavError.c_str());
     if (!devErr.empty()) LOG_ERROR("audio", "device error: %s", devErr.c_str());
     return as.wavError.empty() && devErr.empty() ? 0 : 1;
+}
+
+// After a UI scale change: the windows of ImGui (analysis, audio, export ...)
+// keep their position and size in pixels; scale them with the UI. The tables
+// rescale their columns by themselves (ImGuiTable::RefScale).
+static void scaleImGuiWindows(float r) {
+    for (ImGuiWindow* w : GImGui->Windows) {
+        w->Pos = ImVec2(w->Pos.x * r, w->Pos.y * r);
+        w->Size = ImVec2(w->Size.x * r, w->Size.y * r);
+        w->SizeFull = ImVec2(w->SizeFull.x * r, w->SizeFull.y * r);
+    }
 }
 
 #ifdef __APPLE__
@@ -1320,11 +1332,12 @@ int main(int argc, char** argv) {
         txc.limits = txLimitsStrictest(txLimitsStrictest(fileLimits, txc.limits), cliLimits);
     }
     if (!positional.empty()) path = positional.back();
+    // Windows: the scale of the display (125 %, 150 % ...). macOS (Cocoa):
+    // 2 on a Retina display. 1 on X11, where the server gives no usable
+    // value, and with no display (--headless).
+    const float startDisplayScale = headless ? 1.f : NativeWindow::systemScale();
     if (!scaleGiven) {
-        // Windows: the scale of the display (125 %, 150 % ...). macOS (Cocoa):
-        // 2 on a Retina display. 1 on X11, where the server gives no usable
-        // value, and with no display (--headless).
-        const float ds = headless ? 1.f : NativeWindow::systemScale();
+        const float ds = startDisplayScale;
         if (ds > 1.01f) {
             scale = ds;
             if (!sizeGiven && cfg.uiWidth == WvtConfig{}.uiWidth && cfg.uiHeight == WvtConfig{}.uiHeight) {
@@ -1724,12 +1737,18 @@ int main(int argc, char** argv) {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
-    ImFontConfig fc;
-    fc.FontDataOwnedByAtlas = false;
-    fc.OversampleH = 2;
-    io.Fonts->AddFontFromMemoryTTF((void*)g_embedded_font, (int)g_embedded_font_size, std::round(15.f * scale), &fc);
-    SetupStyle(scale);
-    ImPlot::GetStyle().Use24HourClock = true;
+    // The font and the style for a UI scale. Again when the window moves to a
+    // display with another scale (macOS: a Retina display and an external one).
+    auto setUiScale = [&](float s) {
+        ImFontConfig fc;
+        fc.FontDataOwnedByAtlas = false;
+        fc.OversampleH = 2;
+        io.Fonts->Clear();
+        io.Fonts->AddFontFromMemoryTTF((void*)g_embedded_font, (int)g_embedded_font_size, std::round(15.f * s), &fc);
+        SetupStyle(s);
+        ImPlot::GetStyle().Use24HourClock = true;
+    };
+    setUiScale(scale);
 
     // Started from Explorer: close the console window that Windows opened for wvt.
     os::releaseOwnConsole();
@@ -1772,6 +1791,10 @@ int main(int argc, char** argv) {
             app.openAudio(&ap, haveDevice || !path.empty());
         }
 
+        // The display scale that the UI scale was made for (main.cpp before the
+        // window): a change scales the UI by the ratio, so that it keeps its
+        // size on the screen, also with --scale.
+        float uiDisplayScale = startDisplayScale;
         auto lastActivity = std::chrono::steady_clock::now();
         int frame = 0, idleFrames = 0;
         for (;;) {
@@ -1791,6 +1814,17 @@ int main(int argc, char** argv) {
                 io.InputQueueCharacters.Size > 0 || ImGui::IsAnyMouseDown())
                 lastActivity = now;
             if (app.busy() || app.audioBusy()) lastActivity = now;
+            if (const float ds = win.displayScale(); ds > 0 && std::fabs(ds - uiDisplayScale) > 0.01f) {
+                const float r = ds / uiDisplayScale;
+                const float ns = std::clamp(scale * r, 0.5f, 4.f);
+                LOG_INFO("main", "display scale %.2f to %.2f: UI scale %.2f to %.2f", uiDisplayScale, ds, scale, ns);
+                setUiScale(ns);
+                win.rebuildFonts();
+                scaleImGuiWindows(ns / scale);
+                scale = ns;
+                uiDisplayScale = ds;
+                lastActivity = now;
+            }
             win.newFrame();
             ImGui::NewFrame();
             app.frame();

@@ -8,7 +8,10 @@
 // Units: as the Win32 window, the window works in pixels. ImGui gets the size
 // and the mouse in backing pixels (2 for each point on a Retina display), and
 // main.cpp scales the UI with systemScale(). Thus the text is sharp, and the
-// screenshots have the pixels that the user sees.
+// screenshots have the pixels that the user sees. When the window moves to a
+// display with a different backing scale (a Retina display and an external
+// display), the size in points stays and the size in pixels changes:
+// displayScale() gives the new scale, and main.cpp scales the UI by the ratio.
 //
 // The Command key is sent as Ctrl (io.ConfigMacOSXBehaviors stays false), as
 // the XQuartz build does (issues #72, #80): Command-C, -V, -G and Command-click
@@ -668,6 +671,7 @@ bool NativeWindow::usingGL() const { return d->gl; }
 const char* NativeWindow::rendererName() const { return d->gl ? "NSOpenGL" : "software"; }
 int NativeWindow::width() const { return d->w; }
 int NativeWindow::height() const { return d->h; }
+float NativeWindow::displayScale() const { return d->window ? (float)d->scale : 0.f; }
 
 std::vector<std::string> NativeWindow::takeOpenRequests() {
     std::vector<std::string> out;

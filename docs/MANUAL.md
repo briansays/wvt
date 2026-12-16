@@ -649,7 +649,9 @@ macOS only. Selects the window of wvt:
 
 - `cocoa` (the default): a native Cocoa window with OpenGL (`src/app/platform_cocoa.mm`). wvt is a
   normal Mac app, with a Dock icon. It needs no XQuartz. On a Retina display, wvt draws with all
-  the pixels of the display.
+  the pixels of the display. When you move the window to a display with a different scale (for
+  example from the Retina display of a MacBook to an external display), wvt changes the UI scale
+  by the same ratio. The text, the controls and the open windows keep their size on the screen.
 - `x11`: an X11 client of XQuartz (`src/app/platform_x11.cpp`), as in the earlier versions. It
   needs XQuartz at build time and at run time. This build stays for one release, for comparison.
 
@@ -3467,7 +3469,7 @@ wvt [options] [file]
 | `--view T0:T1` | Start with this time range, for example `--view 0.5:0.52` |
 | `--software` | Use the software renderer. Refer to [Remote and virtual displays](#remote-and-virtual-displays) |
 | `--headless` | Draw the window in memory, with no display. Only with `--screenshot` or `--session-out`. Refer to [No display](#no-display---headless) |
-| `--scale S` | The UI scale. Use it on a high-resolution display |
+| `--scale S` | The UI scale. Use it on a high-resolution display. On macOS, wvt multiplies it by the ratio of the scales when the window moves to another display |
 | `--geometry WxH` | The initial window size (default 1600x950) |
 | `--screenshot F` | Show one frame, write it to `F` as a PPM file, then stop |
 | `--gpu auto\|on\|off` | GPU processing. Refer to [Select the GPU at run time](#select-the-gpu-at-run-time) |
