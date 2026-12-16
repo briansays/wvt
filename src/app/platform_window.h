@@ -40,6 +40,9 @@ public:
     // The files that the system asked wvt to open since the last call (macOS:
     // Finder's Open With, a drop on the Dock icon). Empty elsewhere.
     virtual std::vector<std::string> takeOpenRequests() { return {}; }
+    // The scale of the display that the window is on now (macOS: 2 on a
+    // Retina display, 1 on others). 0: the backend does not follow it.
+    virtual float displayScale() const { return 0.f; }
 };
 
 // The window of the platform (platform_x11.cpp or platform_win32.cpp).
@@ -66,6 +69,7 @@ public:
     int width() const override;
     int height() const override;
     std::vector<std::string> takeOpenRequests() override;
+    float displayScale() const override;
 
     // The UI scale of the display, before a window exists: the Windows DPI
     // setting, the Retina backing scale on macOS (Cocoa), 1 on X11.
@@ -139,6 +143,9 @@ public:
     int height() const;
     // The files that the system asked wvt to open (macOS Finder and Dock).
     std::vector<std::string> takeOpenRequests();
+    // The scale of the display that the window is on now; 0 when the backend
+    // does not follow it. main.cpp scales the UI when it changes.
+    float displayScale() const;
 
 private:
     std::unique_ptr<WindowBackend> b_;

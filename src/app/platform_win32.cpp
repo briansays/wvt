@@ -583,6 +583,8 @@ const char* NativeWindow::rendererName() const { return d->gl ? "WGL" : "softwar
 int NativeWindow::width() const { return d->w; }
 int NativeWindow::height() const { return d->h; }
 std::vector<std::string> NativeWindow::takeOpenRequests() { return {}; }  // only macOS sends files
+// Not followed yet: after WM_DPICHANGED the UI keeps its scale.
+float NativeWindow::displayScale() const { return 0.f; }
 
 void NativeWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
     w = d->w;

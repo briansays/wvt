@@ -638,6 +638,7 @@ const char* NativeWindow::rendererName() const { return d->gl ? "GLX" : "softwar
 int NativeWindow::width() const { return d->w; }
 int NativeWindow::height() const { return d->h; }
 std::vector<std::string> NativeWindow::takeOpenRequests() { return {}; }  // only macOS sends files
+float NativeWindow::displayScale() const { return 0.f; }  // X11 gives no usable scale
 
 void NativeWindow::readFrame(int& w, int& h, std::vector<uint8_t>& rgb) {
     w = d->w;

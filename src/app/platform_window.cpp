@@ -40,6 +40,7 @@ int PlatformWindow::height() const { return b_ ? b_->height() : 0; }
 std::vector<std::string> PlatformWindow::takeOpenRequests() {
     return b_ ? b_->takeOpenRequests() : std::vector<std::string>{};
 }
+float PlatformWindow::displayScale() const { return b_ ? b_->displayScale() : 0.f; }
 
 bool PlatformWindow::screenshot(const std::string& path) {
     int w, h;
