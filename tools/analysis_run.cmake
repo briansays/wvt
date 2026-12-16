@@ -3,13 +3,14 @@
 #   MODE=cli:    --analyze KIND --analyze-out for each kind (no X server);
 #                checks the report of each one and the refusals.
 #   MODE=window: opens the window on each tab and takes a screenshot, so that
-#                each tab draws its result. Needs an X server (Xvfb in CI);
-#                prints "skipped" without one.
+#                each tab draws its result. In a window with an X server
+#                (Xvfb in CI) or a Windows desktop; else in memory (--headless).
 # -DWVT=<wvt> -DDIR=<scratch folder> -DMODE=cli|window
 set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect)
-if(MODE STREQUAL "window" AND NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32)
-  message("no DISPLAY: skipped")
-  return()
+set(_draw --software)
+# NATIVE=1: the Cocoa window on macOS, which needs no DISPLAY.
+if(NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32 AND NOT NATIVE)
+  set(_draw --headless)
 endif()
 file(REMOVE_RECURSE ${DIR})
 file(MAKE_DIRECTORY ${DIR})
@@ -91,12 +92,15 @@ if(MODE STREQUAL "cli")
 endif()
 
 foreach(k IN LISTS KINDS)
-  execute_process(COMMAND ${WVT} --no-log-file --no-config --software --geometry 1400x900 ${meta} --view 0:0.002
-                          --analyze ${k} --analyze-opt cursors=1 --screenshot ${DIR}/${k}.ppm
+  set(_args --geometry 1400x900 ${meta} --view 0:0.002 --analyze ${k} --analyze-opt cursors=1
+    --screenshot ${DIR}/${k}.ppm)
+  execute_process(COMMAND ${WVT} --no-log-file --no-config ${_draw} ${_args}
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
-  if(out MATCHES "cannot open X display")
-    message("${out}no X server: skipped")
-    return()
+  if(out MATCHES "cannot open X display|no display:")
+    # DISPLAY is set, but the X server does not answer: draw in memory.
+    set(_draw --headless)
+    execute_process(COMMAND ${WVT} --no-log-file --no-config ${_draw} ${_args}
+                    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
   endif()
   if(rc)
     message(FATAL_ERROR "the Analysis window on ${k} failed: ${out}")

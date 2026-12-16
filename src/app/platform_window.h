@@ -1,16 +1,105 @@
 #pragma once
-// The native window + Dear ImGui platform glue (docs/design/windows-port-plan.md).
-// One implementation for each platform:
-//   platform_x11.cpp    Linux and macOS (XQuartz): Xlib, GLX, XPutImage
-//   platform_win32.cpp  Windows: Win32, WGL, StretchDIBits
-// Each renders with OpenGL when available, otherwise with the software
-// rasterizer (sw_renderer.h).
+// The window + Dear ImGui platform glue (docs/design/windows-port-plan.md,
+// docs/design/macos-native-plan.md). PlatformWindow selects a backend at run
+// time:
+//   NativeWindow    the window of the platform; one implementation for each:
+//     platform_x11.cpp    Linux and macOS (XQuartz): Xlib, GLX, XPutImage
+//     platform_win32.cpp  Windows: Win32, WGL, StretchDIBits
+//     platform_cocoa.mm   macOS: Cocoa, NSOpenGL, a CGImage layer
+//   HeadlessWindow  platform_headless.cpp: no display at all. It renders with
+//                   the software rasterizer into memory, for --screenshot and
+//                   --save-session on a computer without a display (--headless).
+// The native windows render with OpenGL when available, otherwise with the
+// software rasterizer (sw_renderer.h).
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "imgui.h"
+
+// The functions that each backend gives. PlatformWindow documents them.
+class WindowBackend {
+public:
+    virtual ~WindowBackend() = default;
+    virtual bool create(const char* title, int w, int h, bool forceSoftware, std::string& err) = 0;
+    virtual void setTitle(const std::string& title) = 0;
+    virtual bool pumpEvents(double timeoutSec) = 0;
+    virtual void newFrame() = 0;
+    virtual void render(ImDrawData* dd, const ImVec4& clear) = 0;
+    virtual void wake() = 0;
+    virtual ImTextureID createTexture(int w, int h, const uint32_t* rgba) = 0;
+    virtual void updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) = 0;
+    virtual void destroyTexture(ImTextureID id) = 0;
+    virtual void rebuildFonts() = 0;
+    virtual bool usingGL() const = 0;
+    virtual const char* rendererName() const = 0;
+    virtual void readFrame(int& w, int& h, std::vector<uint8_t>& rgb) = 0;
+    virtual int width() const = 0;
+    virtual int height() const = 0;
+};
+
+// The window of the platform (platform_x11.cpp or platform_win32.cpp).
+class NativeWindow final : public WindowBackend {
+public:
+    NativeWindow();
+    ~NativeWindow() override;
+    NativeWindow(const NativeWindow&) = delete;
+    NativeWindow& operator=(const NativeWindow&) = delete;
+
+    bool create(const char* title, int w, int h, bool forceSoftware, std::string& err) override;
+    void setTitle(const std::string& title) override;
+    bool pumpEvents(double timeoutSec) override;
+    void newFrame() override;
+    void render(ImDrawData* dd, const ImVec4& clear) override;
+    void wake() override;
+    ImTextureID createTexture(int w, int h, const uint32_t* rgba) override;
+    void updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) override;
+    void destroyTexture(ImTextureID id) override;
+    void rebuildFonts() override;
+    bool usingGL() const override;
+    const char* rendererName() const override;
+    void readFrame(int& w, int& h, std::vector<uint8_t>& rgb) override;
+    int width() const override;
+    int height() const override;
+
+    // The UI scale of the display, before a window exists: the Windows DPI
+    // setting, the Retina backing scale on macOS (Cocoa), 1 on X11.
+    static float systemScale();
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> d;
+};
+
+// No display: the software renderer into memory (platform_headless.cpp).
+class HeadlessWindow final : public WindowBackend {
+public:
+    HeadlessWindow();
+    ~HeadlessWindow() override;
+    HeadlessWindow(const HeadlessWindow&) = delete;
+    HeadlessWindow& operator=(const HeadlessWindow&) = delete;
+
+    bool create(const char* title, int w, int h, bool forceSoftware, std::string& err) override;
+    void setTitle(const std::string& title) override;
+    bool pumpEvents(double timeoutSec) override;
+    void newFrame() override;
+    void render(ImDrawData* dd, const ImVec4& clear) override;
+    void wake() override;
+    ImTextureID createTexture(int w, int h, const uint32_t* rgba) override;
+    void updateTexture(ImTextureID& id, int w, int h, const uint32_t* rgba) override;
+    void destroyTexture(ImTextureID id) override;
+    void rebuildFonts() override;
+    bool usingGL() const override;
+    const char* rendererName() const override;
+    void readFrame(int& w, int& h, std::vector<uint8_t>& rgb) override;
+    int width() const override;
+    int height() const override;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
 
 class PlatformWindow {
 public:
@@ -19,7 +108,8 @@ public:
     PlatformWindow(const PlatformWindow&) = delete;
     PlatformWindow& operator=(const PlatformWindow&) = delete;
 
-    bool create(const char* title, int w, int h, bool forceSoftware, std::string& err);
+    // headless: no display (HeadlessWindow); else the native window.
+    bool create(const char* title, int w, int h, bool forceSoftware, std::string& err, bool headless = false);
     void setTitle(const std::string& title);
     // Blocks up to timeout seconds for window events or a wake(); then feeds all
     // pending events to ImGui. Returns false when the window was closed.
@@ -35,8 +125,9 @@ public:
     void rebuildFonts();  // after changing the font atlas
 
     bool usingGL() const;
-    // "GLX", "WGL" or "software", for the status bar and the log.
+    // "GLX", "WGL", "software" or "headless", for the status bar and the log.
     const char* rendererName() const;
+    bool headless() const;
     bool screenshot(const std::string& path);  // writes a binary PPM
     // The last rendered frame as RGB, top row first (3 bytes per pixel).
     void readFrame(int& w, int& h, std::vector<uint8_t>& rgb);
@@ -44,6 +135,6 @@ public:
     int height() const;
 
 private:
-    struct Impl;
-    std::unique_ptr<Impl> d;
+    std::unique_ptr<WindowBackend> b_;
+    bool headless_ = false;
 };

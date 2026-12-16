@@ -56,13 +56,14 @@ Install the compiler, CMake, the X11 and OpenGL packages and libprotobuf for you
 | Debian / Ubuntu | `sudo apt install build-essential cmake libx11-dev libgl1-mesa-dev libprotobuf-dev libprotoc-dev` |
 | Fedora | `sudo dnf install gcc-c++ cmake libX11-devel mesa-libGL-devel protobuf-devel` |
 | Arch | `sudo pacman -S base-devel cmake libx11 mesa protobuf` |
-| macOS | Install [XQuartz](https://www.xquartz.org) and the Xcode Command Line Tools, then `brew install protobuf` |
+| macOS | Install the Xcode Command Line Tools, then `brew install protobuf` |
 
 On Linux, also install `zenity` (for example, `sudo apt install zenity`) to choose files in a
 dialog. Without it, you type the paths. Refer to [WVT_WITH_NFD](#wvt_with_nfd).
 
-On macOS, the build links `/opt/X11/lib/libX11` and `libGL` from XQuartz. Thus the binary is a
-real X11 client. On Apple silicon, use the ARM Homebrew (`/opt/homebrew`) for CMake and the
+On macOS, wvt opens a native Cocoa window with OpenGL. It does not need XQuartz or an X server.
+To build the earlier X11 client of XQuartz, refer to [WVT_MACOS_WINDOW](#wvt_macos_window). On
+Apple silicon, use the ARM Homebrew (`/opt/homebrew`) for CMake and the
 optional libraries, so that the binary is native ARM. The Intel Homebrew (`/usr/local`) makes an
 x86-64 binary that runs under Rosetta. That binary cannot use the Signal Hound BB60 library.
 
@@ -226,15 +227,31 @@ wvt uses GLX and OpenGL when the X server supports them. If not, wvt uses its bu
 renderer. Thus wvt also works over `ssh -X`, in Xvfb, and in VNC sessions without GL. To use the
 software renderer always, start wvt with `--software`.
 
+#### No display (`--headless`)
+
+With `--headless`, wvt opens no window and needs no X server, no Xvfb and no OpenGL. It draws the
+window in memory with the software renderer. Use it on a server, in a container or in CI, with
+`--screenshot` or `--session-out`. wvt then writes the file and stops. Without one of these two
+options, wvt refuses `--headless`, because nobody can close a window that is not on a display.
+
+```sh
+wvt rec.sigmf-meta --chan 300k:150k --headless --geometry 1600x950 --screenshot view.ppm
+wvt rec.sigmf-meta --analyze pulses --headless --screenshot pulses.ppm
+```
+
+There is no mouse in headless mode, so the screenshot shows no hover highlights. To record or
+stream from a device without a window, use `--no-gui` (refer to the live view sections).
+
 #### Run wvt in a container
 
 The `docker/` folder of the repository has a Dockerfile and a Docker Compose file. They build wvt on
 Ubuntu 24.04 with the RTL-SDR, UHD, ZMQ and audio backends, and run it with the window on the X
-server of the computer. Refer to `docker/README.md`:
+server of the computer, or in a web browser with no X server. Refer to `docker/README.md`:
 
 ```sh
 cd docker && cp .env.example .env    # then set your user ID and display in .env
 docker compose run --rm wvt          # the window, the files and the simulator
+docker compose run --rm --service-ports wvt-web   # no X server: http://localhost:6080
 ```
 
 The default image does not have the BB60 or Sidekiq backends, because their SDKs are not open
@@ -543,9 +560,19 @@ Sets the compiler optimization. If you do not give a value, wvt uses `Release`.
 - `Debug` compiles with `-g` and no optimization. Use it with a debugger.
 - `RelWithDebInfo` compiles with optimization and debug symbols.
 
+##### WVT_MACOS_WINDOW
+
+macOS only. Selects the window of wvt:
+
+- `cocoa` (the default): a native Cocoa window with OpenGL (`src/app/platform_cocoa.mm`). wvt is a
+  normal Mac app, with a Dock icon. It needs no XQuartz. On a Retina display, wvt draws with all
+  the pixels of the display.
+- `x11`: an X11 client of XQuartz (`src/app/platform_x11.cpp`), as in the earlier versions. It
+  needs XQuartz at build time and at run time. This build stays for one release, for comparison.
+
 ##### X11_ROOT
 
-macOS only. Sets the folder of XQuartz. The default is `/opt/X11`. The build links
+macOS with `WVT_MACOS_WINDOW=x11` only. Sets the folder of XQuartz. The default is `/opt/X11`. The build links
 `${X11_ROOT}/lib/libX11.dylib` and `${X11_ROOT}/lib/libGL.dylib`, and uses the headers in
 `${X11_ROOT}/include`. If `libX11.dylib` is not in this folder, the configure step stops.
 
@@ -1230,8 +1257,9 @@ wvt.
 | Paste | `Ctrl+V` |
 | Select all the text in the field | `Ctrl+A` |
 
-On macOS, the Command key (`⌘`) also does the `Ctrl` shortcuts, for example `⌘C` and `⌘V`. For
-this, XQuartz must send `⌘` keys to wvt, and must copy between the X11 clipboard and the macOS
+On macOS, the Command key (`⌘`) also does the `Ctrl` shortcuts, for example `⌘C` and `⌘V`. The
+native window copies to and pastes from the macOS clipboard, with no settings. With the XQuartz
+build (`WVT_MACOS_WINDOW=x11`), XQuartz must send `⌘` keys to wvt, and must copy between the X11 clipboard and the macOS
 clipboard. In **XQuartz → Settings**:
 
 - **Input:** clear **Enable key equivalents under X11**. If it is set, XQuartz uses the `⌘` keys
@@ -3344,6 +3372,7 @@ wvt [options] [file]
 | `--chan OFF:BW` | Start with the channel filter on, for example `--chan 300k:150k`. Refer to [The channel filter and the time plots](#the-channel-filter-and-the-time-plots) |
 | `--view T0:T1` | Start with this time range, for example `--view 0.5:0.52` |
 | `--software` | Use the software renderer. Refer to [Remote and virtual displays](#remote-and-virtual-displays) |
+| `--headless` | Draw the window in memory, with no display. Only with `--screenshot` or `--session-out`. Refer to [No display](#no-display---headless) |
 | `--scale S` | The UI scale. Use it on a high-resolution display |
 | `--geometry WxH` | The initial window size (default 1600x950) |
 | `--screenshot F` | Show one frame, write it to `F` as a PPM file, then stop |

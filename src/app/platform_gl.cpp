@@ -9,7 +9,12 @@
 #endif
 #include <windows.h>  // before <GL/gl.h>: WINGDIAPI and APIENTRY
 #endif
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl.h>  // the framework header: the Cocoa and the XQuartz builds
+#else
 #include <GL/gl.h>
+#endif
 
 #include <cstdio>
 

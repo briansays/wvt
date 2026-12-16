@@ -6,9 +6,11 @@
 #   docker compose run --rm wvt           # the window, the files and the simulator
 #   docker compose run --rm wvt-sdr       # Linux: also the SDRs, the host network and the sound
 #   docker compose run --rm wvt --device sim -r 1M        # wvt options after the service
+#   docker compose run --rm --service-ports wvt-web       # no X server: open http://localhost:6080
 #
 # Services:
 #   wvt       The window and the files. Runs on any computer with an X server.
+#   wvt-web   The window in a web browser (noVNC). The host needs no X server.
 #   wvt-sdr   Linux: also the USB SDRs, the host network (network USRPs, ZMQ
 #             streams), the GPU of the X server (/dev/dri) and the sound.
 #   wvt-cuda  wvt-sdr with an NVIDIA GPU (the NVIDIA Container Toolkit).
@@ -27,6 +29,9 @@
 #   WVT_RENDER_GID       the group of /dev/dri/renderD128 on the host (44: video)
 #   WVT_IMAGE            the image (wvt:latest; wvt:cuda for wvt-cuda)
 #   WVT_BUILD_HASH       the commit that Help > About shows (docker)
+#   WVT_WEB_PORT         wvt-web: the port of the web page on 127.0.0.1 of the host (6080)
+#   WVT_WEB_GEOMETRY     wvt-web: the size of the virtual screen and of the window (1600x950)
+#   WVT_VNC_PASSWORD     wvt-web: a password for the web page (empty: none)
 
 name: wvt
 
@@ -74,6 +79,25 @@ x-sdr: &sdr
 services:
   wvt:
     <<: *wvt
+
+  # No X server on the host: Xvfb and noVNC in the container, the window in a
+  # web browser. "docker compose run" publishes the port only with --service-ports.
+  wvt-web:
+    image: wvt:web
+    build:
+      <<: *build
+      target: web
+    user: "${WVT_UID:-1000}:${WVT_GID:-1000}"
+    init: true
+    environment:
+      WVT_WEB_PORT: ${WVT_WEB_PORT:-6080}
+      WVT_WEB_GEOMETRY: ${WVT_WEB_GEOMETRY:-1600x950}
+      WVT_VNC_PASSWORD: ${WVT_VNC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${WVT_WEB_PORT:-6080}:6080"
+    volumes:
+      - ${WVT_DATA:-./wvt-data}:/data
+      - ${WVT_CONFIG_DIR:-../config}:/opt/wvt/config
 
   wvt-sdr:
     <<: *sdr

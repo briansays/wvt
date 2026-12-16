@@ -2,13 +2,16 @@
 #
 # wvt in a container. A multi-stage build: the "build" stage compiles wvt with
 # all the open-source backends, "test" runs the self-checks, and the final
-# stage has wvt and only its run-time libraries.
+# stage has wvt and only its run-time libraries. The "web" stage adds a virtual
+# X server and noVNC, so that a web browser shows the window (no X server on
+# the host).
 #
 # The build context is the repository root, not this folder. Use compose.yaml
 # in this folder (docker compose build), or from the repository root:
 #
 #   docker build -f docker/Dockerfile -t wvt .                  # CPU image (Ubuntu 24.04)
 #   docker build -f docker/Dockerfile --target test .           # build and run the self-checks
+#   docker build -f docker/Dockerfile --target web -t wvt:web . # the window in a web browser (noVNC)
 #
 # The vendor SDKs are not open source and are not in the image by default. To
 # build the BB60 or Sidekiq backend, give the SDK folder as a build context
@@ -109,3 +112,18 @@ ENV HOME=/data \
 WORKDIR /data
 VOLUME /data
 ENTRYPOINT ["wvt"]
+
+# ---------------------------------------------------------------------------
+# docker build --target web : the window in a web browser, through noVNC. The
+# host needs no X server. Xvfb has no GPU: wvt uses Mesa (llvmpipe) or its
+# software renderer. Refer to "In a web browser" in docker/README.md.
+FROM runtime AS web
+ARG DEBIAN_FRONTEND=noninteractive
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends xvfb x11vnc novnc python3-websockify \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+COPY docker/wvt-web.sh /usr/local/bin/wvt-web
+EXPOSE 6080
+ENTRYPOINT ["wvt-web"]

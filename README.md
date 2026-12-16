@@ -1,6 +1,6 @@
 # wvt — IQ waveform visualization tool
 
-A desktop tool to examine raw IQ recordings from software-defined radios, for Linux and macOS (X11)
+A desktop tool to examine raw IQ recordings from software-defined radios, for Linux (X11), macOS
 and Windows.
 The left side shows a spectrum and a waterfall. The right side shows I/Q, AM, FM and PM plots
 that share one time axis. When you pan or zoom one plot, all the other plots follow.
@@ -26,8 +26,9 @@ that share one time axis. When you pan or zoom one plot, all the other plots fol
 
 ## Quick start
 
-Install a C++20 compiler, CMake 3.16 or later, and the X11 and OpenGL development packages
-(on macOS, [XQuartz](https://www.xquartz.org)). Then type:
+Install a C++20 compiler, CMake 3.16 or later, and on Linux the X11 and OpenGL development
+packages. On macOS, the Xcode Command Line Tools are enough: wvt opens a native window, without
+XQuartz. Then type:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -44,13 +45,14 @@ scripts/build.sh --help
 scripts/build.sh --no-cuda --test            # build, then run the self-checks
 ```
 
-Or run wvt in a container, without the build tools or the SDR libraries on the computer (Docker
-and an X server). Refer to [docker/README.md](docker/README.md):
+Or run wvt in a container, without the build tools or the SDR libraries on the computer (Docker,
+and an X server or a web browser). Refer to [docker/README.md](docker/README.md):
 
 ```sh
 cd docker && cp .env.example .env            # then set your user ID and display in .env
 docker compose run --rm wvt                  # the window, the files and the simulator
 docker compose run --rm wvt-sdr              # Linux: also the USB SDRs, the host network and the sound
+docker compose run --rm --service-ports wvt-web   # no X server: the window at http://localhost:6080
 ```
 
 On Windows, use Visual Studio 2022 and, as an option, vcpkg for the libraries. In **Developer

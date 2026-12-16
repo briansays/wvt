@@ -77,15 +77,32 @@ set(IMGUI_DIR  ${CMAKE_SOURCE_DIR}/third_party/imgui)
 set(IMPLOT_DIR ${CMAKE_SOURCE_DIR}/third_party/implot)
 
 # ---------------------------------------------------------------------------
-# X11 + GLX.  On macOS we deliberately link XQuartz's libGL/libX11 (not the
-# Cocoa OpenGL framework) so the binary is a real X11 client.
+# The window. Linux: X11 + GLX.
 # Windows: a Win32 window with WGL (docs/design/windows-port-plan.md).
+# macOS: a Cocoa window with NSOpenGL (docs/design/macos-native-plan.md, issue
+# #135), or with WVT_MACOS_WINDOW=x11 an X11 client of XQuartz: that build
+# links XQuartz's libGL/libX11, not the OpenGL framework.
 # ---------------------------------------------------------------------------
+set(WVT_MACOS_WINDOW cocoa CACHE STRING "The macOS window: cocoa (native) or x11 (XQuartz)")
+set_property(CACHE WVT_MACOS_WINDOW PROPERTY STRINGS cocoa x11)
+set(WVT_COCOA FALSE)
 if(WIN32)
   find_package(OpenGL REQUIRED)
   set(PLATFORM_LIBS OpenGL::GL gdi32 user32 shell32 ole32 uuid comdlg32)
   set(WVT_WINDOW_SRC src/app/platform_win32.cpp)
+elseif(APPLE AND WVT_MACOS_WINDOW STREQUAL "cocoa")
+  enable_language(OBJCXX)
+  set(WVT_COCOA TRUE)
+  set(PLATFORM_INCLUDES "")
+  set(PLATFORM_LIBS "-framework Cocoa" "-framework OpenGL" "-framework QuartzCore")
+  set(WVT_WINDOW_SRC src/app/platform_cocoa.mm)
+  set_source_files_properties(src/app/platform_cocoa.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  message(STATUS "wvt: macOS window: Cocoa (no XQuartz)")
 elseif(APPLE)
+  if(NOT WVT_MACOS_WINDOW STREQUAL "x11")
+    message(FATAL_ERROR "WVT_MACOS_WINDOW must be cocoa or x11, not '${WVT_MACOS_WINDOW}'")
+  endif()
+  message(STATUS "wvt: macOS window: X11 (XQuartz)")
   set(X11_ROOT /opt/X11 CACHE PATH "XQuartz install prefix")
   if(NOT EXISTS ${X11_ROOT}/lib/libX11.dylib)
     message(FATAL_ERROR "XQuartz not found at ${X11_ROOT} (install from https://www.xquartz.org)")
@@ -101,6 +118,8 @@ else()
   set(PLATFORM_LIBS X11::X11 OpenGL::GL)
   set(WVT_WINDOW_SRC src/app/platform_x11.cpp)
 endif()
+# Every platform: the backend selection and the headless backend (--headless).
+list(APPEND WVT_WINDOW_SRC src/app/platform_window.cpp src/app/platform_headless.cpp)
 find_package(Threads REQUIRED)
 if(APPLE)
   # dsp.cpp uses Accelerate (vDSP) for the FFT; every target that builds it needs it.
@@ -133,7 +152,10 @@ add_library(imgui_implot STATIC
   ${IMPLOT_DIR}/implot.cpp
   ${IMPLOT_DIR}/implot_items.cpp)
 target_include_directories(imgui_implot PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends ${IMPLOT_DIR})
-if(APPLE)
+if(WVT_COCOA)
+  # <OpenGL/gl.h> from the OpenGL framework.
+  target_link_libraries(imgui_implot PUBLIC "-framework OpenGL")
+elseif(APPLE)
   # Make the OpenGL2 backend pick up XQuartz's <GL/gl.h>-compatible prototypes.
   target_include_directories(imgui_implot PRIVATE ${PLATFORM_INCLUDES})
 else()
@@ -235,7 +257,11 @@ if(WVT_WITH_NFD)
     add_library(nfd STATIC ${NFD_DIR}/nfd_common.c ${NFD_DIR}/nfd_cocoa.m)
     target_compile_options(nfd PRIVATE -Wno-deprecated-declarations)
     target_link_libraries(nfd PUBLIC "-framework AppKit")
-    target_sources(wvt PRIVATE src/app/file_dialog_mac.m)
+    if(NOT WVT_COCOA)
+      # Only the XQuartz build: bring the Cocoa panel in front of the X11 window.
+      target_sources(wvt PRIVATE src/app/file_dialog_mac.m)
+      target_compile_definitions(wvt PRIVATE WVT_XQUARTZ_DIALOGS)
+    endif()
     set(_nfd_what "Cocoa")
   else()
     add_library(nfd STATIC ${NFD_DIR}/nfd_common.c ${NFD_DIR}/nfd_zenity.c)
@@ -1125,7 +1151,7 @@ target_compile_options(gpu_check PRIVATE ${WVT_WARNINGS})
 # Plot snapshot self-test (file names, numbering, crop, PNG writer)
 # Clipboard self-test (issue #72): needs an X server (Xvfb in CI); skipped without $DISPLAY.
 # X11 only: it checks the X selections (CLIPBOARD, PRIMARY) with a second client.
-if(NOT WIN32)
+if(NOT WIN32 AND NOT WVT_COCOA)
   add_executable(clipboard_check tools/clipboard_check.cpp ${WVT_WINDOW_SRC} src/app/platform_gl.cpp src/app/sw_renderer.cpp
     src/common/log.cpp)
   target_include_directories(clipboard_check PRIVATE src ${PLATFORM_INCLUDES})
@@ -1230,7 +1256,7 @@ endif()
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
   session_check measure_check config_check skiq_check zmq_check analysis_check os_check blue_check)
-if(NOT WIN32)
+if(NOT WIN32 AND NOT WVT_COCOA)
   list(APPEND WVT_CHECKS clipboard_check)
 endif()
 if(WVT_BB_SIM)
@@ -1239,23 +1265,25 @@ endif()
 foreach(_t IN LISTS WVT_CHECKS)
   add_test(NAME ${_t} COMMAND ${_t})
 endforeach()
-if(NOT WIN32)
+if(NOT WIN32 AND NOT WVT_COCOA)
   set_tests_properties(clipboard_check PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Open a session and save it again through wvt itself (issue #76); needs an X server.
-add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DIQGEN=$<TARGET_FILE:iqgen>
+# Open a session and save it again through wvt itself (issue #76): in a window
+# with an X server, else drawn in memory (--headless).
+add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DNATIVE=${WVT_COCOA} -DIQGEN=$<TARGET_FILE:iqgen>
   -DDIR=${CMAKE_BINARY_DIR}/session_roundtrip -P ${CMAKE_SOURCE_DIR}/tools/session_roundtrip.cmake)
-set_tests_properties(session_roundtrip PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+# The headless backend with no display at all (issue #135).
+add_test(NAME headless_run COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DIQGEN=$<TARGET_FILE:iqgen>
+  -DDIR=${CMAKE_BINARY_DIR}/headless_run -P ${CMAKE_SOURCE_DIR}/tools/headless_run.cmake)
 # The Analysis window (issue #111): --analyze for each kind without a window,
-# and each tab drawn in the window (needs an X server).
+# and each tab drawn in the window (with an X server, else --headless).
 # BLUE files through the command line (issue #133)
 add_test(NAME blue_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/blue_cli
   -P ${CMAKE_SOURCE_DIR}/tools/blue_cli.cmake)
 add_test(NAME analysis_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_cli
   -DMODE=cli -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
-add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_window
+add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DNATIVE=${WVT_COCOA} -DDIR=${CMAKE_BINARY_DIR}/analysis_window
   -DMODE=window -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
-set_tests_properties(analysis_window PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
 # The configuration file (issue #88): the defaults written and shown without a file.
 add_test(NAME config_write COMMAND wvt --no-log-file --no-config --write-config -)
 add_test(NAME config_show COMMAND wvt --no-log-file --no-config --show-config)

@@ -568,7 +568,7 @@ int main(int argc, char** argv) {
     std::string analyzeOut, analyzeOpts;
     bool haveAnalyze = false, analyzeAnnotate = false;
     AnaKind analyzeKind = AnaKind::Measure;
-    bool software = false, showHelp = false;
+    bool software = false, headless = false, showHelp = false;
     bool haveChan = false, haveView = false, haveSeg = false;
     std::string extractOut;
     bool haveExtract = false, haveExtractBand = false, extractCi16 = false, extractOverwrite = false, openExportWin = false;
@@ -753,6 +753,10 @@ int main(int argc, char** argv) {
     cli.add(nullptr, "--view", "T0:T1", "initial time range in seconds, e.g. --view 0.5:0.52",
             pair("--view wants T0:T1", view0, view1, [&] { return haveView = true; }));
     cli.add(nullptr, "--software", nullptr, "force the software renderer (no OpenGL)", flag(software));
+    cli.add(nullptr, "--headless", nullptr,
+            "draw the window in memory, with no display or X server\n"
+            "(with --screenshot or --session-out)",
+            flag(headless));
     cli.add(nullptr, "--scale", "S", "UI scale factor (default 1, or $WVT_SCALE)", [&](const char* v) {
         double x;
         if (!parseSI(v, x) || x < 0.5 || x > 4) return bad("--scale wants a number from 0.5 to 4");
@@ -1293,9 +1297,10 @@ int main(int argc, char** argv) {
     }
     if (!positional.empty()) path = positional.back();
     if (!scaleGiven) {
-        // Windows: the scale of the display (125 %, 150 % ...). 1 on Linux and
-        // macOS, where the X server does not give a usable value.
-        const float ds = os::displayScale();
+        // Windows: the scale of the display (125 %, 150 % ...). macOS (Cocoa):
+        // 2 on a Retina display. 1 on X11, where the server gives no usable
+        // value, and with no display (--headless).
+        const float ds = headless ? 1.f : NativeWindow::systemScale();
         if (ds > 1.01f) {
             scale = ds;
             if (!sizeGiven && cfg.uiWidth == WvtConfig{}.uiWidth && cfg.uiHeight == WvtConfig{}.uiHeight) {
@@ -1674,6 +1679,11 @@ int main(int argc, char** argv) {
         }
         return runHeadless(dev, haveRecord ? &rc : nullptr, havePublish ? &pubCfg : nullptr);
     }
+    // Nobody can see or close a window in memory: it must end by itself.
+    if (headless && shotPath.empty() && sessionOut.empty()) {
+        LOG_ERROR("main", "--headless needs --screenshot or --session-out");
+        return 2;
+    }
 
     {
         std::string gpuErr;
@@ -1701,7 +1711,7 @@ int main(int argc, char** argv) {
     os::releaseOwnConsole();
     PlatformWindow win;
     std::string err;
-    if (!win.create("wvt - IQ waveform viewer", winW, winH, software, err)) {
+    if (!win.create("wvt - IQ waveform viewer", winW, winH, software, err, headless)) {
         LOG_ERROR("main", "%s", err.c_str());
         return 1;
     }
