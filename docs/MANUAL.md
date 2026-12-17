@@ -1819,6 +1819,24 @@ and QPSK, the plot shows the symbols on the I/Q plane.
   and `1`. A different file gets the bits packed into bytes, with the first bit in the most
   significant bit. wvt does not replace a file that exists.
 
+For BPSK and QPSK, the tab also shows the error vector magnitude (EVM). The EVM is the distance of
+a symbol from the nearest ideal point, relative to the size of the ideal points. The text shows the
+RMS value, the peak value and its time, and the RMS magnitude error and phase error. The crosses on
+the I/Q plane are the ideal points. The modulation error ratio (MER) is the EVM in dB with a
+positive sign.
+
+The plot at the bottom shows the error of each symbol over time:
+
+- **Show** selects the EVM, the magnitude error or the phase error. The thick line is the trend.
+- Click the plot to select a symbol. **Worst symbol** selects the symbol with the largest EVM.
+- The viewer shows the selected symbol and 10 symbols on each side. The result stays. Click
+  **Update** to calculate the result of the new region.
+
+A short error shows interference. A trend that changes slowly shows a phase or a level that changes.
+
+The ideal points come from the decisions. If many decisions are wrong, the real EVM is higher than
+the value, and the tab shows a warning.
+
 Without **Differential**, the BPSK and QPSK bits can have a phase ambiguity. Thus each bit can be
 the opposite value, or the I bits and the Q bits can change places. Use **Differential** if the signal uses
 differential coding, or compare the bits with a known preamble.
@@ -1923,6 +1941,7 @@ wvt does not replace a file that exists.
 | `mode` | Demodulation | `ook`, `fsk`, `bpsk` or `qpsk` |
 | `differential` | Demodulation | `0` or `1` |
 | `loop` | Demodulation | The gain of the timing loop |
+| `table` | Demodulation | `1` adds a line for each symbol to the result: its time and its value, and for BPSK and QPSK its errors |
 | `resolution` | Detection | The time of one row, in seconds |
 | `gap-time`, `gap-freq` | Detection | As **Join gaps**, in seconds and in Hz |
 | `min-bw`, `min-duration` | Detection | As **Min BW** and **Min duration** |
@@ -3886,6 +3905,9 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
    interpolation.
 4. **Carrier phase (BPSK, QPSK).** wvt removes the phase of each block of 256 symbols, from the
    x^N phase of the block. QPSK uses Gray coding.
+5. **EVM (BPSK, QPSK).** The symbol values use cubic interpolation. The size of the ideal points is
+   the least-squares fit to the symbols. wvt does not use a matched filter, thus the EVM contains
+   the intersymbol interference of a signal that needs one.
 
 #### The analysis self-checks
 

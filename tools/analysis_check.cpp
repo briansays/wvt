@@ -463,6 +463,120 @@ void testDemod() {
     check(match(r3->digital.bits, ob, 1) > 0.999, fmt("OOK bits match %.4f", match(r3->digital.bits, ob, 1)));
 }
 
+// The error vector magnitude (issue #149).
+void testEvm() {
+    printf("EVM\n");
+    // By hand: three symbols on their ideal points, one 10 % too far out, one turned by 0.1 rad.
+    {
+        const double s = 2 * M_SQRT1_2;
+        std::vector<float> i = {(float)s, (float)-s, (float)-s}, q = {(float)s, (float)s, (float)-s};
+        SymbolError e = symbolError(i, q, 2);
+        check(near(e.scale, 2, 1e-6) && e.evmRms < 1e-6 && !e.unsure, "symbols on the ideal points: no error");
+        i.assign(1000, (float)s);
+        q.assign(1000, (float)s);
+        i[500] = q[500] = (float)(1.1 * s);
+        i[600] = (float)(2 * std::cos(M_PI / 4 + 0.1));
+        q[600] = (float)(2 * std::sin(M_PI / 4 + 0.1));
+        e = symbolError(i, q, 2);
+        check(near(e.mag[500], 0.1, 2e-3) && near(e.ph[500], 0, 1e-5) && near(e.evm[500], 0.1, 2e-3), fmt("10 %% too far out: %.4f", e.mag[500]));
+        check(near(e.ph[600], 0.1, 1e-5) && near(e.mag[600], 0, 2e-3) && near(e.evm[600], 0.1, 2e-3), fmt("turned by 0.1 rad: %.4f", e.ph[600]));
+        check(symbolError({}, {}, 2).evm.empty(), "no symbols: empty");
+    }
+    const double fs = 1e6, baud = 200e3;  // 5 samples in a symbol: the center is on a sample
+    const int64_t n = 1 << 18;
+    auto demod = [&](const char* name, const cvec& x, DemodMode mode, double rate) {
+        AnaReq q = request(AnaKind::Demod, writeFile(name, x, fs, 0), (int64_t)x.size());
+        q.digital.mode = (int)mode;
+        q.digital.rate = rate;
+        return run(q);
+    };
+    auto noise = [](cvec& x, double snrDb, double amp) {
+        std::mt19937 rng(4);
+        std::normal_distribution<float> g(0.f, (float)(amp * std::pow(10, -snrDb / 20) * M_SQRT1_2));
+        for (auto& v : x) v += std::complex<float>(g(rng), g(rng));
+    };
+    for (const double snr : {30.0, 20.0, 14.0}) {
+        cvec x = qpsk(n, fs, 3e3, baud);
+        noise(x, snr, 0.5);
+        const auto r = demod(("evm" + std::to_string((int)snr)).c_str(), x, DemodMode::QPSK, baud);
+        const SymbolError& e = r->digital.error;
+        check(near(e.evmDb(), -snr, 0.7) && !e.unsure, fmt("QPSK at an SNR of %.0f dB: EVM %.2f dB", snr, e.evmDb()));
+        // half of the noise is radial, half of it is tangential
+        check(near(e.magRms, e.evmRms * M_SQRT1_2, 0.08 * e.evmRms) && near(e.phRms, e.evmRms * M_SQRT1_2, 0.08 * e.evmRms),
+              fmt("the magnitude and the phase error: %.2f %%, %.2f deg", 100 * e.magRms, e.phRms * 180 / M_PI));
+    }
+    {
+        cvec x = qpsk(n, fs, 0, baud);
+        noise(x, 4, 0.5);
+        check(demod("evm4", x, DemodMode::QPSK, baud)->digital.error.unsure, "an SNR of 4 dB: the decisions are not sure");
+    }
+    {
+        // BPSK from the QPSK generator: the square of it is a BPSK signal
+        cvec x = qpsk(n, fs, 1e3, baud);
+        for (auto& v : x) v = v * v * 2.f;
+        noise(x, 20, 0.5);
+        const auto r = demod("evmb", x, DemodMode::BPSK, baud);
+        check(near(r->digital.error.evmDb(), -20, 0.7), fmt("BPSK at an SNR of 20 dB: EVM %.2f dB", r->digital.error.evmDb()));
+    }
+    {
+        // A phase modulation of 5 degrees peak, 50 periods in each block of the carrier recovery.
+        cvec x = qpsk(n, fs, 0, baud);
+        for (int64_t k = 0; k < n; ++k) x[(size_t)k] *= std::complex<float>(std::polar(1.0, 5 * M_PI / 180 * std::sin(2 * M_PI * 39e3 * (double)k / fs)));
+        const SymbolError& e = demod("evmp", x, DemodMode::QPSK, baud)->digital.error;
+        check(near(e.phRms * 180 / M_PI, 5 * M_SQRT1_2, 0.25) && e.magRms < 0.01,
+              fmt("a phase error of 3.54 deg RMS: %.2f deg, magnitude %.2f %%", e.phRms * 180 / M_PI, 100 * e.magRms));
+    }
+    {
+        // Interference for 0.5 ms at 0.1 s: the errors are there, and only there.
+        cvec x = qpsk(n, fs, 0, baud);
+        for (int64_t k = 100'000; k < 100'500; ++k) x[(size_t)k] += std::complex<float>(std::polar(0.15, 2 * M_PI * 30e3 * (double)k / fs));
+        const auto r = demod("evmi", x, DemodMode::QPSK, baud);
+        const DigitalRes& d = r->digital;
+        double in = 0, out = 0;
+        int64_t ni = 0, no = 0;
+        for (size_t k = 0; k < d.symT.size(); ++k) {
+            const bool inside = d.symT[k] > 0.1 && d.symT[k] < 0.1005;
+            (inside ? in : out) += d.error.evm[k];
+            ++(inside ? ni : no);
+        }
+        check(d.symT[d.error.peakAt] > 0.1 && d.symT[d.error.peakAt] < 0.1005, fmt("interference at 0.1 s: the worst symbol is at %.5f s", d.symT[d.error.peakAt]));
+        check(near(in / (double)ni, 0.3, 0.05) && out / (double)no < 0.02, fmt("EVM %.1f %% in it, %.2f %% out of it", 100 * in / (double)ni, 100 * out / (double)no));
+        AnaReq q = r->req;
+        std::string err;
+        check(anaSetOptions(q, "table=1", err), "the option " + err);
+        const auto t = run(q);
+        const std::string csv = analysisReport(*t), js = analysisReportJson(*t);
+        check(csv.find("# evm_rms_pct=") != std::string::npos && csv.find("time_s,i,q,evm_pct") != std::string::npos &&
+                  js.find("\"evm_rms_pct\"") != std::string::npos && js.find("\"phase_error_deg\"") != std::string::npos,
+              "the reports have the EVM and the table");
+        check(analysisReport(*r).find("time_s,i,q") == std::string::npos, "no table when it is not asked for");
+    }
+    {
+        // A filtered signal (raised cosine, 0.35) with 4 samples in a symbol, whose centers are
+        // between the samples: the interpolation must not add an error.
+        std::mt19937 rng(8);
+        const int sps = 4, ns = 20000;
+        cvec sy((size_t)ns), x((size_t)ns * sps);
+        for (auto& v : sy) v = std::complex<float>(std::polar(0.5, M_PI / 4 + M_PI / 2 * (double)(rng() % 4)));
+        for (int64_t k = 0; k < (int64_t)x.size(); ++k) {
+            std::complex<double> s = 0;
+            const double at = ((double)k - 1.5) / sps;
+            for (int m = (int)std::floor(at) - 12; m <= (int)std::floor(at) + 13; ++m) {
+                if (m < 0 || m >= ns) continue;
+                const double u = at - m, c = 1 - 4 * 0.35 * 0.35 * u * u;
+                const double sinc = std::abs(u) < 1e-9 ? 1 : std::sin(M_PI * u) / (M_PI * u);
+                s += std::complex<double>(sy[(size_t)m]) * sinc * (std::abs(c) < 1e-9 ? M_PI / 4 : std::cos(M_PI * 0.35 * u) / c);
+            }
+            x[(size_t)k] = std::complex<float>(s);
+        }
+        AnaReq q = request(AnaKind::Demod, writeFile("evmrc", x, fs, 0), (int64_t)x.size());
+        q.digital.mode = (int)DemodMode::QPSK;
+        const auto r = run(q);
+        check(near(r->digital.rate, fs / sps, 5), fmt("a filtered signal: %.1f Bd (250000)", r->digital.rate));
+        check(r->digital.error.evmRms < 0.03, fmt("its EVM %.2f %% (under 3 %%)", 100 * r->digital.error.evmRms));
+    }
+}
+
 void testCursors() {
     printf("symbol cursors\n");
     // 1 kBd, centers at 0.25 ms + k ms, a plot of 0 to 20 ms
@@ -875,6 +989,7 @@ int main() {
     testSymbols();
     testCyclo();
     testDemod();
+    testEvm();
     testDetect();
     testDetectThen();
     testDetectStages();
