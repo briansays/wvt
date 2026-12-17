@@ -183,7 +183,34 @@ std::string analysisReportJson(const AnaRes& r) {
             std::string bits;
             bits.reserve(d.bits.size());
             for (uint8_t b : d.bits) bits += (char)('0' + b);
+            const SymbolError& e = d.error;
+            if (!e.evm.empty()) {
+                o.num("evm_rms_pct", 100 * e.evmRms);
+                o.num("evm_rms_db", e.evmDb());
+                o.num("evm_peak_pct", 100 * e.evmPeak);
+                o.num("evm_peak_s", d.symT[e.peakAt]);
+                o.num("magnitude_error_rms_pct", 100 * e.magRms);
+                o.num("phase_error_rms_deg", e.phRms * 180 / M_PI);
+                o.flag("evm_unsure", e.unsure);
+            }
             o.text("bits", bits);
+            if (r.req.digital.table) {
+                o.array("time_s", d.symT);
+                if (e.evm.empty()) {
+                    o.array("value", d.soft);
+                } else {
+                    auto scaled = [](const std::vector<float>& v, double s) {
+                        std::vector<double> out(v.begin(), v.end());
+                        for (double& x : out) x *= s;
+                        return out;
+                    };
+                    o.array("i", d.soft);
+                    o.array("q", d.softQ);
+                    o.array("evm_pct", scaled(e.evm, 100));
+                    o.array("magnitude_error_pct", scaled(e.mag, 100));
+                    o.array("phase_error_deg", scaled(e.ph, 180 / M_PI));
+                }
+            }
             break;
         }
         case AnaKind::Detect: {

@@ -164,6 +164,9 @@ add_library(imgui_implot STATIC
   ${IMPLOT_DIR}/implot.cpp
   ${IMPLOT_DIR}/implot_items.cpp)
 target_include_directories(imgui_implot PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends ${IMPLOT_DIR})
+# 32-bit vertex indices. The OpenGL2 backend cannot split a large mesh, so with
+# 16 bits a plot with more than about 6500 markers was drawn with wrong vertices.
+target_compile_definitions(imgui_implot PUBLIC ImDrawIdx=ImU32)
 if(WVT_COCOA)
   # <OpenGL/gl.h> from the OpenGL framework.
   target_link_libraries(imgui_implot PUBLIC "-framework OpenGL")

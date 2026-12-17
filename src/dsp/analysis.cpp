@@ -310,6 +310,17 @@ cf lerpAt(const std::vector<cf>& v, double x) {
     return v[i] * (1 - f) + v[i + 1] * f;
 }
 
+// Cubic (4-point Lagrange) interpolation. Between the samples of a filtered signal
+// with few samples in a symbol, the error of the linear one is much larger.
+cf cubicAt(const std::vector<cf>& v, double x) {
+    const auto i = (int64_t)std::floor(x);
+    if (i < 1 || i + 2 >= (int64_t)v.size()) return lerpAt(v, x);
+    const auto f = (float)(x - (double)i);
+    const cf* p = &v[(size_t)i];
+    return p[-1] * (-f * (f - 1) * (f - 2) / 6) + p[0] * ((f + 1) * (f - 1) * (f - 2) / 2) +
+           p[1] * (-(f + 1) * f * (f - 2) / 2) + p[2] * ((f + 1) * f * (f - 1) / 6);
+}
+
 // --------------------------------------------------------------------------
 // Measurements
 // --------------------------------------------------------------------------
@@ -1370,7 +1381,7 @@ bool doDigital(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, 
             const cf cur = lerpAt(y, tau), mid = lerpAt(y, tau - sps / 2);
             if (!first) e = std::real((cur - prevC) * std::conj(mid)) / pw;
             prevC = cur;
-            syms.push_back(cur);
+            syms.push_back(cubicAt(y, tau));
         } else {
             const double cur = lerpAt(sr, tau), mid = lerpAt(sr, tau - sps / 2);
             if (!first) e = (cur - prevR) * mid / pw;
@@ -1406,6 +1417,7 @@ bool doDigital(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, 
             d.soft.push_back(v.real());
             d.softQ.push_back(v.imag());
         }
+        d.error = symbolError(d.soft, d.softQ, power == 4 ? 2 : 1);
         if (mode == DemodMode::BPSK) {
             d.bitsPerSymbol = 1;
             for (size_t k = 0; k < syms.size(); ++k) {
@@ -1729,7 +1741,7 @@ const char* analysisOptionHelp() {
            "max-samples=N  bins=N  carrier=none|mean|power|HZ  power=2|4|8  threshold=X\n"
            "hysteresis=DB  min-width=S  smooth=N  absolute=0|1  template=T0:T1  search=T0:T1\n"
            "method=envelope|envchange|frequency  rate=BD  t0=S  trace=i|q|am|fm|pm  np=N  blocks=N\n"
-           "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G\n"
+           "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G  table=0|1\n"
            "resolution=S  gap-time=S  gap-freq=HZ  min-bw=HZ  min-duration=S";
 }
 
@@ -1861,6 +1873,9 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
         r.cyclo.maxP = nextPow2((int64_t)v);
     } else if (key == "mode") {
         if (!pick({"ook", "fsk", "bpsk", "qpsk"}, r.digital.mode)) return false;
+    } else if (key == "table") {
+        if (!needNum(0, 1)) return false;
+        r.digital.table = v != 0;
     } else if (key == "differential") {
         r.digital.differential = value != "0";
     } else if (key == "loop") {
@@ -1924,6 +1939,46 @@ AnaReq anaOnlyKind(const AnaReq& r) {
         default: break;
     }
     return o;
+}
+
+double SymbolError::evmDb() const { return evmRms > 0 ? 20 * std::log10(evmRms) : -200; }
+
+SymbolError symbolError(const std::vector<float>& i, const std::vector<float>& q, int bitsPerSymbol) {
+    SymbolError r;
+    const size_t n = std::min(i.size(), q.size());
+    if (n == 0) return r;
+    const float d = bitsPerSymbol == 2 ? (float)M_SQRT1_2 : 1.f;
+    auto ideal = [&](size_t k) { return cf(i[k] < 0 ? -d : d, bitsPerSymbol == 2 ? (q[k] < 0 ? -d : d) : 0.f); };
+    // The size of the ideal points: the least-squares fit to the symbols.
+    double g = 0;
+    for (size_t k = 0; k < n; ++k) {
+        const cf c = ideal(k);
+        g += (double)i[k] * c.real() + (double)q[k] * c.imag();
+    }
+    r.scale = g / (double)n;
+    if (!(r.scale > 0)) return r;
+    r.evm.resize(n);
+    r.mag.resize(n);
+    r.ph.resize(n);
+    const auto inv = (float)(1 / r.scale);
+    double e2 = 0, m2 = 0, p2 = 0;
+    for (size_t k = 0; k < n; ++k) {
+        const cf c = ideal(k), v = cf(i[k], q[k]) * inv;
+        r.evm[k] = std::abs(v - c);
+        r.mag[k] = std::abs(v) - 1;
+        r.ph[k] = std::arg(v * std::conj(c));
+        e2 += (double)r.evm[k] * r.evm[k];
+        m2 += (double)r.mag[k] * r.mag[k];
+        p2 += (double)r.ph[k] * r.ph[k];
+        if (r.evm[k] > r.evm[r.peakAt]) r.peakAt = k;
+    }
+    r.evmRms = std::sqrt(e2 / (double)n);
+    r.magRms = std::sqrt(m2 / (double)n);
+    r.phRms = std::sqrt(p2 / (double)n);
+    r.evmPeak = r.evm[r.peakAt];
+    // Noise of this size makes about 1 % of the decisions wrong.
+    r.unsure = r.evmRms > (bitsPerSymbol == 2 ? 0.4 : 0.6);
+    return r;
 }
 
 std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancelled, Progress* progress) {
@@ -2113,10 +2168,26 @@ std::string analysisReport(const AnaRes& r) {
             o.line("# mode=%s rate_hz=%.6f carrier_hz=%.6f threshold=%.6g symbols=%zu bits=%zu%s",
                    demodModeName((DemodMode)r.req.digital.mode), d.rate, d.carrierHz, d.threshold, d.symT.size(),
                    d.bits.size(), d.truncated ? " (truncated)" : "");
+            const SymbolError& e = d.error;
+            if (!e.evm.empty())
+                o.line("# evm_rms_pct=%.4f evm_rms_db=%.3f evm_peak_pct=%.4f evm_peak_s=%.9f magnitude_error_rms_pct=%.4f "
+                       "phase_error_rms_deg=%.4f%s",
+                       100 * e.evmRms, e.evmDb(), 100 * e.evmPeak, d.symT[e.peakAt], 100 * e.magRms, e.phRms * 180 / M_PI,
+                       e.unsure ? " (unsure: many symbol decisions can be wrong)" : "");
             std::string bits;
             bits.reserve(d.bits.size());
             for (uint8_t b : d.bits) bits += (char)('0' + b);
             for (size_t i = 0; i < bits.size(); i += 64) o.s += bits.substr(i, 64) + "\n";
+            if (r.req.digital.table) {
+                const bool psk = !e.evm.empty();
+                o.line(psk ? "time_s,i,q,evm_pct,magnitude_error_pct,phase_error_deg" : "time_s,value");
+                for (size_t k = 0; k < d.symT.size(); ++k) {
+                    if (psk)
+                        o.line("%.9f,%.6g,%.6g,%.4f,%.4f,%.4f", d.symT[k], d.soft[k], d.softQ[k], 100 * e.evm[k], 100 * e.mag[k],
+                               e.ph[k] * 180 / M_PI);
+                    else o.line("%.9f,%.6g", d.symT[k], d.soft[k]);
+                }
+            }
             break;
         }
         case AnaKind::Detect: {

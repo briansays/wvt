@@ -563,8 +563,11 @@ private:
     int anPulseSel_ = -1;
     int anDetSel_ = -1;
     // The detection list stays after a click on a signal moves the view or the
-    // channel (which change the region); anDetStale_: the region is not the list's.
-    bool anDetHold_ = false, anDetStale_ = false;
+    // channel (which change the region); anStale_: the region is not that of the result shown.
+    bool anDetHold_ = false, anStale_ = false;
+    bool anDemHold_ = false;  // the same for a symbol on the Demodulation tab
+    int anSymSel_ = -1, anErrShow_ = 0;  // the selected symbol; the error plot: 0 EVM, 1 magnitude, 2 phase
+    void drawSymbolError(const AnaRes& r, float w, float h);
     int anTmplSrc_ = 0, anTmplBookmark_ = 0;  // correlation template: time markers or a bookmark
     bool anSearchView_ = false;               // search the view, else the whole segment
     double anCycloRange_ = 40;

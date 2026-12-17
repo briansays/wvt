@@ -241,8 +241,25 @@ struct DigitalParams {
     bool differential = false;  // BPSK, QPSK: a symbol is the phase change
     double loopGain = 0.02;     // timing loop (0 = fixed timing)
     int maxSymbols = 1'000'000;
+    bool table = false;         // the reports also list each symbol
     bool operator==(const DigitalParams&) const = default;
 };
+// The error of the PSK symbols against the nearest ideal points (issue #149).
+// Relative to the size of the ideal points, which for PSK is both their RMS and
+// their peak. The ideal points come from the decisions: with many wrong
+// decisions, the error is too small (unsure).
+struct SymbolError {
+    std::vector<float> evm;  // the length of the error vector, 1 = 100 %
+    std::vector<float> mag;  // the magnitude error, 1 = 100 %
+    std::vector<float> ph;   // the phase error (rad)
+    double evmRms = NAN, evmPeak = NAN, magRms = NAN, phRms = NAN;
+    size_t peakAt = 0;      // the symbol with the largest EVM
+    double scale = 0;       // the magnitude of the ideal points, in the units of the symbols
+    bool unsure = false;
+    double evmDb() const;   // 20 log10(evmRms); the MER is this with the opposite sign
+};
+SymbolError symbolError(const std::vector<float>& i, const std::vector<float>& q, int bitsPerSymbol);
+
 struct DigitalRes {
     double rate = 0;           // used
     double carrierHz = 0;      // PSK: the removed offset (Hz from the channel center)
@@ -252,6 +269,7 @@ struct DigitalRes {
     std::vector<uint8_t> bits;       // one per byte, 0 or 1
     int bitsPerSymbol = 1;
     bool truncated = false;
+    SymbolError error;  // PSK; else empty
 };
 
 // --- signal detection ------------------------------------------------------

@@ -182,7 +182,8 @@ void App::clearAnalysis() {
     anBitsFor_ = nullptr;
     anPulseSel_ = -1;
     anDetSel_ = -1;
-    anDetHold_ = false;
+    anDetHold_ = anDemHold_ = false;
+    anSymSel_ = -1;
     if (anWorker_) anWorker_->invalidate();
 }
 
@@ -308,7 +309,7 @@ JsonValue App::analysisToJson() const {
     j += ", \"demod\": {\"mode\": " + q(demodModeName((DemodMode)r.digital.mode)) + ", \"rate\": " + n(r.digital.rate) +
          ", \"auto\": " + b(r.digital.autoThreshold) + ", \"threshold\": " + n(r.digital.threshold) +
          ", \"differential\": " + b(r.digital.differential) + ", \"loop\": " + n(r.digital.loopGain) +
-         ", \"hex\": " + b(anBitsHex_) + ", \"file\": " + jsonQuote(anBitsPath_) + "}";
+         ", \"error_plot\": " + i(anErrShow_) + ", \"hex\": " + b(anBitsHex_) + ", \"file\": " + jsonQuote(anBitsPath_) + "}";
     j += ", \"detect\": {\"nfft\": " + i(r.detect.nfft) + ", \"window\": " + q(windowName((WindowType)r.detect.window)) +
          ", \"resolution_s\": " + n(r.detect.resolutionS) + ", \"auto\": " + b(r.detect.autoThreshold) +
          ", \"threshold_db\": " + n(r.detect.thresholdDb) + ", \"gap_s\": " + n(r.detect.gapS) + ", \"gap_hz\": " +
@@ -411,6 +412,7 @@ void App::analysisFromJson(const JsonValue& v) {
         r.digital.differential = o->boolean("differential");
         r.digital.loopGain = num(o, "loop", def.digital.loopGain, 0, 0.5);
         anBitsHex_ = o->boolean("hex");
+        anErrShow_ = (int)num(o, "error_plot", 0, 0, 2);
         const std::string f = o->string("file");
         if (!f.empty()) snprintf(anBitsPath_, sizeof anBitsPath_, "%s", f.c_str());
     }
@@ -601,14 +603,18 @@ void App::drawAnalysisWindow() {
         req.cons.symbolT0 = 0;
     }
     req = anaOnlyKind(req);
-    anDetStale_ = false;
+    anStale_ = false;
     if (req.kind == AnaKind::Detect) {
         // A change of the settings of the tab ends the hold.
         const auto& cur = anRes_[shown];
         if (anDetHold_ && (!cur || !(cur->req.detect == req.detect))) anDetHold_ = false;
-        anDetStale_ = anDetHold_ && cur && !(cur->req == req);
+        anStale_ = anDetHold_ && cur && !(cur->req == req);
+    } else if (req.kind == AnaKind::Demod) {
+        const auto& cur = anRes_[shown];
+        if (anDemHold_ && (!cur || !(cur->req.digital == req.digital))) anDemHold_ = false;
+        anStale_ = anDemHold_ && cur && !(cur->req == req);
     }
-    if (ready && !anDetStale_) {
+    if (ready && !anStale_) {
         const auto& cur = anRes_[shown];
         if (!cur || !(cur->req == req)) anWorker_->submit(req);
     }
@@ -643,8 +649,8 @@ void App::drawAnalysisWindow() {
         case AnaKind::Correlation: drawAnCorrelation(fresh ? res.get() : nullptr); break;
         case AnaKind::Symbols: drawAnSymbols(fresh ? res.get() : nullptr); break;
         case AnaKind::Cyclo: drawAnCyclo(fresh ? res.get() : nullptr); break;
-        case AnaKind::Demod: drawAnDemod(fresh ? res.get() : nullptr); break;
-        case AnaKind::Detect: drawAnDetect(res && res->err.empty() && (ready || anDetStale_) ? res.get() : nullptr); break;
+        case AnaKind::Demod: drawAnDemod(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
+        case AnaKind::Detect: drawAnDetect(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
         default: break;
     }
     ImGui::End();
@@ -1449,10 +1455,13 @@ void App::drawAnDemod(const AnaRes* r) {
     ImGui::SetItemTooltip("The gain of the Gardner timing loop. 0 = fixed timing from the estimate.");
     if (!r) return;
     const DigitalRes& d = r->digital;
+    // The mode of the result, not of the control: after a change of the mode, the
+    // old result stays until the new one is ready, and an FSK one has no Q values.
+    const int mode = r->req.digital.mode;
     ImGui::Text("%zu symbols, %zu bits%s at %s%s", d.symT.size(), d.bits.size(), d.truncated ? " (the first only)" : "",
                 fmtSI(d.rate, "Bd", 7).c_str(),
-                p.mode >= (int)DemodMode::BPSK ? (", carrier offset " + fmtSI(d.carrierHz, "Hz", 6)).c_str()
-                                               : (", threshold " + fmtSI(d.threshold, p.mode == (int)DemodMode::FSK ? "Hz" : "FS", 5)).c_str());
+                mode >= (int)DemodMode::BPSK ? (", carrier offset " + fmtSI(d.carrierHz, "Hz", 6)).c_str()
+                                             : (", threshold " + fmtSI(d.threshold, mode == (int)DemodMode::FSK ? "Hz" : "FS", 5)).c_str());
     // the bits as text, or as hexadecimal
     ImGui::Checkbox("Hexadecimal", &anBitsHex_);
     ImGui::SameLine();
@@ -1524,12 +1533,31 @@ void App::drawAnDemod(const AnaRes* r) {
             }
         }
     }
-    const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetContentRegionAvail().y;
+    const bool psk = mode >= (int)DemodMode::BPSK;
+    const bool errs = psk && !d.error.evm.empty();
+    if (errs) {
+        const SymbolError& e = d.error;
+        ImGui::Text("EVM %.2f %% RMS (%.1f dB), peak %.1f %% at %s.   Magnitude error %.2f %%, phase error %.2f deg RMS",
+                    100 * e.evmRms, e.evmDb(), 100 * e.evmPeak, fmtSI(d.symT[e.peakAt], "s", 7).c_str(), 100 * e.magRms,
+                    e.phRms * 180 / M_PI);
+        ImGui::SetItemTooltip("The distance of each symbol from the nearest ideal point, relative to the size of the\n"
+                              "ideal points. The MER is the same value in dB with a positive sign.");
+        if (e.unsure) {
+            ImGui::SameLine();
+            ImGui::TextColored(kColWarn, "Many symbols can be wrong: the real EVM is higher");
+        }
+    }
+    if (anStale_) {
+        ImGui::TextColored(kColWarn, "This result is for the region and channel before you selected a symbol.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Update")) anDemHold_ = false;
+    }
     const float gy = ImGui::GetStyle().ItemSpacing.y;
+    const float w = ImGui::GetContentRegionAvail().x, full = ImGui::GetContentRegionAvail().y;
+    const float h = errs ? (full - gy) * 0.58f : full;
     ImGui::InputTextMultiline("##anbits", anBitsText_.data(), anBitsText_.size() + 1, ImVec2(w * 0.5f, h),
                               ImGuiInputTextFlags_ReadOnly);
     ImGui::SameLine();
-    const bool psk = p.mode >= (int)DemodMode::BPSK;
     if (psk) {
         const float side = std::min(ImGui::GetContentRegionAvail().x, h);
         if (ImPlot::BeginPlot("Symbols##andsym", ImVec2(side, side), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
@@ -1537,11 +1565,21 @@ void App::drawAnDemod(const AnaRes* r) {
             const size_t m = std::min<size_t>(d.soft.size(), 20000);
             ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 1.5f, kColA, 0, kColA);
             ImPlot::PlotScatter("##s", d.soft.data(), d.softQ.data(), (int)m);
+            if (errs) {
+                const double c = d.error.scale * (d.bitsPerSymbol == 2 ? M_SQRT1_2 : 1);
+                const double ix[4] = {c, -c, c, -c}, iq[4] = {c, c, -c, -c}, bq[2] = {0, 0};
+                ImPlot::SetNextMarkerStyle(ImPlotMarker_Plus, 7, kColB, 2, kColB);
+                ImPlot::PlotScatter("Ideal", ix, d.bitsPerSymbol == 2 ? iq : bq, d.bitsPerSymbol == 2 ? 4 : 2);
+            }
+            if (anSymSel_ >= 0 && anSymSel_ < (int)d.softQ.size()) {
+                ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 6, ImVec4(0, 0, 0, 0), 2, kColC);
+                ImPlot::PlotScatter("Selected", &d.soft[(size_t)anSymSel_], &d.softQ[(size_t)anSymSel_], 1);
+            }
             snapNotePlot(SnapPlot::Analysis);
             ImPlot::EndPlot();
         }
     } else if (ImPlot::BeginPlot("Decision values##andsoft", ImVec2(-1, h), ImPlotFlags_NoLegend)) {
-        ImPlot::SetupAxes("Symbol", p.mode == (int)DemodMode::FSK ? "Hz from the threshold" : "Amplitude from the threshold",
+        ImPlot::SetupAxes("Symbol", mode == (int)DemodMode::FSK ? "Hz from the threshold" : "Amplitude from the threshold",
                           0, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisLimits(ImAxis_X1, 0, std::min<double>(200, (double)d.soft.size()), ImPlotCond_Once);
         ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 2, kColA, 0, kColA);
@@ -1552,7 +1590,96 @@ void App::drawAnDemod(const AnaRes* r) {
         snapNotePlot(SnapPlot::Analysis);
         ImPlot::EndPlot();
     }
-    (void)gy;
+    if (errs) drawSymbolError(*r, w, full - gy - h);
+}
+
+// The error of each symbol over time (issue #149). A click shows the symbol in the viewer.
+void App::drawSymbolError(const AnaRes& r, float w, float h) {
+    const DigitalRes& d = r.digital;
+    const SymbolError& e = d.error;
+    static const char* const names[] = {"EVM", "Magnitude error", "Phase error"};
+    const bool fit = anFitFor_[(int)AnaKind::Demod] != &r;
+    anFitFor_[(int)AnaKind::Demod] = &r;
+    if (fit) anSymSel_ = -1;  // a symbol of the result before
+    auto select = [&](size_t k) {
+        anSymSel_ = (int)k;
+        anDemHold_ = true;
+        setView(d.symT[k] - 10 / d.rate, d.symT[k] + 10 / d.rate);
+    };
+    ImGui::BeginGroup();
+    labelled("Show");
+    ImGui::SetNextItemWidth(emW(11));
+    ImGui::Combo("##anderr", &anErrShow_, names, 3);
+    ImGui::SameLine();
+    if (ImGui::Button("Worst symbol")) select(e.peakAt);
+    ImGui::SetItemTooltip("Select the symbol with the largest EVM and show it");
+    if (anSymSel_ >= 0 && anSymSel_ < (int)e.evm.size()) {
+        const auto k = (size_t)anSymSel_;
+        ImGui::SameLine();
+        ImGui::Text("Symbol %d at %s: EVM %.1f %%, magnitude %+.1f %%, phase %+.1f deg", anSymSel_, fmtSI(d.symT[k], "s", 8).c_str(),
+                    100 * e.evm[k], 100 * e.mag[k], e.ph[k] * 180 / M_PI);
+    }
+    const std::vector<float>& v = anErrShow_ == 1 ? e.mag : anErrShow_ == 2 ? e.ph : e.evm;
+    const double unit = anErrShow_ == 2 ? 180 / M_PI : 100;
+    const float ph = std::max(ImGui::GetFontSize() * 6, h - ImGui::GetFrameHeightWithSpacing());
+    if (ImPlot::BeginPlot("##anderrp", ImVec2(w, ph), ImPlotFlags_NoLegend)) {
+        ImPlot::SetupAxes(nullptr, anErrShow_ == 2 ? "Degrees" : "%", 0, ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
+        ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+        ImPlot::SetupAxisLimits(ImAxis_X1, d.symT.front(), std::max(d.symT.back(), d.symT.front() + 1e-12), fit ? ImPlotCond_Always : ImPlotCond_Once);
+        // The symbols in view. Few: a dot for each one. Many: the largest error in each of 2000 groups.
+        const ImPlotRect lim = ImPlot::GetPlotLimits();
+        const auto a = (size_t)(std::lower_bound(d.symT.begin(), d.symT.end(), lim.X.Min) - d.symT.begin());
+        const auto b = (size_t)(std::upper_bound(d.symT.begin(), d.symT.end(), lim.X.Max) - d.symT.begin());
+        const size_t n = b > a ? b - a : 0;
+        std::vector<double> x, y;
+        const size_t per = n <= 5000 ? 1 : n / 2000;
+        for (size_t k = a; k < b; k += per) {
+            size_t m = k;
+            for (size_t i = k; i < std::min(b, k + per); ++i)
+                if (std::abs(v[i]) > std::abs(v[m])) m = i;
+            x.push_back(d.symT[m]);
+            y.push_back(v[m] * unit);
+        }
+        if (per == 1) {
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 1.5f, kColA, 0, kColA);
+            ImPlot::PlotScatter("Symbols", x.data(), y.data(), (int)x.size());
+        } else {
+            ImPlot::SetNextLineStyle(kColA);
+            ImPlot::PlotLine("Largest", x.data(), y.data(), (int)x.size());
+        }
+        // The trend: the RMS of groups of symbols (the mean for the signed errors).
+        const size_t grp = std::max<size_t>(16, n / 400);
+        x.clear();
+        y.clear();
+        for (size_t k = a; k + grp <= b; k += grp) {
+            double s = 0;
+            for (size_t i = k; i < k + grp; ++i) s += anErrShow_ == 0 ? (double)v[i] * v[i] : (double)v[i];
+            s /= (double)grp;
+            x.push_back(0.5 * (d.symT[k] + d.symT[k + grp - 1]));
+            y.push_back((anErrShow_ == 0 ? std::sqrt(s) : s) * unit);
+        }
+        ImPlot::SetNextLineStyle(kColB, 2);
+        ImPlot::PlotLine("Trend", x.data(), y.data(), (int)x.size());
+        if (anSymSel_ >= 0 && anSymSel_ < (int)v.size()) {
+            ImPlot::SetNextLineStyle(kColC);
+            ImPlot::PlotInfLines("Selected", &d.symT[(size_t)anSymSel_], 1);
+        }
+        // A click (not a drag, which moves the plot) selects the nearest symbol and shows it.
+        if (n > 0 && ImPlot::IsPlotHovered() && ImGui::IsMouseReleased(0) &&
+            ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16) {
+            const double t = ImPlot::GetPlotMousePos().x;
+            auto i = (size_t)(std::lower_bound(d.symT.begin(), d.symT.end(), t) - d.symT.begin());
+            i = std::min(i, d.symT.size() - 1);
+            if (i > 0 && t - d.symT[i - 1] < d.symT[i] - t) --i;
+            // In a group, the one that is drawn.
+            if (per > 1)
+                for (size_t k = i > per ? i - per : 0, e1 = std::min(d.symT.size(), i + per); k < e1; ++k)
+                    if (std::abs(v[k]) > std::abs(v[i])) i = k;
+            select(i);
+        }
+        ImPlot::EndPlot();
+    }
+    ImGui::EndGroup();
 }
 
 // ---------------------------------------------------------------------------
@@ -1615,7 +1742,7 @@ void App::drawAnDetect(const AnaRes* r) {
                 d.truncated ? " (the first only)" : "", dbText(d.noiseDb, "dBFS/bin").c_str(),
                 dbText(d.thresholdDb, "dBFS/bin").c_str(), fmtSI(d.rowS, "s", 4).c_str(), d.fftsPerRow,
                 fmtSI(d.rbwHz, "Hz", 4).c_str());
-    if (anDetStale_) {
+    if (anStale_) {
         ImGui::TextColored(kColWarn, "This list is for the region and channel before you selected a signal.");
         ImGui::SameLine();
         if (ImGui::SmallButton("Update")) anDetHold_ = false;
