@@ -1809,8 +1809,16 @@ of a row and the RBW. The table has one row for each signal, in time order:
 
 The plot shows the spectrogram of the region, with a box on each signal. Click a row or a box to
 show the signal in the file viewer. **Tune channel** (or a double-click on a row) sets the
-viewer's channel filter to the selected signal, with 20 % more than its bandwidth. **Add as
-bookmarks** adds a bookmark for the time of each signal. **Copy table** copies the list as CSV.
+viewer's channel filter to the selected signal, with 20 % more than its bandwidth.
+
+**Pulses**, **Symbols** and **Demodulation** analyze the selected signal alone on that tab. Each
+one sets the channel filter as **Tune channel** does, puts the time markers (T1 and T2) on the
+time of the signal, and selects them as the region. For **Pulses**, the time has a margin of 10 %
+of the duration (2 rows or more), so that the first and the last edge are in it. To change the
+region, drag the markers. The list stays on the **Detection** tab, for the next signal.
+
+**Add as bookmarks** adds a bookmark for the time of each signal. **Copy table** copies the list as
+CSV.
 
 **Save as annotations** writes the signals into the recording's `.sigmf-meta` as
 [SigMF annotations](#sigmf-annotations), after you confirm. The viewer then shows them on the

@@ -445,6 +445,20 @@ void detectImage(const DetectGrid& g, DetectRes& d) {
 }
 
 // --------------------------------------------------------------------------
+// One signal as the region of another kind
+// --------------------------------------------------------------------------
+AnaRegion detectRegion(const AnaRegion& g, const DetectRes& d, const Detection& u, AnaKind kind, int64_t lo, int64_t hi) {
+    AnaRegion r = g;
+    const double m = kind == AnaKind::Pulses ? std::max(0.1 * u.duration(), 2 * d.rowS) : 0;
+    r.s0 = std::clamp<int64_t>(std::llround((u.t0 - m) * g.src.fs), lo, hi);
+    r.s1 = std::clamp<int64_t>(std::llround((u.t1 + m) * g.src.fs), r.s0, hi);
+    r.chanEnable = true;
+    r.chanOffset = u.fCenter - g.src.fc;
+    r.chanBw = std::min(std::max(1.2 * u.bw(), d.rbwHz), g.src.fs);
+    return r;
+}
+
+// --------------------------------------------------------------------------
 // SigMF annotations
 // --------------------------------------------------------------------------
 std::vector<SigmfAnnotation> detectAnnotations(const std::vector<Detection>& sig, double fs) {
