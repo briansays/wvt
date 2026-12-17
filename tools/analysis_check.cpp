@@ -628,6 +628,99 @@ void testEvm() {
     }
 }
 
+// Phase noise (issue #150).
+void testPhaseNoise() {
+    printf("phase noise\n");
+    const double fs = 1e6, fc = 100e6;
+    const int64_t n = 1 << 22;
+    {
+        // The generator's random walk: L(f) = linewidth / (2 pi f^2).
+        WaveformParams p;
+        p.mode = GenMode::CW;
+        p.rate = fs;
+        p.fc = fc;
+        p.offset = 12345.6;
+        p.ampDb = -6;
+        p.linewidth = 10;
+        const auto r = run(request(AnaKind::PhaseNoise, writeFile("pnlw", generate(p, n), fs, fc), n));
+        const PhaseNoiseRes& o = r->phase;
+        check(near(o.carrierHz, fc + 12345.6, 30), fmt("carrier %.1f Hz from 100.0123456 MHz", o.carrierHz - fc - 12345.6));
+        double worst = 0, mean = 0;
+        int cnt = 0;
+        for (size_t i = 0; i < o.f.size(); ++i) {
+            if (o.f[i] < 100 || o.f[i] > 50e3) continue;
+            const double d = o.l[i] - 10 * std::log10(10 / (2 * M_PI * o.f[i] * o.f[i]));
+            worst = std::max(worst, std::abs(d));
+            mean += d;
+            ++cnt;
+        }
+        check(cnt > 45 && near(mean / cnt, 0, 0.3) && worst < 2, fmt("a 10 Hz linewidth, 100 Hz to 50 kHz: mean error %.2f dB, largest %.2f dB", mean / cnt, worst));
+        for (const PhaseSpur& d : o.decades)
+            if (d.f >= 999 && d.f <= 10001) check(near(d.dbc, 10 * std::log10(10 / (2 * M_PI * d.f * d.f)), 1), fmt("at %.0f Hz: %.2f dBc/Hz", d.f, d.dbc));
+        check(o.spurs.empty(), fmt("no false spurs (%.0f)", (double)o.spurs.size()));
+    }
+    {
+        // White phase noise of 0.02 rad, a phase modulation of 0.01 rad peak at 12.5 kHz
+        // (-46.02 dBc) and one of 0.001 rad at 777 Hz (-66.02 dBc), and a drift of 50 Hz/s.
+        std::mt19937 rng(12);
+        std::normal_distribution<double> g(0, 0.02);
+        cvec x((size_t)n);
+        double sum = 0;
+        for (int64_t k = 0; k < n; ++k) {
+            const double t = (double)k / fs;
+            const double ph = g(rng) + 0.01 * std::sin(2 * M_PI * 12.5e3 * t) + 0.001 * std::sin(2 * M_PI * 777 * t);
+            sum += ph * ph;
+            x[(size_t)k] = std::complex<float>(std::polar(0.5, ph + 2 * M_PI * (-40e3 * t + 25 * t * t)));
+        }
+        const double rms = std::sqrt(sum / (double)n);
+        const Source s = writeFile("pnspur", x, fs, fc);
+        AnaReq q = request(AnaKind::PhaseNoise, s, n);
+        auto r = run(q);
+        const PhaseNoiseRes& o = r->phase;
+        check(near(o.driftHzS, 50, 0.1), fmt("drift %.3f Hz/s (50)", o.driftHzS));
+        check(o.spurs.size() == 2, fmt("2 spurs (%.0f)", (double)o.spurs.size()));
+        if (o.spurs.size() == 2) {
+            check(near(o.spurs[0].f, 777, 0.5) && near(o.spurs[0].dbc, -66.02, 0.5), fmt("a spur at %.2f Hz, %.2f dBc (777, -66.02)", o.spurs[0].f, o.spurs[0].dbc));
+            check(near(o.spurs[1].f, 12500, 5) && near(o.spurs[1].dbc, -46.02, 0.2), fmt("a spur at %.1f Hz, %.2f dBc (12500, -46.02)", o.spurs[1].f, o.spurs[1].dbc));
+        }
+        // White phase noise: L = sigma^2 / rate. The spurs are not in the curve.
+        const double want = 10 * std::log10(0.02 * 0.02 / fs);
+        double worst = 0;
+        for (size_t i = 0; i < o.f.size(); ++i)
+            if (o.f[i] > 300) worst = std::max(worst, std::abs(o.l[i] - want));
+        check(worst < 1, fmt("white phase noise at %.2f dBc/Hz: largest error %.2f dB", want, worst));
+        check(near(o.rmsRad, rms, 0.02 * rms), fmt("integrated phase error %.5f rad, in the time domain %.5f", o.rmsRad, rms));
+        check(near(o.jitterS, rms / (2 * M_PI * (fc - 40e3)), 1e-12), fmt("jitter %.2f ps", o.jitterS * 1e12));
+        check(o.warn.empty(), "no warning " + o.warn);
+        std::string err;
+        check(anaSetOptions(q, "offsets=10k:20k,per-decade=10", err), "the options " + err);
+        r = run(q);
+        check(near(r->phase.rmsRad, std::sqrt(0.02 * 0.02 * 2 * 10e3 / fs + 0.01 * 0.01 / 2), 2e-4), fmt("from 10 to 20 kHz: %.5f rad", r->phase.rmsRad));
+        const std::string csv = analysisReport(*r), js = analysisReportJson(*r);
+        check(csv.find("offset_hz,dbc_per_hz") != std::string::npos && csv.find("spur_offset_hz,dbc") != std::string::npos &&
+                  js.find("\"phase_error_rms_deg\"") != std::string::npos && js.find("\"spurs\"") != std::string::npos,
+              "the reports have the curve and the spurs");
+        check(!anaSetOptions(q, "offsets=20k:10k", err), "offsets in the wrong order are refused");
+        // In a channel: the same level, up to the edge of the channel.
+        q = request(AnaKind::PhaseNoise, s, n);
+        q.reg.chanEnable = true;
+        q.reg.chanOffset = -40e3;
+        q.reg.chanBw = 100e3;
+        r = run(q);
+        check(r->phase.fHi <= 50e3 && r->phase.spurs.size() == 2, fmt("in a 100 kHz channel: up to %.0f Hz", r->phase.fHi));
+        for (const PhaseSpur& d : r->phase.decades)
+            if (d.f > 900) check(near(d.dbc, want, 1), fmt("at %.0f Hz: %.2f dBc/Hz", d.f, d.dbc));
+    }
+    {
+        const cvec q = qpsk(1 << 18, fs, 3e3, 125e3);
+        check(!run(request(AnaKind::PhaseNoise, writeFile("pnq", q, fs, 0), 1 << 18))->phase.warn.empty(), "QPSK gives a warning");
+        check(std::isnan(run(request(AnaKind::PhaseNoise, writeFile("pnq2", q, fs, -fc), 1 << 18))->phase.jitterS), "no jitter without a carrier frequency");
+        const Source z = writeFile("pnz", cvec(4096), fs, 0);
+        check(!run(request(AnaKind::PhaseNoise, z, 4096))->err.empty(), "no signal: an error");
+        check(!run(request(AnaKind::PhaseNoise, z, 500))->err.empty(), "a short region: an error");
+    }
+}
+
 void testCursors() {
     printf("symbol cursors\n");
     // 1 kBd, centers at 0.25 ms + k ms, a plot of 0 to 20 ms
@@ -1042,6 +1135,7 @@ int main() {
     testCyclo();
     testDemod();
     testEvm();
+    testPhaseNoise();
     testDetect();
     testDetectThen();
     testDetectStages();

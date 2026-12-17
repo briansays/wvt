@@ -17,7 +17,7 @@
 #include "dsp/density.h"
 #include "dsp/engine.h"
 
-enum class AnaKind : int { Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, Count };
+enum class AnaKind : int { Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, PhaseNoise, Count };
 constexpr int kAnaKinds = (int)AnaKind::Count;
 // "measure", "spectrum", ... (the --analyze names), and the tab labels.
 const char* anaKindName(AnaKind k);
@@ -316,6 +316,27 @@ struct DetectRes {
 };
 
 // --- the request -----------------------------------------------------------
+// --- phase noise (issue #150) ------------------------------------------------
+struct PhaseNoiseParams {
+    int perDecade = 20;              // points of the curve in a decade (fewer = smoother)
+    double intLo = 0, intHi = 0;     // Hz: the offsets of the integrated phase error; 0 = the end of the curve
+    bool operator==(const PhaseNoiseParams&) const = default;
+};
+struct PhaseSpur {
+    double f = 0, dbc = 0;  // offset (Hz), level of one sideband (dBc)
+};
+struct PhaseNoiseRes {
+    double carrierHz = 0;             // absolute Hz, the mean
+    double driftHzS = 0;              // the linear drift that was removed (Hz/s)
+    std::vector<double> f, l;         // the curve without the spurs: offset (Hz), L(f) (dBc/Hz)
+    std::vector<PhaseSpur> decades;   // the curve at 1, 10, 100 ... Hz (dBc/Hz)
+    std::vector<PhaseSpur> spurs;     // by offset
+    double fLo = 0, fHi = 0;          // the offsets of the curve
+    double intLo = 0, intHi = 0;      // the offsets used for the two values below
+    double rmsRad = NAN, jitterS = NAN;  // with the spurs; the jitter needs a carrier over 0 Hz
+    std::string warn;                 // why the result can be wrong
+};
+
 struct AnaReq {
     AnaKind kind = AnaKind::Measure;
     AnaRegion reg;
@@ -329,6 +350,7 @@ struct AnaReq {
     CycloParams cyclo;
     DigitalParams digital;
     DetectParams detect;
+    PhaseNoiseParams phase;
     bool operator==(const AnaReq&) const = default;
 };
 
@@ -351,6 +373,7 @@ struct AnaRes {
     CycloRes cyclo;
     DigitalRes digital;
     DetectRes detect;
+    PhaseNoiseRes phase;
 };
 
 // r with only the settings of r.kind (the others at their defaults), so that

@@ -1931,11 +1931,41 @@ Notes:
 - Each start and end time is to the time of one row. To measure the edges of a pulse, use the
   **Pulses** tab.
 
+#### Phase noise
+
+The **Phase noise** tab shows the quality of a carrier. The curve is the single-sideband phase
+noise L(f) in dBc/Hz, as a function of the offset from the carrier. The signal must be a carrier
+without modulation. Put the channel filter around the carrier if there are other signals.
+
+| Control | Function |
+|---|---|
+| **Points per decade** | Each point is the mean of the FFT bins around it. Fewer points give a smoother curve |
+| **Integrate from**, **to** | The offsets of the integrated phase error and of the jitter. Empty: the ends of the curve |
+
+The table shows the carrier frequency, its drift, the integrated phase error (degrees RMS), the
+jitter (seconds RMS), and L(f) at 1 Hz, 10 Hz, 100 Hz and so on. The jitter is the phase error as a
+time at the carrier frequency. Thus the center frequency of the file must be correct.
+
+A spur is a line in the spectrum of the phase. The plot and the table show the level of each spur
+in dBc. The curve does not contain the spurs, but the integrated phase error does.
+
+A longer region gives smaller offsets. The smallest offset is approximately 24 to 48 divided by
+the length of the region. For example, a region of 1 s starts at 24 Hz to 48 Hz.
+
+The result has these limits:
+
+- The result contains the phase noise of the receiver. Thus a receiver can hide the noise of a good
+  source. To find the limit of the receiver, record a reference that is much better.
+- The noise of the receiver sets the floor at large offsets.
+- The channel filter makes the level lower near the edge of the channel. Use a channel that is wider
+  than the offsets of interest.
+- wvt shows a warning if the signal has modulation, or if the SNR is too low.
+
 #### Analysis on the command line
 
 | Option | Function |
 |---|---|
-| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod` or `detect` |
+| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod`, `detect` or `phasenoise` |
 | `--analyze-out F` | With `--analyze`: do not open a window. Write the result to `F` as text, then stop. `-` writes it to the terminal |
 | `--analyze-format text\|json` | The format of `--analyze-out`. The default is JSON when `F` ends in `.json`, else text. Refer to [The JSON result](#the-json-result) |
 | `--analyze-opt K=V,...` | The settings of the tab. Refer to the table below |
@@ -1972,6 +2002,8 @@ wvt does not replace a file that exists.
 | `resolution` | Detection | The time of one row, in seconds |
 | `gap-time`, `gap-freq` | Detection | As **Join gaps**, in seconds and in Hz |
 | `min-bw`, `min-duration` | Detection | As **Min BW** and **Min duration** |
+| `per-decade` | Phase noise | As **Points per decade** |
+| `offsets=LO:HI` | Phase noise | As **Integrate from** and **to**, in Hz |
 
 The output starts with lines that start with `#`. These lines give the kind, the sample rate, the
 channel center, the first time and the number of samples, and the summary values. CSV rows follow.
@@ -1984,6 +2016,7 @@ wvt cap.sigmf-meta --analyze demod --analyze-opt mode=fsk,rate=9600 --analyze-ou
 wvt cap.sigmf-meta --analyze detect --analyze-opt nfft=4096,min-duration=5m --analyze-out signals.csv
 wvt cap.sigmf-meta --analyze detect --analyze-out - --analyze-annotate
 wvt cap.sigmf-meta --analyze detect --analyze-out signals.json
+wvt cap.sigmf-meta --chan 300k:150k --analyze phasenoise --analyze-opt offsets=100:10k --analyze-out -
 ```
 
 ##### The JSON result
@@ -3945,6 +3978,26 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
    the intersymbol interference of a signal that needs one (for example, a root-raised-cosine
    signal). Step 4 removes the mean phase of each block of 256 symbols. Thus a slow phase error is
    not in the EVM, and a fast change of the phase can show as steps between the blocks.
+
+#### The phase noise calculations
+
+1. **Carrier.** wvt finds the strongest line in the channel and moves it to 0 Hz. It then calculates
+   the phase of each sample, without the jumps of 360 degrees.
+2. **Drift.** wvt removes the mean frequency and the linear drift of the frequency with a
+   least-squares fit.
+3. **Spectrum.** The spectrum of the phase uses a different FFT size for each range of offsets. The
+   shortest FFT has 1024 points, and each subsequent one is 8 times longer. The longest is not more
+   than a quarter of the region. Each FFT has a Blackman-Harris window and overlaps by half. wvt
+   removes the mean and the slope of each segment.
+4. **L(f).** L(f) is half of the one-sided power spectral density of the phase (IEEE 1139).
+5. **Spurs.** A spur is a bin that is more than 3 dB, and more than the noise can be, over the median
+   of the bins around it. Its level is the sum of its bins less the noise. Offsets below 16 bins of
+   the longest FFT have no spur detection.
+6. **Phase error.** The phase error is the square root of two times the integral of L(f). The jitter
+   is the phase error divided by 2 pi times the carrier frequency.
+
+wvt shows a warning in these conditions: the phase changes by more than 1 rad between samples, the
+amplitude changes by more than 25 % RMS, or the phase error is more than 1 rad.
 
 #### The analysis self-checks
 

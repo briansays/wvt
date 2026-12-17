@@ -1304,6 +1304,247 @@ bool doCyclo(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, An
 }
 
 // --------------------------------------------------------------------------
+// Phase noise
+// --------------------------------------------------------------------------
+// The frequency of the strongest line (Hz from the channel center).
+double strongestLine(const std::vector<cf>& y, double rate) {
+    int nf = 1 << 16;
+    while ((size_t)nf > y.size()) nf /= 2;
+    const auto win = makeWindow(WindowType::BlackmanHarris, nf);
+    const auto fft = getFFT(nf);
+    const int64_t blocks = std::clamp<int64_t>((int64_t)y.size() / nf, 1, 64);
+    const int64_t step = blocks > 1 ? ((int64_t)y.size() - nf) / (blocks - 1) : 0;
+    std::vector<double> p((size_t)nf, 0.0);
+    std::vector<cf> b((size_t)nf);
+    for (int64_t s = 0; s < blocks; ++s) {
+        for (int i = 0; i < nf; ++i) b[i] = y[(size_t)(s * step + i)] * win[i];
+        fft->forward(b.data());
+        for (int i = 0; i < nf; ++i) p[(size_t)((i + nf / 2) % nf)] += std::norm(b[i]);
+    }
+    for (double& v : p) v = dB(v);
+    const int k = (int)(std::max_element(p.begin(), p.end()) - p.begin());
+    return (k + parabolic(p.data(), nf, k) - nf / 2) * rate / nf;
+}
+
+// L(f) in each bin of an N-point FFT (linear, 1/Hz): the mean over segments that
+// overlap by half, each one less its own line. Two real segments go in one FFT.
+// False when cancelled.
+bool phasePsd(const std::vector<double>& ph, int nf, double rate, std::vector<double>& out, int64_t& segs,
+              const CancelFn& cancelled) {
+    const auto win = makeWindow(WindowType::BlackmanHarris, nf);
+    const auto fft = getFFT(nf);
+    double w2 = 0;
+    for (float w : win) w2 += (double)w * w;
+    segs = ((int64_t)ph.size() - nf) / (nf / 2) + 1;
+    out.assign((size_t)nf / 2, 0.0);
+    std::mutex m;
+    std::atomic<bool> stop{false};
+    parallelFor((int)((segs + 1) / 2), [&](int b, int e) {
+        std::vector<cf> x((size_t)nf);
+        std::vector<double> acc((size_t)nf / 2, 0.0);
+        for (int q = b; q < e && !stop; ++q) {
+            if (cancelled()) {
+                stop = true;
+                return;
+            }
+            for (int part = 0; part < 2; ++part) {
+                const int64_t s = 2 * (int64_t)q + part;
+                float* d = reinterpret_cast<float*>(x.data()) + part;
+                if (s >= segs) {
+                    for (int i = 0; i < nf; ++i) d[(size_t)2 * i] = 0;
+                    continue;
+                }
+                const double* p = ph.data() + s * (nf / 2);
+                const double mid = 0.5 * (nf - 1);
+                double s0 = 0, s1 = 0;
+                for (int i = 0; i < nf; ++i) {
+                    s0 += p[i] - p[0];
+                    s1 += (p[i] - p[0]) * (i - mid);
+                }
+                const double off = p[0] + s0 / nf, slope = s1 * 12 / ((double)nf * ((double)nf * nf - 1));
+                for (int i = 0; i < nf; ++i) d[(size_t)2 * i] = (float)((p[i] - off - slope * (i - mid)) * win[i]);
+            }
+            fft->forward(x.data());
+            for (int k = 1; k < nf / 2; ++k) acc[k] += 0.5 * ((double)std::norm(x[k]) + std::norm(x[(size_t)nf - k]));
+        }
+        std::lock_guard<std::mutex> lk(m);
+        for (int k = 0; k < nf / 2; ++k) out[k] += acc[k];
+    });
+    for (double& v : out) v /= rate * w2 * (double)segs;
+    return !stop;
+}
+
+double medianOf(const double* a, const double* b) { return percentile(std::vector<double>(a, b), 0.5); }
+
+bool doPhaseNoise(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, AnaRes& res, const CancelFn& cancelled,
+                  Progress* progress) {
+    PhaseNoiseRes& o = res.phase;
+    const double rate = rd.rate();
+    if (n < 1024) {
+        res.err = "The region is too short. Select 1024 samples or more.";
+        return true;
+    }
+    std::vector<cf> y;
+    if (!readAll(rd, j0, n, y, cancelled, progress)) return false;
+    const double line = strongestLine(y, rate);
+    removeCarrier(y, (int)CarrierFix::Manual, line, 1, rate, j0);
+    if (cancelled()) return false;
+
+    // The phase, unwrapped. The samples whose phase jumps, and the changes of the
+    // magnitude, tell a signal that is not a clean carrier.
+    std::vector<double> ph((size_t)n);
+    double turns = 0, m1 = 0, m2 = 0;
+    int64_t jumps = 0;
+    for (size_t k = 0; k < y.size(); ++k) {
+        const double a = std::atan2((double)y[k].imag(), (double)y[k].real());
+        if (k) {
+            const double prev = ph[k - 1] - turns;
+            if (a - prev > M_PI) turns -= 2 * M_PI;
+            else if (a - prev < -M_PI) turns += 2 * M_PI;
+            if (std::abs(a + turns - ph[k - 1]) > 1) ++jumps;
+        }
+        ph[k] = a + turns;
+        const double p = std::norm(y[k]);
+        m1 += std::sqrt(p);
+        m2 += p;
+    }
+    std::vector<cf>().swap(y);
+    if (!(m2 > 0)) {
+        res.err = "There is no signal in the region.";
+        return true;
+    }
+    m1 /= (double)n;
+    m2 /= (double)n;
+
+    // Remove the mean frequency and the linear drift. The grid is symmetric, so
+    // 1, x and x^2 - mean(x^2) are orthogonal.
+    const double half = 0.5 * (double)(n - 1);
+    auto at = [&](size_t k) { return ((double)k - half) / half; };
+    double mx2 = 0, s0 = 0, s1 = 0, s2 = 0, q2 = 0;
+    for (size_t k = 0; k < ph.size(); ++k) mx2 += at(k) * at(k);
+    mx2 /= (double)n;
+    for (size_t k = 0; k < ph.size(); ++k) {
+        const double x = at(k), q = x * x - mx2;
+        s0 += ph[k];
+        s1 += x * ph[k];
+        s2 += q * ph[k];
+        q2 += q * q;
+    }
+    s0 /= (double)n;
+    s1 /= mx2 * (double)n;
+    s2 /= q2;
+    for (size_t k = 0; k < ph.size(); ++k) ph[k] -= s0 + s1 * at(k) + s2 * (at(k) * at(k) - mx2);
+    const double perS = rate / half;  // dx/dt
+    const double carrier = line + s1 * perS / (2 * M_PI);
+    o.carrierHz = rd.center() + carrier;
+    o.driftHzS = s2 * perS * perS / M_PI;
+
+    // One FFT length for each range of offsets: the long ones for the small offsets.
+    constexpr int kFirst = 16, kLast = 6;  // the first bin used; of the longest FFT
+    int longest = 256;
+    while (longest * 2 <= n / 4 && longest < (1 << 22)) longest *= 2;
+    std::vector<int> sizes;
+    for (int s = std::min(1024, longest); s < longest; s = std::min(longest, s * 8)) sizes.push_back(s);
+    sizes.push_back(longest);
+    o.fLo = kLast * rate / longest;
+    o.fHi = rate / 2;
+    // Outside of the channel filter there is only one sideband, or none.
+    if (r.reg.chanEnable) o.fHi = std::min(o.fHi, r.reg.chanBw / 2 - std::abs(carrier));
+    if (!(o.fHi > 2 * o.fLo)) {
+        res.err = "The region is too short, or the carrier is at the edge of the channel.";
+        return true;
+    }
+    o.intLo = std::clamp(r.phase.intLo > 0 ? r.phase.intLo : o.fLo, o.fLo, o.fHi);
+    o.intHi = std::clamp(r.phase.intHi > 0 ? r.phase.intHi : o.fHi, o.intLo, o.fHi);
+
+    const int per = std::clamp(r.phase.perDecade, 5, 100);
+    struct Cell {
+        double p = 0, f = 0;
+        int64_t n = 0;
+    };
+    const double g0 = std::floor(std::log10(o.fLo) * per);
+    std::vector<Cell> cells((size_t)(std::ceil(std::log10(o.fHi) * per) - g0) + 2);
+    double area = 0;  // the integral of L(f)
+    double hi = o.fHi;
+    std::vector<double> psd;
+    for (int nf : sizes) {
+        int64_t segs = 0;
+        if (!phasePsd(ph, nf, rate, psd, segs, cancelled)) return false;
+        const double df = rate / nf;
+        const int k0 = nf == longest ? kLast : kFirst;
+        const double lo = std::max(o.fLo, k0 * df);
+        const int nb = (int)psd.size();
+        const int k1 = std::min(nb - 1, (int)std::ceil(hi / df));
+        for (int k = k0; k <= k1; ++k) {
+            const double a = std::max({(k - 0.5) * df, lo, o.intLo}), b = std::min({(k + 0.5) * df, hi, o.intHi});
+            if (b > a) area += psd[k] * (b - a);
+        }
+        // Spurs: bins over the level around them by more than the noise can be. The
+        // limit is a bound for the mean of `segs` powers: less than 1 in 1000 results
+        // has a false one. With many segments that is a fraction of a dB, so also 3 dB:
+        // the bend of the curve at the edge of the channel filter is not a spur.
+        const auto K = (double)segs;
+        const double t = std::log(1000.0 * nf), over = std::max(2.0, 1 + std::sqrt(2 * t / K) + t / K);
+        const double toMean = 1 / std::pow(1 - 1 / (9 * K), 3);  // median to mean
+        constexpr int kLobe = 4;                                 // the main lobe of the window
+        std::vector<double> clean = psd;
+        for (int k = kFirst; k <= k1 && k + kLobe + 8 < nb; ++k) {
+            const double f = k * df;
+            if (f < lo || f >= hi) continue;
+            bool top = true;
+            for (int i = 1; i <= kLobe && top; ++i) top = psd[k] > psd[k - i] && psd[k] >= psd[k + i];
+            if (!top) continue;
+            const int w = std::clamp(k / 4, 12, 64), e = std::min(nb, k + w + 1);
+            // Each side by itself: their mean in dB follows a slope.
+            const double level = toMean * std::sqrt(medianOf(&psd[std::max(1, k - w)], &psd[k - kLobe]) *
+                                                    medianOf(&psd[k + kLobe + 1], psd.data() + e));
+            if (!(psd[k] > level * over)) continue;
+            double sum = 0;
+            for (int i = k - kLobe; i <= k + kLobe; ++i) {
+                sum += std::max(0.0, psd[i] - level) * df;
+                clean[i] = std::min(clean[i], level);
+            }
+            double y3[3];
+            for (int i = 0; i < 3; ++i) y3[i] = dB(psd[k - 1 + i]);
+            o.spurs.push_back({(k + parabolic(y3, 3, 1)) * df, dB(sum)});
+        }
+        for (int k = k0; k <= k1; ++k) {
+            const double f = k * df;
+            if (f < lo || f > hi || (f == hi && hi < o.fHi)) continue;
+            Cell& c = cells[(size_t)std::clamp(std::floor(std::log10(f) * per) - g0, 0.0, (double)cells.size() - 1)];
+            c.p += clean[k];
+            c.f += std::log(f);
+            ++c.n;
+        }
+        hi = lo;
+    }
+    for (const Cell& c : cells) {
+        if (!c.n || !(c.p > 0)) continue;
+        o.f.push_back(std::exp(c.f / (double)c.n));
+        o.l.push_back(10 * std::log10(c.p / (double)c.n));
+    }
+    std::sort(o.spurs.begin(), o.spurs.end(), [](const PhaseSpur& p, const PhaseSpur& q) { return p.f < q.f; });
+    for (int e = (int)std::ceil(std::log10(o.fLo)); !o.f.empty() && std::pow(10.0, e) <= o.fHi; ++e) {
+        const double f = std::pow(10.0, e);
+        const size_t i = (size_t)(std::lower_bound(o.f.begin(), o.f.end(), f) - o.f.begin());
+        if (i == 0 || i >= o.f.size()) continue;
+        const double u = std::log(f / o.f[i - 1]) / std::log(o.f[i] / o.f[i - 1]);
+        o.decades.push_back({f, o.l[i - 1] + u * (o.l[i] - o.l[i - 1])});
+    }
+    o.rmsRad = std::sqrt(2 * area);
+    if (o.carrierHz > 0) o.jitterS = o.rmsRad / (2 * M_PI * o.carrierHz);
+
+    const double spread = std::sqrt(std::max(0.0, m2 - m1 * m1)) / m1;
+    if ((double)jumps > std::max(3.0, 1e-5 * (double)n))
+        o.warn = "The phase jumps between samples: the signal has modulation, or the SNR is too low.";
+    else if (spread > 0.25)
+        o.warn = "The amplitude is not constant: the signal has modulation or pulses, or the SNR is too low.";
+    else if (o.rmsRad > 1)
+        o.warn = "The phase error is more than 1 rad: the signal has modulation, or the carrier is not stable.";
+    return true;
+}
+
+// --------------------------------------------------------------------------
 // Digital demodulation
 // --------------------------------------------------------------------------
 bool doDigital(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, AnaRes& res, const CancelFn& cancelled,
@@ -1686,12 +1927,12 @@ double strongestLine(const std::vector<float>& v, double fs, double lo, double h
 
 const char* anaKindName(AnaKind k) {
     static const char* n[] = {"measure", "spectrum", "histogram", "constellation", "pulses",
-                              "correlation", "symbols", "cyclo", "demod", "detect"};
+                              "correlation", "symbols", "cyclo", "demod", "detect", "phasenoise"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 const char* anaKindLabel(AnaKind k) {
     static const char* n[] = {"Measurements", "Spectrum", "Histograms", "Constellation", "Pulses",
-                              "Correlation", "Symbols", "Cyclostationary", "Demodulation", "Detection"};
+                              "Correlation", "Symbols", "Cyclostationary", "Demodulation", "Detection", "Phase noise"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 bool anaKindFromName(const std::string& s, AnaKind& out) {
@@ -1742,7 +1983,8 @@ const char* analysisOptionHelp() {
            "hysteresis=DB  min-width=S  smooth=N  absolute=0|1  template=T0:T1  search=T0:T1\n"
            "method=envelope|envchange|frequency  rate=BD  t0=S  trace=i|q|am|fm|pm  np=N  blocks=N\n"
            "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G  table=0|1\n"
-           "resolution=S  gap-time=S  gap-freq=HZ  min-bw=HZ  min-duration=S";
+           "resolution=S  gap-time=S  gap-freq=HZ  min-bw=HZ  min-duration=S\n"
+           "per-decade=N  offsets=HZ:HZ";
 }
 
 bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, std::string& err) {
@@ -1868,6 +2110,18 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
     } else if (key == "np") {
         if (!needNum(16, 256)) return false;
         r.cyclo.np = nextPow2((int64_t)v);
+    } else if (key == "per-decade") {
+        if (!needNum(5, 100)) return false;
+        r.phase.perDecade = (int)v;
+    } else if (key == "offsets") {
+        double lo, hi;
+        if (!range(lo, hi)) return false;
+        if (lo < 0) {
+            err = "offsets wants 0 Hz or more (got '" + value + "')";
+            return false;
+        }
+        r.phase.intLo = lo;
+        r.phase.intHi = hi;
     } else if (key == "blocks") {
         if (!needNum(16, 8192)) return false;
         r.cyclo.maxP = nextPow2((int64_t)v);
@@ -1936,6 +2190,7 @@ AnaReq anaOnlyKind(const AnaReq& r) {
         case AnaKind::Cyclo: o.cyclo = r.cyclo; break;
         case AnaKind::Demod: o.digital = r.digital; break;
         case AnaKind::Detect: o.detect = r.detect; break;
+        case AnaKind::PhaseNoise: o.phase = r.phase; break;
         default: break;
     }
     return o;
@@ -2020,6 +2275,7 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
         case AnaKind::Cyclo: ok = doCyclo(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::Demod: ok = doDigital(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::Detect: ok = doDetect(r, rd, j0, n, *res, cancelled, progress); break;
+        case AnaKind::PhaseNoise: ok = doPhaseNoise(r, rd, j0, n, *res, cancelled, progress); break;
         default: res->err = "Unknown analysis."; break;
     }
     if (!ok) return nullptr;
@@ -2188,6 +2444,19 @@ std::string analysisReport(const AnaRes& r) {
                     else o.line("%.9f,%.6g", d.symT[k], d.soft[k]);
                 }
             }
+            break;
+        }
+        case AnaKind::PhaseNoise: {
+            const PhaseNoiseRes& p = r.phase;
+            o.line("# carrier_hz=%.6f drift_hz_per_s=%.6g offset_from_hz=%.6g offset_to_hz=%.6g", p.carrierHz, p.driftHzS, p.fLo, p.fHi);
+            o.line("# integrated_from_hz=%.6g integrated_to_hz=%.6g phase_error_rms_deg=%.6g jitter_rms_s=%.6g", p.intLo, p.intHi,
+                   p.rmsRad * 180 / M_PI, p.jitterS);
+            if (!p.warn.empty()) o.line("# warning: %s", p.warn.c_str());
+            for (const PhaseSpur& d : p.decades) o.line("# decade_hz=%.6g dbc_per_hz=%.3f", d.f, d.dbc);
+            o.line("offset_hz,dbc_per_hz");
+            for (size_t i = 0; i < p.f.size(); ++i) o.line("%.6g,%.3f", p.f[i], p.l[i]);
+            o.line("spur_offset_hz,dbc");
+            for (const PhaseSpur& d : p.spurs) o.line("%.6f,%.3f", d.f, d.dbc);
             break;
         }
         case AnaKind::Detect: {

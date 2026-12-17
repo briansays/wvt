@@ -314,7 +314,9 @@ JsonValue App::analysisToJson() const {
          ", \"resolution_s\": " + n(r.detect.resolutionS) + ", \"auto\": " + b(r.detect.autoThreshold) +
          ", \"threshold_db\": " + n(r.detect.thresholdDb) + ", \"gap_s\": " + n(r.detect.gapS) + ", \"gap_hz\": " +
          n(r.detect.gapHz) + ", \"min_bw_hz\": " + n(r.detect.minBwHz) + ", \"min_duration_s\": " + n(r.detect.minDurS) +
-         "}}";
+         "}";
+    j += ", \"phasenoise\": {\"per_decade\": " + i(r.phase.perDecade) + ", \"from_hz\": " + n(r.phase.intLo) + ", \"to_hz\": " +
+         n(r.phase.intHi) + "}}";
     JsonValue v;
     std::string err;
     if (!parseJson(j, v, err)) LOG_ERROR("analysis", "session state is not JSON: %s", err.c_str());
@@ -403,6 +405,11 @@ void App::analysisFromJson(const JsonValue& v) {
         r.cyclo.np = pow2(o, "np", def.cyclo.np, 16, 256);
         r.cyclo.maxP = pow2(o, "blocks", def.cyclo.maxP, 16, 8192);
         anCycloRange_ = num(o, "range_db", 40, 5, 120);
+    }
+    if (const JsonValue* o = v.get("phasenoise")) {
+        r.phase.perDecade = (int)num(o, "per_decade", def.phase.perDecade, 5, 100);
+        r.phase.intLo = num(o, "from_hz", 0, 0, 1e12);
+        r.phase.intHi = num(o, "to_hz", 0, 0, 1e12);
     }
     if (const JsonValue* o = v.get("demod")) {
         r.digital.mode = indexOf<DemodMode>(o->string("mode"), (int)DemodMode::Count, demodModeName, def.digital.mode);
@@ -531,7 +538,7 @@ void App::drawAnalysisWindow() {
     labelled("Max samples");
     InputSI("##anmax", &anMaxSamples_, "", emW(8), 4);
     ImGui::SetItemTooltip("The most samples that the histogram, constellation, correlation, symbol,\n"
-                          "cyclostationary and demodulation tabs hold in memory (8 bytes each).\n"
+                          "cyclostationary, demodulation and phase noise tabs hold in memory (8 bytes each).\n"
                           "The measurement, spectrum, pulse and detection tabs read the whole region in blocks.");
 
     AnaRegion reg;
@@ -648,6 +655,7 @@ void App::drawAnalysisWindow() {
         case AnaKind::Pulses: drawAnPulses(fresh ? res.get() : nullptr); break;
         case AnaKind::Correlation: drawAnCorrelation(fresh ? res.get() : nullptr); break;
         case AnaKind::Symbols: drawAnSymbols(fresh ? res.get() : nullptr); break;
+        case AnaKind::PhaseNoise: drawAnPhaseNoise(fresh ? res.get() : nullptr); break;
         case AnaKind::Cyclo: drawAnCyclo(fresh ? res.get() : nullptr); break;
         case AnaKind::Demod: drawAnDemod(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
         case AnaKind::Detect: drawAnDetect(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
@@ -1422,6 +1430,91 @@ void App::drawAnCyclo(const AnaRes* r) {
         }
         ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 3, kColB, 0, kColB);
         ImPlot::PlotScatter("Peaks", px.data(), py.data(), (int)px.size());
+        ImPlot::EndPlot();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase noise (issue #150)
+// ---------------------------------------------------------------------------
+void App::drawAnPhaseNoise(const AnaRes* r) {
+    PhaseNoiseParams& p = anReq_.phase;
+    labelled("Points per decade");
+    const int steps[] = {5, 10, 20, 50, 100};
+    int at = 2;
+    for (int i = 0; i < 5; ++i)
+        if (p.perDecade >= steps[i]) at = i;
+    ImGui::SetNextItemWidth(emW(5));
+    if (ImGui::Combo("##anpnper", &at, "5\0" "10\0" "20\0" "50\0" "100\0")) p.perDecade = steps[at];
+    ImGui::SetItemTooltip("Each point is the mean of the FFT bins around it. Fewer points give a smoother curve.");
+    ImGui::SameLine();
+    labelled("Integrate from");
+    optionalSI("##anpnlo", p.intLo, "Hz", 8, "start");
+    ImGui::SameLine();
+    ImGui::TextUnformatted("to");
+    ImGui::SameLine();
+    optionalSI("##anpnhi", p.intHi, "Hz", 8, "end");
+    ImGui::SetItemTooltip("The carrier offsets of the integrated phase error and of the jitter");
+    if (!r) return;
+    const PhaseNoiseRes& o = r->phase;
+    if (!o.warn.empty()) ImGui::TextColored(kColWarn, "%s", o.warn.c_str());
+    const float fs = ImGui::GetFontSize(), w = ImGui::GetContentRegionAvail().x, h = ImGui::GetContentRegionAvail().y;
+    if (ImGui::BeginChild("##anpntabs", ImVec2(std::min(w * 0.4f, fs * 21), h))) {
+        if (ImGui::BeginTable("##anpnr", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            readout("Carrier", fmtSI(o.carrierHz, "Hz", 10), "The mean frequency in the region");
+            readout("Drift", fmtSI(o.driftHzS, "Hz/s", 4), "The linear drift, which is removed");
+            readout("Phase error", numText(o.rmsRad * 180 / M_PI, "%.4g deg RMS"),
+                    "Integrated between the two offsets, with the spurs");
+            readout("Jitter", std::isfinite(o.jitterS) ? fmtSI(o.jitterS, "s", 4) + " RMS" : "-",
+                    "The phase error as a time, at the carrier frequency");
+            readout("  from", fmtSI(o.intLo, "Hz", 4));
+            readout("  to", fmtSI(o.intHi, "Hz", 4));
+            for (const PhaseSpur& d : o.decades) readout(("L(" + fmtSI(d.f, "Hz", 3) + ")").c_str(), dbText(d.dbc, "dBc/Hz"));
+            ImGui::EndTable();
+        }
+        ImGui::Text("%zu spurs", o.spurs.size());
+        ImGui::SetItemTooltip("Lines in the spectrum of the phase. They are not in the curve.");
+        if (!o.spurs.empty() && ImGui::BeginTable("##anpns", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("Offset");
+            ImGui::TableSetupColumn("Level");
+            ImGui::TableHeadersRow();
+            for (const PhaseSpur& d : o.spurs) readout(fmtSI(d.f, "Hz", 6).c_str(), dbText(d.dbc, "dBc"));
+            ImGui::EndTable();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    if (ImPlot::BeginPlot("Phase noise##anpnp", ImVec2(-1, h))) {
+        ImPlot::SetupAxes("Offset from the carrier", "dBc/Hz (spurs: dBc)");
+        ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Log10);
+        ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
+        double lo = 1e9, hi = -1e9;
+        for (double v : o.l) lo = std::min(lo, v), hi = std::max(hi, v);
+        for (const PhaseSpur& d : o.spurs) lo = std::min(lo, d.dbc), hi = std::max(hi, d.dbc);
+        if (lo > hi) lo = -100, hi = 0;
+        const bool fit = anFitFor_[(int)AnaKind::PhaseNoise] != r;
+        anFitFor_[(int)AnaKind::PhaseNoise] = r;
+        const ImPlotCond cond = fit ? ImPlotCond_Always : ImPlotCond_Once;
+        ImPlot::SetupAxisLimits(ImAxis_X1, o.fLo, o.fHi, cond);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, lo - 5, hi + 5, cond);
+        ImPlot::SetNextLineStyle(kColA, 1.5f);
+        ImPlot::PlotLine("L(f)", o.f.data(), o.l.data(), (int)o.f.size());
+        std::vector<double> x, y;
+        for (const PhaseSpur& d : o.spurs) {
+            x.push_back(d.f);
+            y.push_back(d.dbc);
+        }
+        if (!x.empty()) {
+            ImPlot::SetNextLineStyle(kColB);
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 3, kColB, 0, kColB);
+            ImPlot::PlotStems("Spurs (dBc)", x.data(), y.data(), (int)x.size(), lo - 5);
+        }
+        if (o.intLo > o.fLo || o.intHi < o.fHi) {
+            const double lim[2] = {o.intLo, o.intHi};
+            ImPlot::SetNextLineStyle(kColC);
+            ImPlot::PlotInfLines("Integration", lim, 2);
+        }
+        snapNotePlot(SnapPlot::Analysis);
         ImPlot::EndPlot();
     }
 }

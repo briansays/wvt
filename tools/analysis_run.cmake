@@ -6,7 +6,7 @@
 #                each tab draws its result. In a window with an X server
 #                (Xvfb in CI) or a Windows desktop; else in memory (--headless).
 # -DWVT=<wvt> -DDIR=<scratch folder> -DMODE=cli|window
-set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect)
+set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect phasenoise)
 set(_draw --software)
 # NATIVE=1: the Cocoa window on macOS, which needs no DISPLAY.
 if(NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32 AND NOT NATIVE)
