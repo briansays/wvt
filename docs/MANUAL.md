@@ -1832,7 +1832,8 @@ The plot at the bottom shows the error of each symbol over time:
 - The viewer shows the selected symbol and 10 symbols on each side. The result stays. Click
   **Update** to calculate the result of the new region.
 
-A short error shows interference. A trend that changes slowly shows a phase or a level that changes.
+A short error shows interference. A magnitude error that changes slowly shows a fade or a level that
+changes.
 
 The ideal points come from the decisions. If many decisions are wrong, the real EVM is higher than
 the value, and the tab shows a warning.
@@ -3907,7 +3908,9 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
    x^N phase of the block. QPSK uses Gray coding.
 5. **EVM (BPSK, QPSK).** The symbol values use cubic interpolation. The size of the ideal points is
    the least-squares fit to the symbols. wvt does not use a matched filter, thus the EVM contains
-   the intersymbol interference of a signal that needs one.
+   the intersymbol interference of a signal that needs one (for example, a root-raised-cosine
+   signal). Step 4 removes the mean phase of each block of 256 symbols. Thus a slow phase error is
+   not in the EVM, and a fast change of the phase can show as steps between the blocks.
 
 #### The analysis self-checks
 
