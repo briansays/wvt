@@ -16,9 +16,11 @@ file(GLOB blue ${DIR}/g_*.tmp)
 if(NOT blue)
   message(FATAL_ERROR "the generator wrote no .tmp file")
 endif()
-file(READ ${blue} head LIMIT 4)
-if(NOT head STREQUAL "BLUE")
-  message(FATAL_ERROR "${blue} does not start with BLUE")
+# Read as hex: a text read adds "\n" when a 0x0A byte comes before the first
+# newline, and the time code in the header holds one now and then (issue #139).
+file(READ ${blue} head LIMIT 64 HEX)
+if(NOT head MATCHES "^424c5545")  # "BLUE"
+  message(FATAL_ERROR "${blue} does not start with BLUE; the first 64 bytes: ${head}")
 endif()
 
 execute_process(
