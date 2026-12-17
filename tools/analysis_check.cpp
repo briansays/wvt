@@ -522,7 +522,8 @@ void testEvm() {
         // A phase modulation of 5 degrees peak, 50 periods in each block of the carrier recovery.
         cvec x = qpsk(n, fs, 0, baud);
         for (int64_t k = 0; k < n; ++k) x[(size_t)k] *= std::complex<float>(std::polar(1.0, 5 * M_PI / 180 * std::sin(2 * M_PI * 39e3 * (double)k / fs)));
-        const SymbolError& e = demod("evmp", x, DemodMode::QPSK, baud)->digital.error;
+        const auto r = demod("evmp", x, DemodMode::QPSK, baud);
+        const SymbolError& e = r->digital.error;
         check(near(e.phRms * 180 / M_PI, 5 * M_SQRT1_2, 0.25) && e.magRms < 0.01,
               fmt("a phase error of 3.54 deg RMS: %.2f deg, magnitude %.2f %%", e.phRms * 180 / M_PI, 100 * e.magRms));
     }
