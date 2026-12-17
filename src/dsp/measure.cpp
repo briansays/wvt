@@ -113,8 +113,10 @@ PeakBand peakBand(const std::vector<double>& f, const std::vector<double>& db, d
     double total = 0;
     for (ptrdiff_t i = lo; i <= hi; ++i) total += power(i);
     const double cut = 0.5 * (1 - kKeep) * total;
-    for (double cum = power(lo); lo < k && cum < cut; cum += power(lo)) ++lo;
-    for (double cum = power(hi); hi > k && cum < cut; cum += power(hi)) --hi;
+    double cum = power(lo);
+    while (lo < k && cum < cut) cum += power(++lo);
+    cum = power(hi);
+    while (hi > k && cum < cut) cum += power(--hi);
 
     const double bin = (f[n - 1] - f[0]) / (double)(n - 1);
     r.lo = f[lo] - bin / 2;
