@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <cstring>
 
@@ -25,6 +26,8 @@ const ImVec4 kColB(0.9f, 0.4f, 0.3f, 0.8f);
 const ImVec4 kColC(0.5f, 0.9f, 0.5f, 0.8f);
 const ImVec4 kColCursor(1.f, 0.35f, 0.35f, 0.7f);
 const char* kRegionNames[] = {"View", "Time markers", "Bookmark", "Whole segment"};
+const char* const kBitViews[] = {"text", "hex", "raster"};  // the session's names
+constexpr int kMaxRowBits = 4096;
 const int kNffts[] = {256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576};
 
 float emW(float chars) { return ImGui::GetFontSize() * chars * 0.55f + ImGui::GetStyle().FramePadding.x * 2; }
@@ -140,15 +143,27 @@ void App::openAnalysis(int kind) {
 bool App::setAnalysisOptions(const std::string& list, std::string& err) {
     AnaReq r = anReq_;
     r.reg.src.fs = fs_;
-    // cursors=0|1 is the window's (the symbol cursors in the viewer), not a setting of a tab.
+    // cursors=0|1 (the symbol cursors in the viewer) and bits=text|hex|raster (the
+    // view of the bits on the Demodulation tab) are the window's, not settings of a tab.
     std::string rest;
     size_t a = 0;
     while (a <= list.size()) {
         size_t e = list.find(',', a);
         if (e == std::string::npos) e = list.size();
         const std::string kv = list.substr(a, e - a);
-        if (kv.rfind("cursors=", 0) == 0) anViewerCursors_ = kv.substr(8) != "0";
-        else if (!kv.empty()) rest += (rest.empty() ? "" : ",") + kv;
+        if (kv.rfind("cursors=", 0) == 0) {
+            anViewerCursors_ = kv.substr(8) != "0";
+        } else if (kv.rfind("bits=", 0) == 0) {  // the bits on the Demodulation tab: text, hex or raster
+            int k = 0;
+            while (k < 3 && kv.substr(5) != kBitViews[k]) ++k;
+            if (k == 3) {
+                err = "bits wants text, hex or raster (got '" + kv.substr(5) + "')";
+                return false;
+            }
+            anBitsView_ = k;
+        } else if (!kv.empty()) {
+            rest += (rest.empty() ? "" : ",") + kv;
+        }
         a = e + 1;
     }
     if (!anaSetOptions(r, rest, err)) return false;
@@ -171,6 +186,7 @@ void App::pollAnalysis() {
         // A new result can have the address of an old one.
         for (AnTex& t : anTex_) t.key = nullptr;
         anBitsFor_ = nullptr;
+        anRaster_.res = nullptr;
         std::fill(std::begin(anFitFor_), std::end(anFitFor_), nullptr);
         if (!r->err.empty()) LOG_DEBUG("analysis", "%s: %s", anaKindName(r->req.kind), r->err.c_str());
         else LOG_DEBUG("analysis", "%s: %lld samples in %.0f ms", anaKindName(r->req.kind), (long long)r->used, r->seconds * 1e3);
@@ -309,7 +325,10 @@ JsonValue App::analysisToJson() const {
     j += ", \"demod\": {\"mode\": " + q(demodModeName((DemodMode)r.digital.mode)) + ", \"rate\": " + n(r.digital.rate) +
          ", \"auto\": " + b(r.digital.autoThreshold) + ", \"threshold\": " + n(r.digital.threshold) +
          ", \"differential\": " + b(r.digital.differential) + ", \"loop\": " + n(r.digital.loopGain) +
-         ", \"error_plot\": " + i(anErrShow_) + ", \"hex\": " + b(anBitsHex_) + ", \"file\": " + jsonQuote(anBitsPath_) + "}";
+         ", \"error_plot\": " + i(anErrShow_) + ", \"view\": " + q(kBitViews[anBitsView_]) + ", \"hex\": " + b(anBitsView_ == 1) +
+         ", \"invert\": " + b(anBitsInvert_) + ", \"lsb_first\": " + b(anBitsLsb_) + ", \"row_bits\": " + i(anRowBits_) +
+         ", \"row_offset\": " + i(anRowOffset_) + ", \"pattern\": " + jsonQuote(anBitsPattern_) + ", \"rows_at_pattern\": " +
+         b(anRowsAtPattern_) + ", \"file\": " + jsonQuote(anBitsPath_) + "}";
     j += ", \"detect\": {\"nfft\": " + i(r.detect.nfft) + ", \"window\": " + q(windowName((WindowType)r.detect.window)) +
          ", \"resolution_s\": " + n(r.detect.resolutionS) + ", \"auto\": " + b(r.detect.autoThreshold) +
          ", \"threshold_db\": " + n(r.detect.thresholdDb) + ", \"gap_s\": " + n(r.detect.gapS) + ", \"gap_hz\": " +
@@ -418,7 +437,16 @@ void App::analysisFromJson(const JsonValue& v) {
         r.digital.threshold = num(o, "threshold", 0, -1e12, 1e12);
         r.digital.differential = o->boolean("differential");
         r.digital.loopGain = num(o, "loop", def.digital.loopGain, 0, 0.5);
-        anBitsHex_ = o->boolean("hex");
+        const std::string view = o->string("view");
+        anBitsView_ = o->boolean("hex") ? 1 : 0;  // "hex": before issue #151
+        for (int k = 0; k < 3; ++k)
+            if (view == kBitViews[k]) anBitsView_ = k;
+        anBitsInvert_ = o->boolean("invert");
+        anBitsLsb_ = o->boolean("lsb_first");
+        anRowBits_ = (int)num(o, "row_bits", 64, 1, kMaxRowBits);
+        anRowOffset_ = (int)num(o, "row_offset", 0, -kMaxRowBits, 1e9);
+        snprintf(anBitsPattern_, sizeof anBitsPattern_, "%s", o->string("pattern").c_str());
+        anRowsAtPattern_ = o->boolean("rows_at_pattern");
         anErrShow_ = (int)num(o, "error_plot", 0, 0, 2);
         const std::string f = o->string("file");
         if (!f.empty()) snprintf(anBitsPath_, sizeof anBitsPath_, "%s", f.c_str());
@@ -1555,8 +1583,20 @@ void App::drawAnDemod(const AnaRes* r) {
                 fmtSI(d.rate, "Bd", 7).c_str(),
                 mode >= (int)DemodMode::BPSK ? (", carrier offset " + fmtSI(d.carrierHz, "Hz", 6)).c_str()
                                              : (", threshold " + fmtSI(d.threshold, mode == (int)DemodMode::FSK ? "Hz" : "FS", 5)).c_str());
-    // the bits as text, or as hexadecimal
-    ImGui::Checkbox("Hexadecimal", &anBitsHex_);
+    // the bits as text, as hexadecimal or as a raster
+    labelled("Bits as");
+    ImGui::SetNextItemWidth(emW(9));
+    static const char* const views[] = {"Text", "Hexadecimal", "Raster"};
+    ImGui::Combo("##anbview", &anBitsView_, views, 3);
+    ImGui::SameLine();
+    ImGui::Checkbox("Invert", &anBitsInvert_);
+    ImGui::SetItemTooltip("Show each 0 as 1 and each 1 as 0");
+    if (anBitsView_ > 0) {
+        ImGui::SameLine();
+        ImGui::Checkbox("LSB first", &anBitsLsb_);
+        ImGui::SetItemTooltip("The first bit of each byte is its least significant bit.\n"
+                              "Raster: the bytes start at the start of each row.");
+    }
     ImGui::SameLine();
     if (ImGui::Button("Copy bits")) {
         ImGui::SetClipboardText(anBitsText_.c_str());
@@ -1567,7 +1607,8 @@ void App::drawAnDemod(const AnaRes* r) {
     ImGui::SetNextItemWidth(emW(30));
     ImGui::InputText("##anbitpath", anBitsPath_, sizeof anBitsPath_);
     ImGui::SetItemTooltip("A .txt file gets the bits as 0 and 1 characters; another file gets them packed\n"
-                          "into bytes, the first bit in the most significant bit. wvt does not replace a file.");
+                          "into bytes, the first bit in the most significant bit. wvt does not replace a file.\n"
+                          "The file gets the bits as the demodulator gave them: Invert and LSB first do not change it.");
     ImGui::SameLine();
     if (ImGui::Button("Save bits")) {
         const std::string path = expandHome(anBitsPath_);
@@ -1604,26 +1645,78 @@ void App::drawAnDemod(const AnaRes* r) {
         if (anBitsMsgErr_) ImGui::TextColored(kColWarn, "%s", anBitsMsg_.c_str());
         else ImGui::TextDisabled("%s", anBitsMsg_.c_str());
     }
-    if (anBitsFor_ != r || anBitsForHex_ != anBitsHex_) {
+    // The text for the text view and Copy bits (the raster copies the text).
+    const int key = anBitsView_ | (int)anBitsInvert_ << 2 | (int)anBitsLsb_ << 3;
+    if (anBitsFor_ != r || anBitsForKey_ != key) {
         anBitsFor_ = r;
-        anBitsForHex_ = anBitsHex_;
+        anBitsForKey_ = key;
         anBitsText_.clear();
         const size_t n = std::min<size_t>(d.bits.size(), 200000);
-        if (anBitsHex_) {
+        const auto inv = (uint8_t)anBitsInvert_;
+        if (anBitsView_ == 1) {
             static const char* hx = "0123456789abcdef";
+            auto bit = [&](size_t i) {  // LSB first: the bits of each byte in the opposite order
+                if (anBitsLsb_) i = i / 8 * 8 + 7 - i % 8;
+                return i < n ? d.bits[i] ^ inv : 0;
+            };
             for (size_t i = 0; i < n; i += 4) {
                 int v = 0;
-                for (size_t k = 0; k < 4; ++k) v = v << 1 | (i + k < n ? d.bits[i + k] : 0);
+                for (size_t k = 0; k < 4; ++k) v = v << 1 | bit(i + k);
                 anBitsText_ += hx[v];
                 if (i % 256 == 252) anBitsText_ += '\n';
                 else if (i % 32 == 28) anBitsText_ += ' ';
             }
         } else {
             for (size_t i = 0; i < n; ++i) {
-                anBitsText_ += (char)('0' + d.bits[i]);
+                anBitsText_ += (char)('0' + (d.bits[i] ^ inv));
                 if (i % 64 == 63) anBitsText_ += '\n';
                 else if (i % 8 == 7) anBitsText_ += ' ';
             }
+        }
+    }
+    if (anBitsView_ == 2) {
+        // the raster's settings and the repeat lengths of the bits
+        labelled("Bits per row");
+        ImGui::SetNextItemWidth(emW(8));
+        ImGui::InputInt("##anrowb", &anRowBits_, 1, 8);
+        anRowBits_ = std::clamp(anRowBits_, 1, kMaxRowBits);
+        ImGui::SameLine();
+        labelled("Offset");
+        ImGui::SetNextItemWidth(emW(8));
+        ImGui::InputInt("##anrowo", &anRowOffset_, 1, 8);
+        anRowOffset_ = std::clamp(anRowOffset_, -kMaxRowBits, (int)std::min<size_t>(d.bits.size(), INT_MAX));
+        ImGui::SetItemTooltip("Moves the start of each row by this number of bits");
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Repeats:");
+        ImGui::SetItemTooltip("The row lengths at which the most bits are the same as the bit above them.\n"
+                              "The percentage is the part of the bits that repeats. Click one to use it.");
+        if (d.periods.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("none found");
+        }
+        for (size_t k = 0; k < d.periods.size() && k < 6; ++k) {
+            const BitPeriod& bp = d.periods[k];
+            ImGui::SameLine();
+            char lab[48];
+            snprintf(lab, sizeof lab, "%d (%.0f %%)##rep%zu", bp.len, 100 * bp.score, k);
+            if (ImGui::SmallButton(lab)) anRowBits_ = bp.len;
+            ImGui::SetItemTooltip("Rows of %d bits: %.0f %% of the bits are the same as the bit %d before them", bp.len,
+                                  100 * bp.score, bp.len);
+        }
+        labelled("Pattern");
+        ImGui::SetNextItemWidth(emW(20));
+        ImGui::InputTextWithHint("##anpat", "0110... or 0x2dd4", anBitsPattern_, sizeof anBitsPattern_);
+        ImGui::SetItemTooltip("Highlights each occurrence of these bits in orange, for example a sync word.\n"
+                              "Type 0 and 1, or hexadecimal digits after 0x. The bits are compared after Invert.");
+        ImGui::SameLine();
+        ImGui::Checkbox("Rows start at the pattern", &anRowsAtPattern_);
+        ImGui::SetItemTooltip("Start a new row at each occurrence of the pattern, for frames that do not have the same length");
+        if (anRaster_.res == r && anRaster_.badPattern) {
+            ImGui::SameLine();
+            ImGui::TextColored(kColWarn, "Type 0 and 1, or 0x and hexadecimal digits");
+        } else if (anRaster_.res == r && !anRaster_.pattern.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu found", anRaster_.hits);
         }
     }
     const bool psk = mode >= (int)DemodMode::BPSK;
@@ -1648,8 +1741,21 @@ void App::drawAnDemod(const AnaRes* r) {
     const float gy = ImGui::GetStyle().ItemSpacing.y;
     const float w = ImGui::GetContentRegionAvail().x, full = ImGui::GetContentRegionAvail().y;
     const float h = errs ? (full - gy) * 0.58f : full;
-    ImGui::InputTextMultiline("##anbits", anBitsText_.data(), anBitsText_.size() + 1, ImVec2(w * 0.5f, h),
-                              ImGuiInputTextFlags_ReadOnly);
+    // The snapshot of the tab: the plot at the right, and the raster at its left.
+    auto snapRight = [&] {
+        if (anBitsView_ != 2) {
+            snapNotePlot(SnapPlot::Analysis);
+            return;
+        }
+        ImVec2 a, b;
+        plotFrame(a, b);
+        snapNote(SnapPlot::Analysis, ImVec2(std::min(a.x, anRaster_.snapA.x), std::min(a.y, anRaster_.snapA.y)),
+                 ImVec2(std::max(b.x, anRaster_.snapB.x), std::max(b.y, anRaster_.snapB.y)));
+    };
+    if (anBitsView_ == 2) drawBitRaster(*r, w * 0.5f, h);
+    else
+        ImGui::InputTextMultiline("##anbits", anBitsText_.data(), anBitsText_.size() + 1, ImVec2(w * 0.5f, h),
+                                  ImGuiInputTextFlags_ReadOnly);
     ImGui::SameLine();
     if (psk) {
         const float side = std::min(ImGui::GetContentRegionAvail().x, h);
@@ -1668,7 +1774,7 @@ void App::drawAnDemod(const AnaRes* r) {
                 ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 6, ImVec4(0, 0, 0, 0), 2, kColC);
                 ImPlot::PlotScatter("Selected", &d.soft[(size_t)anSymSel_], &d.softQ[(size_t)anSymSel_], 1);
             }
-            snapNotePlot(SnapPlot::Analysis);
+            snapRight();
             ImPlot::EndPlot();
         }
     } else if (ImPlot::BeginPlot("Decision values##andsoft", ImVec2(-1, h), ImPlotFlags_NoLegend)) {
@@ -1680,10 +1786,155 @@ void App::drawAnDemod(const AnaRes* r) {
         double z[1] = {0};
         ImPlot::SetNextLineStyle(kColB);
         ImPlot::PlotInfLines("Threshold", z, 1, ImPlotInfLinesFlags_Horizontal);
-        snapNotePlot(SnapPlot::Analysis);
+        if (anSymSel_ >= 0 && anSymSel_ < (int)d.soft.size()) {  // a bit clicked in the raster
+            const double x = anSymSel_;
+            ImPlot::SetNextLineStyle(kColC);
+            ImPlot::PlotInfLines("Selected", &x, 1);
+        }
+        snapRight();
         ImPlot::EndPlot();
     }
     if (errs) drawSymbolError(*r, w, full - gy - h);
+}
+
+// The bits as an image, a row of anRowBits_ bits under the row before it (issue #151).
+// The texture has only the rows in view, and no more rows and columns than the
+// plot has pixels: a pixel for many bits shows their mean (gray).
+void App::drawBitRaster(const AnaRes& r, float w, float h) {
+    const DigitalRes& d = r.digital;
+    BitRaster& R = anRaster_;
+    if (R.res != &r || R.width != anRowBits_ || R.offset != anRowOffset_ || R.atPattern != anRowsAtPattern_ ||
+        R.invert != anBitsInvert_ || R.pattern != anBitsPattern_) {
+        std::vector<uint8_t> pat;
+        R.badPattern = !parseBitPattern(anBitsPattern_, pat);
+        std::vector<size_t> hits;
+        if (!R.badPattern && !pat.empty()) hits = findBits(d.bits, pat, anBitsInvert_, d.bits.size());
+        R.mark.assign(hits.empty() ? 0 : d.bits.size(), 0);
+        for (size_t at : hits) std::fill_n(R.mark.begin() + (std::ptrdiff_t)at, pat.size(), uint8_t(1));
+        R.hits = hits.size();
+        const bool byPattern = anRowsAtPattern_ && !hits.empty();
+        if (R.res != &r || R.width != anRowBits_ || R.atPattern != anRowsAtPattern_) R.fit = true;
+        if (R.res != &r) R.selBit = -1;
+        R.rows = bitRows(d.bits.size(), anRowBits_, anRowOffset_, byPattern ? &hits : nullptr);
+        R.res = &r;
+        R.width = anRowBits_;
+        R.offset = anRowOffset_;
+        R.atPattern = anRowsAtPattern_;
+        R.invert = anBitsInvert_;
+        R.pattern = anBitsPattern_;
+        R.r0 = -1;  // make the texture again
+    }
+    const auto nrows = (int64_t)R.rows.size();
+    const int W = R.width;
+    // the bit in column c of row k, or -1
+    auto bitAt = [&](int64_t k, int c) -> int64_t {
+        if (k < 0 || k >= nrows || c < 0 || c >= W) return -1;
+        if (anBitsLsb_) c = c / 8 * 8 + 7 - c % 8;
+        const BitRow& row = R.rows[(size_t)k];
+        const int64_t i = row.start + c;
+        return i >= 0 && i < row.end ? i : -1;
+    };
+    if (!ImPlot::BeginPlot("Bits##anraster", ImVec2(w, h), ImPlotFlags_NoLegend)) return;
+    ImPlot::SetupAxes("Bit in the row", "Row", 0, ImPlotAxisFlags_Invert);
+    ImPlot::SetupAxisFormat(ImAxis_X1, "%.0f");
+    ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+    ImPlot::SetupAxesLimits(0, W, 0, (double)std::max<int64_t>(nrows, 1), R.fit ? ImPlotCond_Always : ImPlotCond_Once);
+    R.fit = false;
+    const ImPlotRect lim = ImPlot::GetPlotLimits();
+    const ImVec2 px = ImPlot::GetPlotSize();
+    const int64_t r0 = std::clamp((int64_t)std::floor(lim.Y.Min), int64_t(0), nrows);
+    const int64_t r1 = std::clamp((int64_t)std::ceil(lim.Y.Max), int64_t(0), nrows);
+    if (r1 > r0) {
+        const double colsInView = std::max(1.0, lim.X.Max - lim.X.Min);
+        const int g = (int)std::max<int64_t>(1, (int64_t)std::ceil((double)(r1 - r0) / std::max(1.f, px.y)));
+        const int gc = std::max(1, (int)std::floor(colsInView / std::max(1.f, px.x)));
+        const int lsb = anBitsLsb_ ? 1 : 0;
+        AnTex& t = anTex_[5];
+        if (R.r0 != r0 || R.r1 != r1 || R.g != g || R.gc != gc || R.lsb != lsb || t.key != &r || !t.id) {
+            const int tw = (W + gc - 1) / gc;
+            const auto th = (int)((r1 - r0 + g - 1) / g);
+            std::vector<uint32_t> pxl((size_t)tw * (size_t)th);
+            const auto inv = (uint8_t)anBitsInvert_;
+            for (int y = 0; y < th; ++y) {
+                const int64_t ka = r0 + (int64_t)y * g, kb = std::min(r1, ka + g);
+                for (int x = 0; x < tw; ++x) {
+                    int ones = 0, cnt = 0, marked = 0;
+                    for (int64_t k = ka; k < kb; ++k)
+                        for (int c = x * gc; c < std::min(W, x * gc + gc); ++c) {
+                            const int64_t i = bitAt(k, c);
+                            if (i < 0) continue;
+                            ++cnt;
+                            ones += d.bits[(size_t)i] ^ inv;
+                            if (!R.mark.empty()) marked += R.mark[(size_t)i];
+                        }
+                    uint32_t col;
+                    if (cnt == 0) {
+                        col = IM_COL32(64, 66, 74, 255);  // no bit
+                    } else {
+                        const float f = (float)ones / (float)cnt;
+                        if (marked * 2 >= cnt) {  // the pattern: orange
+                            col = IM_COL32((int)(110 + 145 * f), (int)(50 + 126 * f), (int)(64 * f), 255);
+                        } else {
+                            const int v = (int)(8 + 232 * f);
+                            col = IM_COL32(v, v, v, 255);
+                        }
+                    }
+                    pxl[(size_t)y * (size_t)tw + (size_t)x] = col;
+                }
+            }
+            win_.updateTexture(t.id, tw, th, pxl.data());
+            t.key = &r;
+            R.r0 = r0;
+            R.r1 = r1;
+            R.g = g;
+            R.gc = gc;
+            R.lsb = lsb;
+            R.tw = tw;
+            R.th = th;
+        }
+        // The inverted y axis puts row r0 at the top: the texture's first row goes there.
+        ImPlot::PlotImage("##raster", t.id, ImPlotPoint(0, (double)R.r0), ImPlotPoint((double)R.tw * R.gc, (double)(R.r0 + (int64_t)R.th * R.g)),
+                          ImVec2(0, 1), ImVec2(1, 0));
+    }
+    // the selected bit
+    if (R.selBit >= 0) {
+        auto it = std::upper_bound(R.rows.begin(), R.rows.end(), R.selBit, [](int64_t b, const BitRow& row) { return b < row.start; });
+        for (int pass = 0; pass < 2 && it != R.rows.begin(); ++pass) {  // with starts at a pattern, the row before can hold it
+            --it;
+            if (R.selBit >= std::max<int64_t>(it->start, 0) && R.selBit < it->end) {
+                int c = (int)(R.selBit - it->start);
+                if (anBitsLsb_) c = c / 8 * 8 + 7 - c % 8;
+                const auto k = (double)(it - R.rows.begin());
+                ImPlot::PushPlotClipRect();
+                ImPlot::GetPlotDrawList()->AddRect(ImPlot::PlotToPixels(c, k), ImPlot::PlotToPixels(c + 1, k + 1),
+                                                   ImGui::GetColorU32(kColC), 0, 0, 2);
+                ImPlot::PopPlotClipRect();
+                break;
+            }
+        }
+    }
+    if (ImPlot::IsPlotHovered()) {
+        const ImPlotPoint m = ImPlot::GetPlotMousePos();
+        const auto k = (int64_t)std::floor(m.y);
+        const int c = (int)std::floor(m.x);
+        const int64_t i = bitAt(k, c);
+        if (i >= 0) {
+            const int64_t sym = i / std::max(1, d.bitsPerSymbol) + d.firstBitSymbol;
+            const bool haveT = sym >= 0 && sym < (int64_t)d.symT.size();
+            ImGui::SetTooltip("Bit %lld: %d\nRow %lld, column %d%s%s", (long long)i, d.bits[(size_t)i] ^ (int)anBitsInvert_,
+                              (long long)k, c, haveT ? "\nAt " : "", haveT ? fmtSI(d.symT[(size_t)sym], "s", 8).c_str() : "");
+            // A click (not a drag, which moves the plot) shows the bit in the viewer.
+            if (haveT && ImGui::IsMouseReleased(0) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16) {
+                R.selBit = i;
+                anSymSel_ = (int)sym;
+                anDemHold_ = true;
+                setView(d.symT[(size_t)sym] - 10 / d.rate, d.symT[(size_t)sym] + 10 / d.rate);
+            }
+        }
+    }
+    snapNotePlot(SnapPlot::Analysis);
+    plotFrame(R.snapA, R.snapB);
+    ImPlot::EndPlot();
 }
 
 // The error of each symbol over time (issue #149). A click shows the symbol in the viewer.

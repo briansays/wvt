@@ -2,6 +2,7 @@
 // signals with known values, most of them from the signal generator. Exit
 // status is nonzero on failure.
 
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -630,6 +631,86 @@ void testEvm() {
 }
 
 // Phase noise (issue #150).
+// The bit raster (issue #151): the repeat length, the patterns and the rows.
+void testBitRaster() {
+    printf("bit raster\n");
+    // Frames of 96 bits: a preamble of 16 (1010...), the sync word 0x2dd4, a
+    // counter of 8 bits, and 56 random bits.
+    const int frame = 96;
+    std::mt19937 rng(151);
+    std::vector<uint8_t> sync;
+    check(parseBitPattern("0x2dd4", sync) && sync.size() == 16 && sync[2] == 1 && sync[3] == 0, "the pattern 0x2dd4");
+    auto frames = [&](int count) {
+        std::vector<uint8_t> b;
+        for (int f = 0; f < count; ++f) {
+            for (int k = 0; k < 16; ++k) b.push_back((uint8_t)(1 - k % 2));
+            b.insert(b.end(), sync.begin(), sync.end());
+            for (int k = 7; k >= 0; --k) b.push_back((uint8_t)(f >> k & 1));
+            for (int k = 0; k < 56; ++k) b.push_back((uint8_t)(rng() & 1));
+        }
+        return b;
+    };
+    const std::vector<uint8_t> bits = frames(3000);
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::vector<BitPeriod> per = bitPeriods(bits, 8, 4096, 8);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    check(!per.empty() && per[0].len == frame, fmt("the repeat length: %.0f bits (96)", per.empty() ? 0 : per[0].len));
+    // 32 of 96 bits are the same in each frame, and the counter's upper bits most of the time
+    check(!per.empty() && per[0].score > 0.33 && per[0].score < 0.5, fmt("its score %.3f", per.empty() ? 0 : per[0].score));
+    bool multiples = false;
+    for (const BitPeriod& p : per) multiples = multiples || (p.len != frame && p.len % frame == 0);
+    check(!multiples, "no multiple of 96 in the list");
+    check(ms < 1000, fmt("%.0f bits in %.0f ms", (double)bits.size(), ms));
+    std::vector<uint8_t> noise(200000);
+    for (auto& b : noise) b = (uint8_t)(rng() & 1);
+    check(bitPeriods(noise, 8, 4096, 8).empty(), "random bits: no repeat length");
+    check(bitPeriods(std::vector<uint8_t>(5000, 1), 8, 4096, 8).empty(), "constant bits: no repeat length");
+
+    // patterns
+    std::vector<uint8_t> pat;
+    check(parseBitPattern(" 01 10_1", pat) && pat == std::vector<uint8_t>{0, 1, 1, 0, 1}, "the pattern ' 01 10_1'");
+    check(!parseBitPattern("012", pat) && !parseBitPattern("0xg", pat), "bad patterns are refused");
+    const std::vector<size_t> hits = findBits(bits, sync, false, 100000);
+    size_t aligned = 0;
+    for (size_t h : hits) aligned += h % frame == 16;
+    check(aligned == 3000 && hits.size() < 3010, fmt("the sync word: %.0f at the frame starts, %.0f in all", (double)aligned, (double)hits.size()));
+    std::vector<uint8_t> inv(bits);
+    for (auto& b : inv) b ^= 1;
+    check(findBits(inv, sync, true, 100000) == hits, "the inverted bits with invert: the same hits");
+    check(findBits(bits, sync, false, 5).size() == 5, "at most maxHits");
+
+    // rows
+    auto same = [](const std::vector<BitRow>& a, std::vector<BitRow> b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (a[i].start != b[i].start || a[i].end != b[i].end) return false;
+        return true;
+    };
+    check(same(bitRows(20, 8, 3, nullptr), {{-5, 3}, {3, 11}, {11, 19}, {19, 20}}), "rows of 8 from bit 3");
+    check(same(bitRows(20, 8, -3, nullptr), {{-3, 5}, {5, 13}, {13, 20}}), "rows of 8 from bit -3");
+    const std::vector<size_t> st{5, 9, 30};
+    check(same(bitRows(36, 8, -1, &st), {{4, 8}, {8, 16}, {29, 36}}), "rows at each start, 1 bit before it");
+    check(bitRows(36, 0, 0, nullptr).empty() && bitRows(0, 8, 0, nullptr).empty(), "no rows for width 0 or no bits");
+
+    // Through the demodulator: 2-FSK, 8 samples a symbol, frames of 96 bits.
+    const double fs = 1e6;
+    const std::vector<uint8_t> fb = frames(200);
+    cvec x(fb.size() * 8);
+    double ph = 0;
+    for (size_t k = 0; k < x.size(); ++k) {
+        ph += 2 * M_PI * (fb[k / 8] ? 40e3 : -40e3) / fs;
+        x[k] = std::complex<float>(std::polar(0.5, ph));
+    }
+    AnaReq q = request(AnaKind::Demod, writeFile("fsk_frames", x, fs, 0), (int64_t)x.size());
+    q.digital.mode = (int)DemodMode::FSK;
+    const auto r = run(q);
+    const std::vector<BitPeriod>& dp = r->digital.periods;
+    check(!dp.empty() && dp[0].len == frame, fmt("2-FSK frames: the repeat length %.0f bits (96)", dp.empty() ? 0 : dp[0].len));
+    const std::string rep = analysisReport(*r), js = analysisReportJson(*r);
+    check(rep.find("# repeats (bits:score) 96:") != std::string::npos, "the report gives the repeat length");
+    check(js.find("\"repeats\": [\n      {\"bits\": 96, \"score\": ") != std::string::npos, "the JSON gives the repeat length");
+}
+
 void testPhaseNoise() {
     printf("phase noise\n");
     const double fs = 1e6, fc = 100e6;
@@ -1136,6 +1217,7 @@ int main() {
     testCyclo();
     testDemod();
     testEvm();
+    testBitRaster();
     testPhaseNoise();
     testDetect();
     testDetectThen();

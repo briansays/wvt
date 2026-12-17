@@ -273,6 +273,7 @@ private:
     void drawSnapshotWindow();
     void snapNote(SnapPlot p, ImVec2 a, ImVec2 b);  // where plot p is drawn on this frame
     void snapNotePlot(SnapPlot p, float top = -1);  // the current ImPlot frame (from top, if given)
+    void plotFrame(ImVec2& a, ImVec2& b) const;     // the corners of the current ImPlot frame
     void snapNoteItem(SnapPlot p);                  // add the last item (the colour bar)
     void snapClipToWindow();  // plots noted from now on are clipped to the current window
     void snapClipReset();     // ... or not clipped (the default)
@@ -551,7 +552,7 @@ private:
         int cmap = -1;
         float lo = 0, hi = 0;
     };
-    AnTex anTex_[5];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum
+    AnTex anTex_[6];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum, bit raster
     AnTex densTex_;   // the live persistence spectrum
     bool densLog_ = true;  // its colors, and those of the Spectrum tab
     // Draws d in the current plot (x = Hz, y = dBFS). key: changes when d changes.
@@ -573,8 +574,29 @@ private:
     bool anSearchView_ = false;               // search the view, else the whole segment
     double anCycloRange_ = 40;
     bool anViewerCursors_ = false;  // the symbol cursors on the viewer's time plots
-    bool anBitsHex_ = false, anBitsForHex_ = false;
+    // The bits on the Demodulation tab (issue #151 for the raster).
+    int anBitsView_ = 0;      // 0 text, 1 hexadecimal, 2 raster
+    bool anBitsInvert_ = false, anBitsLsb_ = false;  // invert each bit; hexadecimal and raster: the first bit of a byte is its LSB
+    int anRowBits_ = 64, anRowOffset_ = 0;           // the raster: bits in a row; the move of each row start
+    char anBitsPattern_[256] = "";                   // highlighted in the raster
+    bool anRowsAtPattern_ = false;                   // a row starts at each occurrence of the pattern
+    int anBitsForKey_ = -1;
     const AnaRes* anBitsFor_ = nullptr;
+    struct BitRaster {  // what the raster was made for, its rows and its texture
+        const AnaRes* res = nullptr;
+        int width = 0, offset = 0;
+        bool atPattern = false, invert = false;
+        std::string pattern;
+        std::vector<BitRow> rows;
+        std::vector<uint8_t> mark;  // 1 for the bits in an occurrence of the pattern
+        size_t hits = 0;
+        bool badPattern = false, fit = true;
+        int64_t r0 = -1, r1 = -1;  // the texture: rows r0 to r1, g rows and gc columns in a pixel
+        int g = 0, gc = 0, lsb = -1, tw = 0, th = 0;
+        int64_t selBit = -1;
+        ImVec2 snapA, snapB;  // the plot's frame, for the snapshot of the tab
+    } anRaster_;
+    void drawBitRaster(const AnaRes& r, float w, float h);
     std::string anBitsText_;
     char anBitsPath_[1024] = "~/wvt-recordings/bits.txt";
     std::string anBitsMsg_;

@@ -126,8 +126,15 @@ if(MODE STREQUAL "cli")
   return()
 endif()
 
-foreach(k IN LISTS KINDS)
-  set(_args --geometry 1400x900 ${meta} --view 0:0.002 --analyze ${k} --analyze-opt cursors=1
+# demod-raster: the Demodulation tab with the bits as a raster (issue #151)
+foreach(k IN LISTS KINDS ITEMS demod-raster)
+  set(_kind ${k})
+  set(_opt cursors=1)
+  if(k STREQUAL "demod-raster")
+    set(_kind demod)
+    set(_opt cursors=1,bits=raster)
+  endif()
+  set(_args --geometry 1400x900 ${meta} --view 0:0.002 --analyze ${_kind} --analyze-opt ${_opt}
     --screenshot ${DIR}/${k}.ppm)
   execute_process(COMMAND ${WVT} --no-log-file --no-config ${_draw} ${_args}
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)

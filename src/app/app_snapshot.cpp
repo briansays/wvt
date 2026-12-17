@@ -47,6 +47,12 @@ void App::snapNotePlot(SnapPlot p, float top) {
     snapNote(p, ImVec2(r.Min.x, top >= 0 ? std::min(top, r.Min.y) : r.Min.y), r.Max);
 }
 
+void App::plotFrame(ImVec2& a, ImVec2& b) const {
+    const ImRect r = ImPlot::GetCurrentPlot()->FrameRect;
+    a = r.Min;
+    b = r.Max;
+}
+
 void App::snapNoteItem(SnapPlot p) {
     SnapArea& s = snapArea_[(int)p];
     if (s.frame != ImGui::GetFrameCount()) return;

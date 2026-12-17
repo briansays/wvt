@@ -193,6 +193,7 @@ std::string analysisReportJson(const AnaRes& r) {
                 o.num("phase_error_rms_deg", e.phRms * 180 / M_PI);
                 o.flag("evm_unsure", e.unsure);
             }
+            o.rows("repeats", d.periods, [](const BitPeriod& b) { return Members{{"bits", b.len}, {"score", b.score}}; });
             o.text("bits", bits);
             if (r.req.digital.table) {
                 o.array("time_s", d.symT);
