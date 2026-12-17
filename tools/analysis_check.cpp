@@ -596,6 +596,83 @@ void testDetect() {
     check(rep.find("start_s,stop_s,duration_s,center_hz") != std::string::npos, "the report has the table");
 }
 
+// From a detection to the other kinds (issue #121): a pulse train and an FSK
+// burst on two frequencies. Each one is analyzed alone in the region of its
+// detection.
+void testDetectThen() {
+    printf("from a detection to the other kinds\n");
+    const double fs = 2e6, fc = 50e6;
+    const int64_t n = 2'000'000;
+    cvec x((size_t)n);
+    std::mt19937 rng(11);
+    std::normal_distribution<float> g(0.f, 0.001f);
+    const double tp = 2 * M_PI;
+    std::vector<uint8_t> sent;
+    double ph = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        const double t = (double)i / fs;
+        std::complex<double> s(0, 0);
+        // 20 pulses of 1 ms, 2.5 ms apart, from 0.1 s, at -500 kHz
+        if (t >= 0.1 && t < 0.1 + 20 * 2.5e-3 && std::fmod(t - 0.1, 2.5e-3) < 1e-3) s += std::polar(0.1, tp * -500e3 * t);
+        // FSK at 10 kBd, +/-20 kHz, 0.3 s to 0.4 s, at +400 kHz
+        if (t >= 0.3 && t < 0.4) {
+            const size_t k = (size_t)((t - 0.3) * 10e3);
+            while (sent.size() <= k) sent.push_back((uint8_t)(rng() & 1));
+            ph += tp * (400e3 + (sent[k] ? 20e3 : -20e3)) / fs;
+            s += std::polar(0.1, ph);
+        }
+        x[(size_t)i] = std::complex<float>((float)s.real() + g(rng), (float)s.imag() + g(rng));
+    }
+    const Source src = writeFile("then", x, fs, fc);
+    AnaReq q = request(AnaKind::Detect, src, n);
+    // Gaps of up to 5 ms: the pulses join into one signal.
+    q.detect.gapS = 5e-3;
+    auto r = run(q);
+    const Detection *pul = nullptr, *fsk = nullptr;
+    for (const Detection& u : r->detect.sig) {
+        if (near(u.fCenter, fc - 500e3, 5e3) && u.duration() > 0.04) pul = &u;
+        if (near(u.fCenter, fc + 400e3, 10e3) && u.duration() > 0.09) fsk = &u;
+    }
+    check(pul && fsk, "the pulse train and the FSK burst are detected");
+    if (!pul || !fsk) return;
+
+    AnaReq p = request(AnaKind::Pulses, src, n);
+    p.reg = detectRegion(r->req.reg, r->detect, *pul, AnaKind::Pulses, 0, n);
+    check(p.reg.s0 < (int64_t)(0.1 * fs) && p.reg.s1 > (int64_t)(0.1485 * fs), "pulses: the region has a margin at both ends");
+    auto rp = run(p);
+    check(rp->pulse.pulses.size() == 20, fmt("pulses of the train: %.0f (20)", (double)rp->pulse.pulses.size()));
+    check(near(rp->pulse.meanPri, 2.5e-3, 1e-5) && near(rp->pulse.meanWidth, 1e-3, 2e-5),
+          fmt("PRI %.5f s (0.0025), width %.5f s (0.001)", rp->pulse.meanPri, rp->pulse.meanWidth));
+
+    AnaReq y = request(AnaKind::Symbols, src, n);
+    y.reg = detectRegion(r->req.reg, r->detect, *fsk, AnaKind::Symbols, 0, n);
+    auto ry = run(y);
+    check(near(ry->sym.rate, 10e3, 20), fmt("symbol rate of the FSK burst %.1f (10000)", ry->sym.rate));
+
+    AnaReq m = request(AnaKind::Demod, src, n);
+    m.reg = detectRegion(r->req.reg, r->detect, *fsk, AnaKind::Demod, 0, n);
+    m.digital.mode = (int)DemodMode::FSK;
+    auto rm = run(m);
+    // The bits that were sent, at the offset that fits best (the region can start in a symbol).
+    size_t best = 0;
+    for (int off = -12; off <= 12; ++off) {
+        size_t ok = 0;
+        for (size_t i = 0; i < sent.size(); ++i) {
+            const ptrdiff_t k = (ptrdiff_t)i + off;
+            if (k >= 0 && k < (ptrdiff_t)rm->digital.bits.size()) ok += rm->digital.bits[(size_t)k] == sent[i];
+        }
+        best = std::max(best, ok);
+    }
+    check(best >= sent.size() - 5, fmt("bits of the FSK burst: %.0f of %.0f are right", (double)best, (double)sent.size()));
+
+    // The region stays in the segment, and the channel in the file's band.
+    Detection wide = *fsk;
+    wide.fLo = fc - 1e6;
+    wide.fHi = fc + 1e6;
+    const AnaRegion c = detectRegion(r->req.reg, r->detect, wide, AnaKind::Pulses, 610000, 700000);
+    check(c.s0 == 610000 && c.s1 == 700000 && c.chanBw == fs, "clamped to the segment and the sample rate");
+}
+
 // The stages of detection on made-up spectrograms (issue #121): each one
 // apart, with values that are known exactly.
 void testDetectStages() {
@@ -799,6 +876,7 @@ int main() {
     testCyclo();
     testDemod();
     testDetect();
+    testDetectThen();
     testDetectStages();
     testCursors();
     testReport();

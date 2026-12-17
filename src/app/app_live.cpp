@@ -249,6 +249,156 @@ bool App::startRecording(const RecordConfig& cfg) {
 }
 
 // ---------------------------------------------------------------------------
+// Signals on the live waterfall (issue #121)
+// ---------------------------------------------------------------------------
+void App::detectLive(const LiveSignals& s, bool inChannel, const RecordConfig* rec) {
+    liveSig_ = s;
+    liveDetect_ = true;
+    liveDetectChan_ = inChannel;
+    if (!rec) return;
+    recCfg_ = *rec;
+    snprintf(recPrefix_, sizeof recPrefix_, "%s", rec->prefix.c_str());
+    armLiveSignals(true);
+}
+
+void App::armLiveSignals(bool on) {
+    if (on) {
+        liveSig_.arm();
+        recErr_.clear();
+        LOG_INFO("app", "waiting for a signal to record");
+    } else {
+        liveSig_.disarm(live_.get());
+        LOG_INFO("app", "not waiting for signals");
+    }
+}
+
+void App::pollLiveSignals(const LiveRows& r) {
+    if (!liveDetect_) return;
+    liveSig_.addRows(r, *live_, fs_);
+    const bool chan = liveDetectChan_ && demod_.chanEnable;
+    const double c = fc_ + demod_.chanOffset, half = demod_.chanBw / 2;
+    if (!liveSig_.update(chan ? c - half : fc_ - fs_, chan ? c + half : fc_ + fs_, liveHistory_)) return;
+    if (!liveSig_.armed()) return;
+    RecordConfig cfg = recCfg_;
+    cfg.prefix = recPrefix_;
+    std::string msg;
+    switch (liveSig_.poll(*live_, cfg, msg)) {
+        case LiveSignals::Event::None: break;
+        case LiveSignals::Event::Started:
+            recErr_.clear();
+            status_ = "Recording: " + msg;
+            LOG_INFO("app", "recording: %s", msg.c_str());
+            break;
+        case LiveSignals::Event::Stopped:
+        case LiveSignals::Event::Done:
+            status_ = "Recorded " + msg;
+            LOG_INFO("app", "recorded %s", msg.c_str());
+            break;
+        case LiveSignals::Event::Failed:
+            recErr_ = msg;
+            status_ = "Recording failed: " + msg;
+            LOG_ERROR("app", "recording failed: %s", msg.c_str());
+            break;
+    }
+}
+
+void App::drawLiveSignalControls() {
+    flow(ImGui::GetFrameHeight() * 6);
+    if (ImGui::Checkbox("Detect", &liveDetect_)) {
+        if (!liveDetect_) armLiveSignals(false);
+        liveSig_.reset();
+    }
+    ImGui::SetItemTooltip("Mark the signals on the waterfall, and record when a signal starts (in the options)");
+    ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+    settingsButton("##lsigopts", "The detection threshold, the smallest signal, and recording when a signal starts");
+    if (ImGui::BeginPopup("##lsigopts")) {
+        LiveDetectParams& d = liveSig_.detect;
+        SignalTriggerParams& t = liveSig_.trigger;
+        if (beginForm("##lsigform", 7.f, 16)) {
+            const float w = -FLT_MIN;
+            row("Threshold", "Over the noise floor, in one column of the waterfall");
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::InputDouble("##lsthr", &d.thresholdDb, 1, 5, "%.0f dB")) d.thresholdDb = std::clamp(d.thresholdDb, 3.0, 100.0);
+            row("Min BW", "Narrower signals are ignored. 0 = all.");
+            if (InputSI("##lsbw", &d.minBwHz, "Hz", ImGui::GetContentRegionAvail().x)) d.minBwHz = std::max(0.0, d.minBwHz);
+            row("Min duration", "Shorter signals are ignored, and do not start a recording. 0 = all.");
+            if (InputSI("##lsdur", &d.minDurS, "s", ImGui::GetContentRegionAvail().x)) d.minDurS = std::max(0.0, d.minDurS);
+            row("Join gaps", "A signal goes on across a gap up to this. 0 = 2 rows.");
+            if (InputSI("##lsgap", &d.gapS, "s", ImGui::GetContentRegionAvail().x)) d.gapS = std::clamp(d.gapS, 0.0, 60.0);
+            row("In channel", "Look for signals in the channel only (Ctrl+click the spectrum to put it on a frequency)");
+            ImGui::Checkbox("##lschan", &liveDetectChan_);
+            if (liveDetectChan_ && !demod_.chanEnable) {
+                ImGui::SameLine();
+                ImGui::TextColored(kColWarn, "the channel is off");
+            }
+            row("Record", "Start a recording when a signal starts, and stop it after the signal.\n"
+                          "Signals that are on already do not count. The path and the format are\n"
+                          "those of Record; its limit applies to each recording.");
+            bool on = liveSig_.armed();
+            ImGui::BeginDisabled(!liveDetect_);
+            if (ImGui::Checkbox("##lsrec", &on)) armLiveSignals(on);
+            ImGui::EndDisabled();
+            row("Before", "Record from this long before the signal. wvt keeps the last second or so of samples.");
+            if (InputSI("##lspre", &t.beforeS, "s", ImGui::GetContentRegionAvail().x)) t.beforeS = std::clamp(t.beforeS, 0.0, 60.0);
+            row("After", "Stop this long after the last signal. A signal that starts before that is in the same recording.");
+            if (InputSI("##lspost", &t.afterS, "s", ImGui::GetContentRegionAvail().x)) t.afterS = std::clamp(t.afterS, 0.0, 3600.0);
+            ImGui::EndTable();
+        }
+        ImGui::EndPopup();
+    }
+    if (!liveDetect_) return;
+    const LiveDetector& det = liveSig_.detector();
+    const size_t on = (size_t)std::count_if(det.signals().begin(), det.signals().end(), [](const LiveSignal& s) { return s.active; });
+    std::string text = std::to_string(on) + " on";
+    ImVec4 col = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+    if (det.tooMany()) {
+        text = "Threshold too low";
+        col = kColWarn;
+    } else if (liveSig_.recording()) {
+        text += ", recording";
+        col = kColRec;
+    } else if (liveSig_.armed()) {
+        text += ", waiting to record";
+        if (liveSig_.recordings() > 0) text += " (" + std::to_string(liveSig_.recordings()) + " recorded)";
+        col = kColWarn;
+    }
+    flow(ImGui::CalcTextSize(text.c_str()).x);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(col, "%s", text.c_str());
+}
+
+// The signals as boxes on the waterfall, whose y axis is seconds ago at dt per row.
+void App::drawLiveSignals(double dt) {
+    if (!liveDetect_) return;
+    const LiveDetector& det = liveSig_.detector();
+    const double rows = (double)det.rows();
+    ImDrawList* dl = ImPlot::GetPlotDrawList();
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool hovered = ImPlot::IsPlotHovered();
+    const LiveSignal* hit = nullptr;
+    float hitArea = INFINITY;
+    ImPlot::PushPlotClipRect();
+    for (const LiveSignal& s : det.signals()) {
+        const ImVec2 p = ImPlot::PlotToPixels(s.fLo, (rows - (double)s.r1) * dt), q = ImPlot::PlotToPixels(s.fHi, (rows - (double)s.r0) * dt);
+        const ImVec2 a(std::min(p.x, q.x), std::min(p.y, q.y)), b(std::max(p.x, q.x), std::max(p.y, q.y));
+        dl->AddRect(a, ImVec2(std::max(b.x, a.x + 2), std::max(b.y, a.y + 2)),
+                    s.active ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 120), 0, 0, s.active ? 1.5f : 1.f);
+        const float area = (b.x - a.x + 4) * (b.y - a.y + 4);
+        if (hovered && mouse.x >= a.x - 2 && mouse.x <= b.x + 2 && mouse.y >= a.y - 2 && mouse.y <= b.y + 2 && area < hitArea) {
+            hitArea = area;
+            hit = &s;
+        }
+    }
+    ImPlot::PopPlotClipRect();
+    if (hit) {
+        const std::string dur = fmtSI((double)(hit->s1 - hit->s0) / std::max(1.0, fs_), "s", 4);
+        ImGui::SetTooltip("%s, %s wide\nSNR %.0f dB, peak %.0f dBFS\n%s%s%s", fmtSI(hit->fCenter, "Hz", 8).c_str(),
+                          fmtSI(hit->bw(), "Hz", 4).c_str(), hit->snrDb, hit->peakDb, hit->startKnown ? "" : "more than ", dur.c_str(),
+                          hit->active ? ", still on" : "");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Toolbar
 // ---------------------------------------------------------------------------
 void App::scanZmqFormats() {
@@ -927,6 +1077,7 @@ void App::pollLive() {
     live_->takeRows(r);
     if (r.gen != liveGen_ || liveRows_ != liveHistory_ || (r.n > 0 && r.cols != liveCols_))
         resetLiveHistory(r.gen, r.n > 0 ? r.cols : 0);
+    pollLiveSignals(r);
     if (r.n > 0) {
         const int cols = liveCols_;
         liveF0_ = r.f0;
@@ -1064,6 +1215,8 @@ void App::drawLiveLeft() {
         ImGui::EndPopup();
     }
 
+    drawLiveSignalControls();
+
     ImVec2 avail = ImGui::GetContentRegionAvail();
     const float cbW = colorbarWidth();
     const float plotW = avail.x - cbW - ImGui::GetStyle().ItemSpacing.x;
@@ -1142,6 +1295,7 @@ void App::drawLiveLeft() {
                 ImPlot::PlotImage("##lwf1", liveTex_, ImPlotPoint(liveF0_, head * dt),
                                   ImPlotPoint(liveF1_, liveRows_ * dt), ImVec2(0, vh), ImVec2(1, 1));
         }
+        drawLiveSignals(dt);
         drawChannelOverlay(true);
         drawAudioOverlay();
         drawFreqMarkers();

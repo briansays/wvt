@@ -13,6 +13,7 @@
 #include "imgui.h"
 #include "implot.h"
 #include "device/live.h"
+#include "device/live_signals.h"
 #include "net/zmq_format.h"
 #include "siggen/siggen_out.h"
 #include "io/session.h"
@@ -56,6 +57,9 @@ public:
     // Live device mode (app_live.cpp)
     bool startDevice(const StreamConfig& cfg);
     bool startRecording(const RecordConfig& cfg);
+    // Marks the signals on the live waterfall (issue #121), with the settings
+    // of s. inChannel: only in the channel. rec: also record when one starts.
+    void detectLive(const LiveSignals& s, bool inChannel, const RecordConfig* rec);
     // Publishes the live stream over ZMQ on UDP (issue #96); needs a running device.
     bool startPublishing(const PublishConfig& cfg);
     bool isLive() const { return liveMode_; }
@@ -485,6 +489,13 @@ private:
     bool liveTexDirty_ = false;
     int liveLutCmap_ = -1;
     float liveDbMin_ = 0, liveDbMax_ = 0;  // range the texture was colored with
+    // signals on the live waterfall (issue #121)
+    LiveSignals liveSig_;
+    bool liveDetect_ = false, liveDetectChan_ = false;  // on; only in the channel
+    void pollLiveSignals(const LiveRows& r);
+    void armLiveSignals(bool on);
+    void drawLiveSignalControls();
+    void drawLiveSignals(double dt);  // in the waterfall plot
     std::vector<double> liveSpecF_, liveAvgLin_, livePeakLin_, liveAvgDb_, livePeakDb_;
     bool liveFitY_ = true, liveFitSpecY_ = true;
     double liveHoverAgo_ = NAN, liveNextHoverAgo_ = NAN;

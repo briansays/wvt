@@ -1581,13 +1581,36 @@ void App::drawAnDetect(const AnaRes* r) {
     auto tune = [&](int i) {
         const Detection& u = d.sig[i];
         anDetHold_ = true;
-        setChannel(u.fCenter - fc_, std::max(1.2 * u.bw(), d.rbwHz));
-        status_ = "Channel set to " + fmtSI(u.fCenter, "Hz", 9) + ", " + fmtSI(std::max(1.2 * u.bw(), d.rbwHz), "Hz", 4) + " wide";
+        const AnaRegion g = detectRegion(r->req.reg, d, u, AnaKind::Detect, segS0_, segS1_);
+        setChannel(g.chanOffset, g.chanBw);
+        status_ = "Channel set to " + fmtSI(u.fCenter, "Hz", 9) + ", " + fmtSI(g.chanBw, "Hz", 4) + " wide";
+    };
+    // Another tab on the signal alone: its time goes to the time markers (so
+    // it shows in the viewer, and can be changed there), its band to the channel.
+    auto analyzeWith = [&](int i, AnaKind k) {
+        const AnaRegion g = detectRegion(r->req.reg, d, d.sig[i], k, segS0_, segS1_);
+        select(i);
+        tune(i);
+        tMarkers_ = true;
+        tm1_ = (double)g.s0 / fs_;
+        tm2_ = (double)g.s1 / fs_;
+        anRegion_ = 1;
+        anUseChan_ = true;
+        anTabWant_ = (int)k;
+        status_ = std::string(anaKindLabel(k)) + " of signal " + std::to_string(i + 1) + ": the time markers and the channel are on it";
     };
     ImGui::BeginDisabled(!haveSel);
     if (ImGui::Button("Tune channel")) tune(anDetSel_);
     ImGui::SetItemTooltip("Set the viewer's channel filter to the selected signal (its bandwidth + 20 %%).\n"
                           "The other tabs then analyze that signal alone. Double-click a row to do the same.");
+    ImGui::SameLine();
+    labelled("Analyze");
+    for (const AnaKind k : {AnaKind::Pulses, AnaKind::Symbols, AnaKind::Demod}) {
+        if (k != AnaKind::Pulses) ImGui::SameLine();
+        if (ImGui::Button((std::string(anaKindLabel(k)) + "##anto").c_str())) analyzeWith(anDetSel_, k);
+        ImGui::SetItemTooltip("Analyze the selected signal alone on this tab: puts the time markers on its time\n"
+                              "and the channel filter on its band. The list stays on the Detection tab.");
+    }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(d.sig.empty());
@@ -1627,7 +1650,7 @@ void App::drawAnDetect(const AnaRes* r) {
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("Click a signal to show it in the viewer.");
+    ImGui::TextDisabled("Click a signal to show it.");
 
     const float h = ImGui::GetContentRegionAvail().y;
     const float w = ImGui::GetContentRegionAvail().x;

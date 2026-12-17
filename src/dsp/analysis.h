@@ -347,6 +347,9 @@ const char* analysisOptionHelp();
 // The result as text (--analyze --analyze-out): a header of "# " lines and
 // CSV rows.
 std::string analysisReport(const AnaRes& r);
+// The same values as JSON (--analyze-format json): numbers at full precision,
+// null for a value that is not known.
+std::string analysisReportJson(const AnaRes& r);
 
 // Building blocks (also for the self-check) -----------------------------------
 // Welch average of n samples: nfft-point FFTs with the window, at a hop of

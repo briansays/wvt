@@ -118,6 +118,7 @@ bool LiveEngine::setGain(bool agc, double db, std::string& err) {
     LOG_INFO("live", "gain %s", agc ? "auto" : fmtSI(db, "dB", 4).c_str());
     cfg_.agc = agc;
     cfg_.gain = db;
+    ++gainChanges_;
     pub_.setGain(db, agc);
     return true;
 }
@@ -164,7 +165,7 @@ LiveEngine::Stats LiveEngine::stats() const {
     return s;
 }
 
-bool LiveEngine::startRecording(const RecordConfig& cfg, std::string& err) {
+bool LiveEngine::startRecording(const RecordConfig& cfg, std::string& err, int64_t startAt) {
     if (!dev_) {
         err = "no device is streaming";
         return false;
@@ -174,6 +175,7 @@ bool LiveEngine::startRecording(const RecordConfig& cfg, std::string& err) {
     src.rate = dev_->sampleRate();
     src.fc = dev_->centerFreq();
     src.hw = dev_->description();
+    if (startAt >= 0) src.startAt = std::max(startAt, freshFrom_.load());  // nothing from before a retune
     return rec_.start(ring_, src, cfg, err);
 }
 
@@ -319,6 +321,7 @@ void LiveEngine::spectrumLoop() {
             if (o.n >= kMaxPendingRows) {
                 o.db.erase(o.db.begin(), o.db.begin() + cols);
                 o.lin.erase(o.lin.begin(), o.lin.begin() + cols);
+                o.span.erase(o.span.begin());
                 --o.n;
             }
             for (int c = 0; c < cols; ++c) {
@@ -328,6 +331,7 @@ void LiveEngine::spectrumLoop() {
                 o.lin.push_back(mx);
                 o.db.push_back(10.f * std::log10(mx + kEps));
             }
+            o.span.push_back({std::max(lastEnd, std::min(w - need, freshFrom_.load())), w, avg});
             ++o.n;
         }
         lastEnd = w;

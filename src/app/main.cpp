@@ -47,7 +47,11 @@ static volatile sig_atomic_t g_interrupted = 0;
 // The value that a bare --write-config gets: wvt.conf in the config folder.
 static char kWriteConfigDefault[] = "\x01config-folder";
 
-static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const PublishConfig* pub) {
+// With `sig` (--record-on-signal), each signal that starts makes a recording, and the
+// run ends after sig->maxRecordings of them, or with Ctrl+C. The signals count in
+// [sigLo, sigHi], Hz from the center frequency.
+static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const PublishConfig* pub, LiveSignals* sig,
+                       double sigLo, double sigHi) {
     LiveEngine live(nullptr);
     std::string err;
     const char* tag = rc ? "record" : "stream";
@@ -63,7 +67,7 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
         LOG_ERROR("stream", "%s", err.c_str());
         return 1;
     }
-    if (rc && !live.startRecording(*rc, err)) {
+    if (rc && !sig && !live.startRecording(*rc, err)) {
         LOG_ERROR("record", "%s", err.c_str());
         return 1;
     }
@@ -73,18 +77,43 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
         logStatus("stream", "publishing to %s, format %s, stream ID %08x, TTL %d (Ctrl+C to stop)", ps.address.c_str(),
                   ps.format.c_str(), ps.streamId, pub->ttl);
     }
-    if (rc) logStatus("record", "recording to %s (Ctrl+C to stop)", live.recorder().status().dataPath.c_str());
+    if (sig) {
+        sig->arm();
+        logStatus("record", "waiting for a signal (Ctrl+C to stop)");
+    } else if (rc) {
+        logStatus("record", "recording to %s (Ctrl+C to stop)", live.recorder().status().dataPath.c_str());
+    }
+    bool sigFailed = false;
     auto next = std::chrono::steady_clock::now();
     int tick = 0;
     while (!g_interrupted) {
-        if (rc && !live.recorder().active()) break;
+        if (rc && !sig && !live.recorder().active()) break;
         if (pub && !live.publisher().active()) break;
         next += std::chrono::milliseconds(200);
         std::this_thread::sleep_until(next);
         if (!live.stats().error.empty()) break;
+        if (sig) {
+            LiveRows rows;
+            live.takeRows(rows);
+            const LiveEngine::Stats ls = live.stats();
+            sig->addRows(rows, live, ls.rate);
+            std::string msg;
+            LiveSignals::Event ev = LiveSignals::Event::None;
+            if (sig->update(ls.fc + sigLo, ls.fc + sigHi, 0)) ev = sig->poll(live, *rc, msg);
+            if (ev != LiveSignals::Event::None) logProgressEnd();
+            if (ev == LiveSignals::Event::Started) logStatus("record", "%s", msg.c_str());
+            if (ev == LiveSignals::Event::Stopped || ev == LiveSignals::Event::Done) logStatus("record", "wrote %s", msg.c_str());
+            if (ev == LiveSignals::Event::Failed) {
+                LOG_ERROR("record", "recording failed: %s", msg.c_str());
+                sigFailed = true;
+            }
+            if (ev == LiveSignals::Event::Failed || ev == LiveSignals::Event::Done) break;
+        }
         if (++tick % 5 == 0) {
             std::string line;
-            if (rc) {
+            if (sig && !sig->recording()) {
+                line = "waiting for a signal  " + std::to_string(sig->recordings()) + " recorded";
+            } else if (rc) {
                 auto rs = live.recorder().status();
                 char b[160];
                 snprintf(b, sizeof b, "%s  %s  buffer %.0f%%  gaps %d", fmtSI(rs.seconds, "s", 4).c_str(),
@@ -103,12 +132,13 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
         }
     }
     std::string devErr = live.stats().error;
+    const bool cut = sig && sig->recording();  // Ctrl+C in a recording: it ends here
     if (rc) live.stopRecording();
     live.stopPublishing();
     live.stop();
     logProgressEnd();
-    int failed = 0;
-    if (rc) {
+    int failed = sigFailed;
+    if (rc && (!sig || cut)) {
         auto rs = live.recorder().status();
         logStatus("record", "wrote %s (%s, %s%s)", rs.dataPath.c_str(), fmtSI(rs.seconds, "s", 5).c_str(),
                 fmtSI((double)rs.bytes, "B", 4).c_str(),
@@ -323,7 +353,7 @@ static int runAudioExport(const std::string& path, const CliOverrides& ov, bool 
 // --chan when it is given.
 static int runAnalyze(const std::string& path, const CliOverrides& ov, double seg0, double seg1, bool haveView, double t0,
                       double t1, bool haveChan, double chanOff, double chanBw, AnaKind kind, const std::string& opts,
-                      const std::string& out, bool annotate, GpuMode gpuMode, int gpuDevice) {
+                      const std::string& out, bool json, bool annotate, GpuMode gpuMode, int gpuDevice) {
     FileMetaGuess g = guessMeta(path);
     const std::string meta = annotate ? sigmfMetaPath(g.dataPath) : std::string();
     if (annotate && meta.empty()) {
@@ -387,7 +417,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
         LOG_ERROR("analysis", "cancelled");
         return 1;
     }
-    const std::string text = analysisReport(*res);
+    const std::string text = json ? analysisReportJson(*res) : analysisReport(*res);
     if (out == "-") {
         fputs(text.c_str(), stdout);
     } else {
@@ -601,8 +631,10 @@ int main(int argc, char** argv) {
 #endif
     CliOverrides ov;
     std::string path, shotPath, sessionOut;
-    std::string analyzeOut, analyzeOpts;
+    std::string analyzeOut, analyzeOpts, analyzeFormat;
     bool haveAnalyze = false, analyzeAnnotate = false;
+    bool recordOnSignal = false, liveDetect = false, haveSignalOpt = false;
+    LiveSignals liveSig;
     AnaKind analyzeKind = AnaKind::Measure;
     bool software = false, headless = false, showHelp = false;
     bool haveChan = false, haveView = false, haveSeg = false;
@@ -825,6 +857,12 @@ int main(int argc, char** argv) {
             });
     cli.add(nullptr, "--analyze-out", "F", "write the --analyze result to F as text and CSV (- = the terminal) and exit",
             text(analyzeOut));
+    cli.add(nullptr, "--analyze-format", "text|json", "the format of --analyze-out (default: json when F ends in .json, else text)",
+            [&](const char* v) {
+                analyzeFormat = v;
+                if (analyzeFormat != "text" && analyzeFormat != "json") return bad("--analyze-format wants text or json");
+                return true;
+            });
     cli.add(nullptr, "--analyze-annotate", nullptr,
             "with --analyze detect: also write the signals into the recording's\n"
             ".sigmf-meta as annotations (replaces the ones wvt wrote before)",
@@ -1015,6 +1053,22 @@ int main(int argc, char** argv) {
         if (!parseSI(v, rc.maxSeconds) || rc.maxSeconds <= 0) return bad("bad --record-duration");
         return true;
     });
+    cli.add(nullptr, "--record-on-signal", nullptr,
+            "with --record: wait for a signal, record it, and wait for the next one.\n"
+            "Signals that are on at the start do not count. --chan limits the band",
+            flag(recordOnSignal));
+    cli.add(nullptr, "--live-detect", nullptr, "mark the signals on the live waterfall", flag(liveDetect));
+    cli.add(nullptr, "--signal-opt", "K=V,...",
+            "settings of --live-detect and --record-on-signal: threshold (dB over the\n"
+            "noise, default 10), min-bw, min-duration, gap, before (s to record before\n"
+            "the signal, default 0.25), after (s after it, default 1), count (stop after\n"
+            "this many recordings), e.g. threshold=15,min-duration=50m,count=10",
+            [&](const char* v) {
+                std::string err;
+                haveSignalOpt = true;
+                return liveSignalOptions(v, liveSig.detect, liveSig.trigger, liveSig.maxRecordings, err) ||
+                       bad("--signal-opt: %s", err.c_str());
+            });
     cli.add(nullptr, "--no-gui", nullptr, "record or publish without opening a window (Ctrl+C stops)", flag(noGui));
 
     cli.section("network stream (needs --device):");
@@ -1674,8 +1728,13 @@ int main(int argc, char** argv) {
             LOG_ERROR("main", "--analyze-annotate needs --analyze detect");
             return 2;
         }
+        const bool json = analyzeFormat.empty() ? analyzeOut.ends_with(".json") : analyzeFormat == "json";
         return runAnalyze(path, ov, seg0, seg1, haveView, view0, view1, haveChan, chanOff, chanBw, analyzeKind,
-                          analyzeOpts, analyzeOut, analyzeAnnotate, gpuMode, gpuDevice);
+                          analyzeOpts, analyzeOut, json, analyzeAnnotate, gpuMode, gpuDevice);
+    }
+    if (!analyzeFormat.empty()) {
+        LOG_ERROR("main", "--analyze-format needs --analyze-out");
+        return 2;
     }
     if (!extractOut.empty()) {
         if (path.empty()) {
@@ -1709,12 +1768,23 @@ int main(int argc, char** argv) {
         LOG_ERROR("main", "recording needs --device");
         return 2;
     }
+    if (recordOnSignal && !haveRecord) {
+        LOG_ERROR("main", "--record-on-signal needs --record PREFIX");
+        return 2;
+    }
+    if ((liveDetect && (!haveDevice || noGui)) || (haveSignalOpt && !liveDetect && !recordOnSignal)) {
+        LOG_ERROR("main", liveDetect ? "--live-detect needs --device and a window"
+                                     : "--signal-opt needs --live-detect or --record-on-signal");
+        return 2;
+    }
     if (noGui) {
         if (!haveRecord && !havePublish) {
             LOG_ERROR("main", "--no-gui needs --record or --publish");
             return 2;
         }
-        return runHeadless(dev, haveRecord ? &rc : nullptr, havePublish ? &pubCfg : nullptr);
+        const double half = haveChan ? chanBw / 2 : dev.rate, off = haveChan ? chanOff : 0;
+        return runHeadless(dev, haveRecord ? &rc : nullptr, havePublish ? &pubCfg : nullptr,
+                           recordOnSignal ? &liveSig : nullptr, off - half, off + half);
     }
     // Nobody can see or close a window in memory: it must end by itself.
     if (headless && shotPath.empty() && sessionOut.empty()) {
@@ -1769,7 +1839,9 @@ int main(int argc, char** argv) {
             LOG_INFO("main", "starting device %s%s%s", dev.driver.c_str(), dev.args.empty() ? "" : ":", dev.args.c_str());
             // App logs the reason when these fail.
             if (app.startDevice(dev)) {
-                if (haveRecord) app.startRecording(rc);
+                if (haveChan) app.setChannel(chanOff, chanBw);
+                if (recordOnSignal || liveDetect) app.detectLive(liveSig, haveChan, recordOnSignal ? &rc : nullptr);
+                if (haveRecord && !recordOnSignal) app.startRecording(rc);
                 if (havePublish) app.startPublishing(pubCfg);
             }
         } else if (!path.empty()) {

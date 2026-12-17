@@ -115,6 +115,20 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
         return false;
     }
 
+    // From here on the producer keeps the samples from start_ (they can be
+    // older than now). The gate closes again when the start fails.
+    const int64_t written = ring_->written();
+    start_ = src.startAt < 0 ? written : std::clamp(src.startAt, std::max<int64_t>(0, written - ring_->capacity() / 2), written);
+    const double before = src.rate > 0 ? (double)(written - start_) / src.rate : 0;  // s
+    ring_->openGate(start_);
+    gapCursor_ = src.startAt < 0 ? ring_->gapCount() : 0;  // handleGaps leaves out the ones before start_
+    struct GateGuard {
+        SampleRing* ring;
+        ~GateGuard() {
+            if (ring) ring->closeGate();
+        }
+    } gate{ring_.get()};
+
     // <prefix>_YYYYMMDD_HHMMSS_<fc>MHz_<rate>MSps  (the name wvt's guessMeta parses)
     startWall_ = wallNow();
     time_t now = (time_t)startWall_;
@@ -159,7 +173,7 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
         metaPath_ = sigmf ? base + ".sigmf-meta" : "";
         stopReason_.clear();
         failed_ = false;
-        captures_ = {{0, src.fc, cfg.startTime < 0 ? "" : isoTime(cfg.startTime > 0 ? cfg.startTime : startWall_)}};
+        captures_ = {{0, src.fc, cfg.startTime < 0 ? "" : isoTime(cfg.startTime > 0 ? cfg.startTime : startWall_ - before)}};
         annotations_.clear();
         extraAnnotations_ = 0;
         metaDirty_ = false;
@@ -167,7 +181,7 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
         bytes_ = 0;
         retunes_ = 0;
     }
-    startTime_ = cfg.startTime < 0 ? -1 : cfg.startTime > 0 ? cfg.startTime : startWall_;
+    startTime_ = cfg.startTime < 0 ? -1 : cfg.startTime > 0 ? cfg.startTime : startWall_ - before;
     // BLUE: 512 bytes for the header first, so the samples start after it
     // (writeBlueHeader writes in place and does not move the file position).
     if (isBlue && (!os::writeAll(fd_, std::vector<uint8_t>(blue::kHeaderBytes, 0).data(), blue::kHeaderBytes) ||
@@ -202,9 +216,8 @@ bool Recorder::start(std::shared_ptr<SampleRing> ring, const RecordSource& src, 
              cfg.maxSeconds > 0 ? (", stop after " + trimmed(cfg.maxSeconds, 3) + " s").c_str() : "",
              cfg.maxBytes > 0 ? (", stop after " + trimmed(cfg.maxBytes, 0) + " B").c_str() : "", dataPath.c_str());
 
-    start_ = pos_ = ring_->written();
-    gapCursor_ = ring_->gapCount();
-    ring_->openGate(start_);
+    pos_ = start_;
+    gate.ring = nullptr;
     stopReq_ = false;
     active_ = true;
     th_ = std::thread([this] { run(); });
