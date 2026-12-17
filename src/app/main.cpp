@@ -323,7 +323,7 @@ static int runAudioExport(const std::string& path, const CliOverrides& ov, bool 
 // --chan when it is given.
 static int runAnalyze(const std::string& path, const CliOverrides& ov, double seg0, double seg1, bool haveView, double t0,
                       double t1, bool haveChan, double chanOff, double chanBw, AnaKind kind, const std::string& opts,
-                      const std::string& out, bool annotate, GpuMode gpuMode, int gpuDevice) {
+                      const std::string& out, bool json, bool annotate, GpuMode gpuMode, int gpuDevice) {
     FileMetaGuess g = guessMeta(path);
     const std::string meta = annotate ? sigmfMetaPath(g.dataPath) : std::string();
     if (annotate && meta.empty()) {
@@ -387,7 +387,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
         LOG_ERROR("analysis", "cancelled");
         return 1;
     }
-    const std::string text = analysisReport(*res);
+    const std::string text = json ? analysisReportJson(*res) : analysisReport(*res);
     if (out == "-") {
         fputs(text.c_str(), stdout);
     } else {
@@ -601,7 +601,7 @@ int main(int argc, char** argv) {
 #endif
     CliOverrides ov;
     std::string path, shotPath, sessionOut;
-    std::string analyzeOut, analyzeOpts;
+    std::string analyzeOut, analyzeOpts, analyzeFormat;
     bool haveAnalyze = false, analyzeAnnotate = false;
     AnaKind analyzeKind = AnaKind::Measure;
     bool software = false, headless = false, showHelp = false;
@@ -825,6 +825,12 @@ int main(int argc, char** argv) {
             });
     cli.add(nullptr, "--analyze-out", "F", "write the --analyze result to F as text and CSV (- = the terminal) and exit",
             text(analyzeOut));
+    cli.add(nullptr, "--analyze-format", "text|json", "the format of --analyze-out (default: json when F ends in .json, else text)",
+            [&](const char* v) {
+                analyzeFormat = v;
+                if (analyzeFormat != "text" && analyzeFormat != "json") return bad("--analyze-format wants text or json");
+                return true;
+            });
     cli.add(nullptr, "--analyze-annotate", nullptr,
             "with --analyze detect: also write the signals into the recording's\n"
             ".sigmf-meta as annotations (replaces the ones wvt wrote before)",
@@ -1674,8 +1680,13 @@ int main(int argc, char** argv) {
             LOG_ERROR("main", "--analyze-annotate needs --analyze detect");
             return 2;
         }
+        const bool json = analyzeFormat.empty() ? analyzeOut.ends_with(".json") : analyzeFormat == "json";
         return runAnalyze(path, ov, seg0, seg1, haveView, view0, view1, haveChan, chanOff, chanBw, analyzeKind,
-                          analyzeOpts, analyzeOut, analyzeAnnotate, gpuMode, gpuDevice);
+                          analyzeOpts, analyzeOut, json, analyzeAnnotate, gpuMode, gpuDevice);
+    }
+    if (!analyzeFormat.empty()) {
+        LOG_ERROR("main", "--analyze-format needs --analyze-out");
+        return 2;
     }
     if (!extractOut.empty()) {
         if (path.empty()) {

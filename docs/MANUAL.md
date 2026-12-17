@@ -1844,6 +1844,7 @@ Notes:
 |---|---|
 | `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod` or `detect` |
 | `--analyze-out F` | With `--analyze`: do not open a window. Write the result to `F` as text, then stop. `-` writes it to the terminal |
+| `--analyze-format text\|json` | The format of `--analyze-out`. The default is JSON when `F` ends in `.json`, else text. Refer to [The JSON result](#the-json-result) |
 | `--analyze-opt K=V,...` | The settings of the tab. Refer to the table below |
 | `--analyze-annotate` | With `--analyze detect` and `--analyze-out`: also write the signals into the recording's `.sigmf-meta` as annotations, as **Save as annotations** does. A SigMF recording only |
 
@@ -1886,7 +1887,45 @@ wvt cap.sigmf-meta --analyze correlation --analyze-opt template=1.2:1.201,thresh
 wvt cap.sigmf-meta --analyze demod --analyze-opt mode=fsk,rate=9600 --analyze-out bits.txt
 wvt cap.sigmf-meta --analyze detect --analyze-opt nfft=4096,min-duration=5m --analyze-out signals.csv
 wvt cap.sigmf-meta --analyze detect --analyze-out - --analyze-annotate
+wvt cap.sigmf-meta --analyze detect --analyze-out signals.json
 ```
+
+##### The JSON result
+
+The JSON result has the same values as the text, for scripts and for tests that compare results:
+
+```json
+{
+  "wvt_analysis": 1,
+  "kind": "detect",
+  "rate_sps": 2000000,
+  "center_hz": 100000000,
+  "start_s": 0,
+  "samples": 4000000,
+  "region_samples": 4000000,
+  "result": {
+    "noise_dbfs_bin": -80.1,
+    "signals": [
+      {"start_s": 0.25, "stop_s": 0.31, "center_hz": 100650000, "bandwidth_hz": 60000}
+    ]
+  }
+}
+```
+
+(This example does not show all the members.)
+
+- `wvt_analysis` is the version of the layout. It changes when a member changes its name or its
+  meaning. New members do not change it.
+- `samples` is the number of samples that wvt used, and `region_samples` is the number in the region.
+- The name of each member ends with its unit. The names are those of the CSV columns where the CSV
+  has them.
+- `result` has an array of objects for lists (`signals`, `pulses`, `hits`, `peaks`), and one array
+  for each column for curves (`freq_hz`, `avg_dbfs`).
+- The numbers have their full precision. To compare two results, use a tolerance: the last digits
+  can change between a CPU and a GPU.
+- A value that is not known is `null`, for example the `pri_s` of the first pulse.
+- When the analysis fails, the file has `error` in place of `rate_sps` and the members after it, and
+  wvt stops with an error status.
 
 ### Plot snapshots
 
@@ -3491,7 +3530,7 @@ The chapter of each function has the full table of its options:
 | Logging | `-v`, `--log-dir`, `--no-log-file` | [Console output](#console-output) |
 | Configuration file | `--config`, `--write-config`, `--show-config` and related options | [Configuration file options](#configuration-file-options) |
 | File sessions | `--session-out F` | [Save a session](#save-a-session) |
-| Signal analysis | `--analyze`, `--analyze-out`, `--analyze-opt`, `--analyze-annotate` | [Analysis on the command line](#analysis-on-the-command-line) |
+| Signal analysis | `--analyze`, `--analyze-out`, `--analyze-format`, `--analyze-opt`, `--analyze-annotate` | [Analysis on the command line](#analysis-on-the-command-line) |
 
 #### Environment variables
 
