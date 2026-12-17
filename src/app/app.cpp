@@ -1277,14 +1277,14 @@ void App::drawRight() {
     ImGui::SetItemTooltip("Channel filter bandwidth (two-sided)");
     flow(ImGui::CalcTextSize("To peak").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetFrameHeight() * 1.5f);
     if (ImGui::Button("To peak") && wf_ && !wf_->specF.empty()) {
-        // strongest spectral peak within the visible frequency range
-        int best = -1;
-        for (int i = 0; i < (int)wf_->specF.size(); ++i)
-            if (wf_->specF[i] >= fmin_ && wf_->specF[i] <= fmax_ && (best < 0 || wf_->specAvg[i] > wf_->specAvg[best]))
-                best = i;
-        if (best >= 0) demod_.chanOffset = wf_->specF[best] - fc_;
+        // The strongest signal in the visible frequency range: its band, or
+        // only its frequency when it is not clear of the noise.
+        const PeakBand b = peakBand(wf_->specF, wf_->specAvg, fmin_, fmax_);
+        if (b.signal) setChannel(b.center() - fc_, channelBwFor(b.width()));
+        else if (b.found) demod_.chanOffset = b.peakHz - fc_;
     }
-    ImGui::SetItemTooltip("Center the channel on the strongest peak in the visible spectrum");
+    ImGui::SetItemTooltip("Put the channel on the strongest signal in the visible spectrum,\n"
+                          "and set BW to its estimated width");
     ImGui::EndDisabled();
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
     settingsButton("##chanopts", "Filter taps, decimation, squelch, the point budget and the plot height");

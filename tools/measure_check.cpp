@@ -1,6 +1,7 @@
 // Point measurement self-test (issue #80): the nearest sample, the snap to
 // the top or the bottom of a pulse, the rules for which differences apply,
-// and the plot names in session files.
+// and the plot names in session files. Also the band of the strongest signal
+// in a spectrum (issue #142).
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -62,6 +63,90 @@ int main() {
         names = names && measPlotFromName(measPlotName(p)) == p;
     check(names, "every plot name reads back");
     check(measPlotFromName("") == MeasPlot::None && measPlotFromName("xyz") == MeasPlot::None, "unknown: none");
+
+    printf("band of the strongest signal\n");
+    // 1001 bins, 1 kHz apart, centered on 100 MHz; the noise is at -100 dB, +/-1 dB.
+    constexpr double kFc = 100e6, kBin = 1e3;
+    std::vector<double> f(1001), noise(1001);
+    for (size_t i = 0; i < f.size(); ++i) {
+        f[i] = kFc + ((double)i - 500) * kBin;
+        noise[i] = -100 + std::sin(2.4 * (double)i);
+    }
+    // Bins a to b (from the center bin) at the level db.
+    auto put = [](std::vector<double>& s, int a, int b, double db) {
+        for (int i = a; i <= b; ++i) s[(size_t)(i + 500)] = db;
+    };
+    auto all = [&](const std::vector<double>& s) { return peakBand(f, s, f.front(), f.back()); };
+    auto band = [&](const PeakBand& b, int lo, int hi, int tol = 0) {  // bins lo to hi
+        return b.found && b.signal && std::fabs(b.lo - (kFc + (lo - 0.5) * kBin)) < (tol + 0.01) * kBin &&
+               std::fabs(b.hi - (kFc + (hi + 0.5) * kBin)) < (tol + 0.01) * kBin;
+    };
+    {
+        std::vector<double> s = noise;
+        put(s, 200, 200, -20);
+        const PeakBand b = all(s);
+        check(band(b, 200, 200) && b.peakHz == kFc + 200e3, "a tone: one bin");
+        put(s, 199, 201, -30);
+        put(s, 200, 200, -20);
+        put(s, 150, 198, -70);
+        put(s, 202, 250, -70);
+        check(band(all(s), 199, 201), "a tone with skirts 50 dB down: the skirts are not in the band");
+    }
+    {
+        std::vector<double> s = noise;
+        put(s, -150, 50, -40);
+        put(s, 40, 40, -39);
+        const PeakBand b = all(s);
+        check(band(b, -150, 50, 1) && b.peakHz == kFc + 40e3, "a flat band with its peak at one side: the full band");
+        check(std::fabs(b.center() - (kFc - 50e3)) < 1.01 * kBin, "... and its middle, not the peak");
+        check(band(peakBand(f, s, kFc - 20e3, kFc + 20e3), -150, 50, 1), "a view inside the band: the full band");
+        const PeakBand out = peakBand(f, s, kFc + 200e3, kFc + 300e3);
+        check(out.found && !out.signal && out.peakHz >= kFc + 200e3 && out.peakHz <= kFc + 300e3,
+              "a view of noise next to it: a peak in the view, no signal");
+    }
+    {
+        std::vector<double> s = noise;
+        put(s, -24, -16, -40);
+        put(s, 16, 24, -39);
+        check(!band(all(s), -24, 24), "two tones far apart for their width: two signals");
+        put(s, -15, 15, -75);  // the keying between the tones
+        check(band(all(s), -24, 24), "FSK: both tones and what is between them");
+        s = noise;
+        put(s, -10, -5, -40);
+        put(s, -1, 4, -40);
+        check(band(all(s), -10, 4), "a gap of 3 bins is in the signal");
+    }
+    {
+        std::vector<double> s = noise;
+        put(s, -30, 30, -40);
+        put(s, 60, 120, -46);
+        check(band(all(s), -30, 30), "a neighbor half a width away is not in the band");
+        check(band(peakBand(f, s, kFc + 50e3, kFc + 130e3), 60, 120), "... and is found when only it is in the view");
+    }
+    {
+        std::vector<double> s = noise;
+        put(s, -500, -480, -40);
+        check(band(all(s), -500, -480), "a band at the start of the spectrum");
+        s = noise;
+        put(s, 480, 500, -40);
+        check(band(all(s), 480, 500), "a band at the end of the spectrum");
+    }
+    {
+        const PeakBand b = all(noise);
+        check(b.found && !b.signal, "noise only: a peak, no signal");
+        const PeakBand flat = all(std::vector<double>(f.size(), -50));
+        check(flat.found && !flat.signal, "a flat spectrum: no signal");
+        std::vector<double> s = noise;
+        put(s, -50, 50, -40);
+        s[500] = NAN;
+        s[510] = INFINITY;
+        s[900] = -INFINITY;
+        check(band(all(s), -50, 50), "values that are not finite are skipped");
+        check(!all(std::vector<double>(f.size(), NAN)).found && !peakBand({}, {}, 0, 1).found, "no values: nothing found");
+        check(!peakBand(f, noise, kFc + 1e9, kFc + 2e9).found, "a view off the spectrum: nothing found");
+        const PeakBand one = peakBand({1.0}, {-20.0}, 0, 2);
+        check(one.found && !one.signal && one.peakHz == 1.0, "one bin: a peak, no signal");
+    }
 
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

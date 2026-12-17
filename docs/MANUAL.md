@@ -1264,7 +1264,10 @@ The channel filter selects one signal for the I/Q, AM, FM and PM plots.
 - To enable the filter, press `C`, or tick **Channel** in the channel settings.
 - To tune the channel, Ctrl+click the spectrum or the waterfall.
 - To move the channel, drag its center line (cyan). To change the bandwidth, drag an edge line.
-- **To peak** puts the channel on the strongest signal in the visible spectrum.
+- **To peak** puts the channel on the strongest signal in the visible spectrum, and sets the
+  bandwidth to the estimated width of that signal. If the peak is less than 10 dB over the noise,
+  only the offset changes. Ctrl+click changes the offset and keeps the bandwidth. For the
+  calculation, refer to [The To peak calculation](#the-to-peak-calculation).
 
 To start with the filter on, use `--chan OFFSET:BW`, for example `--chan 300k:150k`. To start with
 a time range, use `--view T0:T1`, for example `--view 0.5:0.52`.
@@ -3581,6 +3584,25 @@ The channel filter is optional. It does these steps:
 The automatic settings are: decimation = ⌊Fs / (2 · BW)⌋, and taps ≈ 12 · Fs / BW. With a GPU,
 large full-resolution views do the mixer and the filter on the GPU. The mixer phase is a function
 of the absolute sample number. Thus the results do not move when you pan.
+
+#### The To peak calculation
+
+**To peak** uses the average trace of the spectrum above the waterfall:
+
+1. **Peak.** wvt finds the strongest bin in the visible frequency range.
+2. **Noise floor.** This is the 25th percentile of all the bins, also those out of the visible range.
+   If the peak is less than 10 dB over the floor, the offset goes to the peak, the bandwidth does
+   not change, and the calculation stops.
+3. **Band.** wvt goes out from the peak while the bins are 6 dB or more over the floor, and 40 dB or
+   less below the peak. It goes across gaps of up to 3 bins, or 25 % of the width found so far. Thus
+   the tones of an FSK signal are one signal.
+4. **Edges.** wvt removes the noise power, and keeps the band that has 99.5 % of the power.
+5. **Channel.** The offset is the middle of the band. The bandwidth is 1.25 times its width, because
+   the channel filter is 6 dB down at the edges of its bandwidth.
+
+The FFT size sets the smallest width: a tone is approximately 5 bins wide. For a narrow signal,
+increase the FFT size. For a signal with most of its power in the carrier (AM voice), the bandwidth
+can be too small. Thus, examine the bandwidth, and drag an edge line if necessary.
 
 #### The AM, FM and PM calculations
 

@@ -43,3 +43,23 @@ ptrdiff_t nearestIndex(const std::vector<double>& xs, double v);
 // does not move the marker). -1 when there is no sample.
 ptrdiff_t snapIndex(const std::vector<double>& xs, const std::vector<double>& ys, double v, double halfWidth,
                     double yHint, double minGain = 0);
+
+// The band of the strongest signal in a spectrum (issue #142: "To peak").
+struct PeakBand {
+    bool found = false;      // a peak in [fLo, fHi]
+    bool signal = false;     // ... that is clear of the noise: lo and hi are set
+    double peakHz = 0;         // the strongest bin
+    double lo = 0, hi = 0;     // the edges of the band, Hz
+    double center() const { return 0.5 * (lo + hi); }
+    double width() const { return hi - lo; }
+};
+
+// `f` is the sorted, evenly spaced bin centers and `db` the averaged power of
+// each bin. The peak is looked for in [fLo, fHi]; the noise floor and the band
+// come from the whole spectrum, so a view inside a wide signal finds all of it.
+PeakBand peakBand(const std::vector<double>& f, const std::vector<double>& db, double fLo, double fHi);
+
+// The bandwidth of the channel filter for a signal this wide. The filter is
+// 6 dB down at its band edges; with this margin the edges of the signal lose
+// about 1 dB.
+inline double channelBwFor(double width) { return 1.25 * width; }
