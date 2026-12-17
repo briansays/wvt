@@ -203,6 +203,7 @@ add_executable(wvt
   src/app/app_siggen.cpp
   src/app/app_chain.cpp
   src/device/live.cpp
+  src/device/live_signals.cpp
   src/net/zmq_wire.cpp
   src/net/zmq_pub.cpp
   src/net/zmq_format.cpp
@@ -234,6 +235,7 @@ add_executable(wvt
   src/dsp/analysis.cpp
   src/dsp/analysis_json.cpp
   src/dsp/detect.cpp
+  src/dsp/live_detect.cpp
   src/io/sigmf_annotate.cpp
   src/app/app_analysis.cpp
   src/app/file_dialog.cpp
@@ -1184,6 +1186,13 @@ add_executable(measure_check tools/measure_check.cpp src/dsp/measure.cpp)
 target_include_directories(measure_check PRIVATE src)
 target_compile_options(measure_check PRIVATE ${WVT_WARNINGS})
 
+# Live signal detection self-test (issue #121)
+add_executable(live_check tools/live_check.cpp src/dsp/live_detect.cpp src/dsp/detect.cpp src/dsp/dsp.cpp src/io/recorder.cpp
+  src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
+target_include_directories(live_check PRIVATE src)
+target_link_libraries(live_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
+target_compile_options(live_check PRIVATE ${WVT_WARNINGS})
+
 # Analysis self-test (issue #111): each kind of the Analysis window on known signals
 add_executable(analysis_check tools/analysis_check.cpp src/dsp/analysis.cpp src/dsp/analysis_json.cpp src/dsp/detect.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
   src/io/iq_file.cpp src/io/bluefile.cpp src/siggen/siggen.cpp src/io/recorder.cpp src/common/json.cpp
@@ -1268,7 +1277,7 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
-  session_check measure_check config_check skiq_check zmq_check analysis_check os_check blue_check)
+  session_check measure_check config_check skiq_check zmq_check analysis_check live_check os_check blue_check)
 if(NOT WIN32 AND NOT WVT_COCOA)
   list(APPEND WVT_CHECKS clipboard_check)
 endif()
@@ -1293,6 +1302,9 @@ add_test(NAME headless_run COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DI
 # BLUE files through the command line (issue #133)
 add_test(NAME blue_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/blue_cli
   -P ${CMAKE_SOURCE_DIR}/tools/blue_cli.cmake)
+# --record-on-signal with the simulated receiver (issue #121)
+add_test(NAME live_run COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/live_run
+  -P ${CMAKE_SOURCE_DIR}/tools/live_run.cmake)
 add_test(NAME analysis_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/analysis_cli
   -DMODE=cli -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
 add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DNATIVE=${WVT_COCOA} -DDIR=${CMAKE_BINARY_DIR}/analysis_window
@@ -1359,7 +1371,7 @@ endif()
 
 # Every program of this project links the operating system layer.
 foreach(_t wvt iqgen siggen_check audio_check log_check segment_check extract_check gpu_check clipboard_check
-    session_check measure_check analysis_check config_check snapshot_check device_check bb_check skiq_check zmq_check
+    session_check measure_check analysis_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check
     os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format)
   if(TARGET ${_t})
     target_link_libraries(${_t} PRIVATE wvt_os)

@@ -36,6 +36,11 @@ struct LiveRows {
     int n = 0;              // rows in db
     std::vector<float> db;  // n * cols, oldest first
     std::vector<float> lin; // n * cols, linear power (for spectrum averaging)
+    struct Span {
+        int64_t s0 = 0, s1 = 0;  // the stream positions that the row stands for
+        int ffts = 1;            // the FFTs averaged in it
+    };
+    std::vector<Span> span;  // n
 };
 
 class LiveEngine {
@@ -68,6 +73,7 @@ public:
 
     bool setCenterFreq(double hz, std::string& err);
     bool setGain(bool agc, double db, std::string& err);
+    uint64_t gainChanges() const { return gainChanges_; }  // by setGain; on the thread that calls it
     void setParams(const LiveParams& p);
 
     void takeRows(LiveRows& out);
@@ -79,7 +85,9 @@ public:
     int64_t freshFrom() const { return freshFrom_.load(); }
     Stats stats() const;
 
-    bool startRecording(const RecordConfig& cfg, std::string& err);
+    // startAt: the stream position to start from, when the ring still has it
+    // (a recording that starts before its trigger); -1 = now.
+    bool startRecording(const RecordConfig& cfg, std::string& err, int64_t startAt = -1);
     void stopRecording() { rec_.stop(); }
     Recorder& recorder() { return rec_; }
 
@@ -104,6 +112,7 @@ private:
     std::condition_variable cv_;
     LiveParams params_;
     uint64_t gen_ = 1;
+    uint64_t gainChanges_ = 0;  // the caller's thread only
     LiveRows pending_;
     double analyzed_ = 1, rowPeriod_ = 0;
     std::atomic<bool> onGpu_{false};

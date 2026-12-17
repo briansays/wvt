@@ -1001,6 +1001,7 @@ cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 | `config_check` | Self-check for the configuration file parser |
 | `measure_check` | Self-check for the point measurements |
 | `analysis_check` | Self-check for the tools of the Analysis window |
+| `live_check` | Self-check for the detection of live signals and for the recordings that they start |
 | `clipboard_check` | Self-check for the X11 clipboard. It needs an X server. Without one, CTest skips it. Not built on Windows or with the macOS Cocoa window |
 | `device_check` | Self-check for the device list and the sample rate rules |
 | `bb_check` | Self-check for the BB60 backend, with the simulated device. Only with `WVT_BB_SIM=ON` |
@@ -2407,6 +2408,36 @@ rate, and the live view keeps its RF port configuration, channel mode and refere
 - The time plots (I/Q, AM, FM, PM) are not available in live mode. To analyze a signal, record it.
   Then use **Open recording** to open it in file mode.
 
+#### Signals on the live waterfall
+
+**Detect**, on the settings row, finds the signals in the live stream and draws a box on each one.
+The text next to it shows how many signals are on now. Move the pointer to a box to see the center
+frequency, the bandwidth, the SNR, the peak power and the duration. The ⚙ button next to **Detect**
+has the settings:
+
+| Control | Function |
+|---|---|
+| **Threshold** | A cell of the waterfall is on when its power is this much over the noise floor (default 10 dB) |
+| **Min BW**, **Min duration** | wvt ignores signals that are narrower or shorter |
+| **Join gaps** | A signal continues across a gap up to this time. 0 = 2 rows |
+| **In channel** | Find signals only in the channel filter |
+| **Record** | Start a recording when a signal starts. Refer to [Record when a signal starts](#record-when-a-signal-starts) |
+| **Before**, **After** | The time to record before the signal and after it |
+
+Notes:
+
+- Detection uses the rows of the waterfall. Thus the time of a signal is accurate to one row, and
+  the bandwidth to one column. For more detail, record the signal, then use the
+  [Detection](#signal-detection) tab.
+- A short burst is weak in a row that averages many FFTs. To find short bursts, increase *Rows/s* or
+  set a lower *Avg*.
+- wvt needs 8 rows before it finds the first signals. A change to the frequency, the rate, the FFT
+  size or the gain starts the detection again.
+- An AGC changes the level of the noise. wvt can show such a change as a signal. Set the gain
+  manually when you use **Detect**.
+- If the text shows **Threshold too low**, too much of the noise is over the threshold. Increase
+  the threshold.
+
 #### Recording
 
 **Record**, on the device row, records the live stream. Its ⚙ button sets where and how.
@@ -2457,6 +2488,39 @@ exists, the recording does not start.
 - The **buffer** value shows how far the writer is behind. If the buffer is full, wvt drops samples
   and adds an annotation for the gap.
 - **Open recording** stops the device and opens the last recording in file mode.
+
+##### Record when a signal starts
+
+wvt can wait for a signal and record it. Select **Detect**, then select **Record** in its ⚙
+options. The path, the file type and the sample format are those of the **Record** button.
+
+1. wvt waits. The text next to **Detect** shows **waiting to record**.
+2. When a signal starts, wvt starts a recording. The recording includes the samples from before the
+   signal (**Before**, default 0.25 s). wvt keeps only the last second or so of samples, so a
+   longer time has no effect.
+3. When no new signal was on for the time in **After** (default 1 s), wvt stops the recording. A signal that
+   starts before that time is in the same recording.
+4. wvt waits for the next signal. Each recording has its number in its name, for example
+   `wvt_sig0001_20261217_143108_100.000MHz_2MSps.sigmf-data`.
+
+- The recording has the full band of the device, not only the signal.
+- wvt examines the waterfall about 5 times a second. If you set **After** to less than 0.3 s, signals
+  that are near in time can still be in one recording.
+- Signals that are on when wvt starts to wait do not start a recording, and do not extend one. Thus a
+  constant carrier in the band is not a problem. A carrier that goes off and on again is a new
+  signal.
+- **Limit** applies to each recording. If a recording stops at its limit, or if you click **Stop recording**,
+  a signal that is still on does not start the next one.
+- While you make a recording with the **Record** button, wvt does not start another one.
+- If a recording fails, wvt does not wait for more signals.
+
+Without a window, use `--record-on-signal`. This example records 10 signals of 50 ms or longer in
+a 100 kHz channel at 915.2 MHz, then stops:
+
+```sh
+wvt --device uhd -c 915M -r 2M --chan 200k:100k --no-gui \
+    --record ~/caps/ism --record-on-signal --signal-opt min-duration=50m,count=10
+```
 
 ##### Record without a window
 
@@ -2653,7 +2717,10 @@ samples:
 | `--blue-type 1000\|2000` | BLUE files: one stream, or frames of `--blue-frame` samples (default `1000`) |
 | `--blue-frame N` | Samples per frame of a type 2000 BLUE file (default 1024) |
 | `--record-sample native\|cf32` | The sample format (default `native`) |
-| `--record-duration T` | Stop after `T` seconds |
+| `--record-duration T` | Stop after `T` seconds. With `--record-on-signal`: the longest time of each recording |
+| `--record-on-signal` | With `--record`: wait for a signal, record it, then wait for the next one. Refer to [Record when a signal starts](#record-when-a-signal-starts). With `--chan`, only signals in the channel count |
+| `--live-detect` | Set **Detect** on: [mark the signals](#signals-on-the-live-waterfall) on the live waterfall |
+| `--signal-opt K=V,...` | The settings of `--live-detect` and `--record-on-signal`: `threshold` (dB), `min-bw` (Hz), `min-duration` (s), `gap` (s), `before` (s), `after` (s) and `count` (stop after this many recordings; 0 = no limit) |
 | `--no-gui` | Record or publish without a window. Ctrl+C stops |
 | `--publish ADDR` | Send the live stream to `ADDR`: the `a.b.c.d[:PORT]` of the subscriber, or a multicast group `[IFACE;]GROUP[:PORT]` (port 5600 by default). With a tcp `--publish-format`: `HOST:PORT`, `*:PORT`, or `""` for the address of the format file |
 | `--publish-format NAME` | The message format of `--publish`: `wvt` (the built-in format), or the `NAME` of `zmq_NAME.ini` in the config folder (default `publish.format`, else `wvt`) |

@@ -41,6 +41,8 @@ struct RecordSource {
     double rate = 0;
     double fc = 0;
     std::string hw;  // device description for SigMF core:hw
+    // The ring position of the first sample, up to half the ring back; -1 = now.
+    int64_t startAt = -1;
 };
 
 class Recorder {

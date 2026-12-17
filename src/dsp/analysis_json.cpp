@@ -31,7 +31,7 @@ struct Obj {
             a += i ? ",\n      {" : "\n      {";
             const Members m = each(v[i]);
             for (size_t k = 0; k < m.size(); ++k) a += (k ? ", " : "") + jsonQuote(m[k].first) + ": " + jsonNumber(m[k].second);
-            a += "}";
+            a += '}';
         }
         raw(key, a + (v.empty() ? "]" : "\n    ]"));
     }
