@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdarg>
 #include <chrono>
 #include <cmath>
@@ -1690,6 +1691,9 @@ bool doDigital(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, 
     } else {
         for (float v : d.soft) d.bits.push_back(v > 0);
     }
+    if (psk && p.differential) d.firstBitSymbol = 1;
+    if (cancelled()) return false;
+    d.periods = bitPeriods(d.bits, 8, 4096, 8);
     return !cancelled();
 }
 
@@ -1984,7 +1988,8 @@ const char* analysisOptionHelp() {
            "method=envelope|envchange|frequency  rate=BD  t0=S  trace=i|q|am|fm|pm  np=N  blocks=N\n"
            "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G  table=0|1\n"
            "resolution=S  gap-time=S  gap-freq=HZ  min-bw=HZ  min-duration=S\n"
-           "per-decade=N  offsets=HZ:HZ";
+           "per-decade=N  offsets=HZ:HZ\n"
+           "the window: cursors=0|1  bits=text|hex|raster";
 }
 
 bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, std::string& err) {
@@ -2236,6 +2241,144 @@ SymbolError symbolError(const std::vector<float>& i, const std::vector<float>& q
     return r;
 }
 
+// --------------------------------------------------------------------------
+// The bit raster (issue #151)
+// --------------------------------------------------------------------------
+std::vector<BitPeriod> bitPeriods(const std::vector<uint8_t>& bits, int minLen, int maxLen, int maxCount) {
+    std::vector<BitPeriod> out;
+    const size_t n = std::min(bits.size(), kPeriodBits);
+    maxLen = (int)std::min<size_t>((size_t)std::max(maxLen, 0), n / 3);  // at least 3 rows
+    if (maxLen < 2 || minLen > maxLen || maxCount <= 0) return out;
+    // 64 bits in a word, the first in the least significant bit
+    std::vector<uint64_t> w(n / 64 + 2, 0);
+    size_t ones = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (bits[i]) {
+            w[i >> 6] |= uint64_t(1) << (i & 63);
+            ++ones;
+        }
+    const double p = (double)ones / (double)n, chance = p * p + (1 - p) * (1 - p);
+    if (chance > 1 - 1e-9) return out;  // all the bits are the same
+    auto at = [&](size_t pos) {         // the 64 bits from pos
+        const size_t q = pos >> 6;
+        const unsigned sh = pos & 63;
+        return sh ? (w[q] >> sh) | (w[q + 1] << (64 - sh)) : w[q];
+    };
+    // The excess of the bits that agree at each lag over chance, from 0 (chance) to 1 (all).
+    const int top = maxLen + 1;
+    std::vector<double> ex((size_t)top + 1, 0), sig((size_t)top + 1, 1);
+    for (int L = 1; L <= top; ++L) {
+        const size_t m = n - (size_t)L;
+        size_t diff = 0, i = 0;
+        for (; i + 64 <= m; i += 64) diff += (size_t)std::popcount(at(i) ^ at(i + (size_t)L));
+        if (i < m) diff += (size_t)std::popcount((at(i) ^ at(i + (size_t)L)) & ((uint64_t(1) << (m - i)) - 1));
+        const double agree = 1 - (double)diff / (double)m;
+        ex[(size_t)L] = (agree - chance) / (1 - chance);
+        sig[(size_t)L] = std::sqrt(chance * (1 - chance) / (double)m) / (1 - chance);
+    }
+    // The peaks: over the noise (6 sigma) and over 2 %, and not lower than a neighbor.
+    std::vector<int> peaks;
+    for (int L = 1; L <= maxLen; ++L) {
+        const double e = ex[(size_t)L];
+        if (e > ex[(size_t)L - 1] && e >= ex[(size_t)L + 1] && e > 6 * sig[(size_t)L] && e > 0.02) peaks.push_back(L);
+    }
+    for (int L : peaks) {
+        if (L < minLen) continue;
+        // A multiple of a shorter peak with about the same score repeats because the shorter one does.
+        bool multiple = false;
+        for (int L0 : peaks) {
+            if (L0 >= L) break;
+            if (L % L0 == 0 && ex[(size_t)L0] >= 0.85 * ex[(size_t)L]) {
+                multiple = true;
+                break;
+            }
+        }
+        if (!multiple) out.push_back({L, ex[(size_t)L]});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const BitPeriod& a, const BitPeriod& b) { return a.score > b.score; });
+    // A stronger length P makes the bits repeat at L too when they repeat at L mod P
+    // (for frames of P bits, a part of one frame is the same as another part of the
+    // next frame). Such lengths, and the weak ones, are left out.
+    std::vector<BitPeriod> kept;
+    for (const BitPeriod& c : out) {
+        if (!kept.empty() && c.score < 0.25 * kept[0].score) break;
+        bool echo = false;
+        for (const BitPeriod& P : kept) {
+            const int rem = c.len % P.len;
+            if (c.len > P.len && (rem == 0 || ex[(size_t)rem] >= 0.85 * c.score)) echo = true;
+        }
+        if (!echo) kept.push_back(c);
+        if (kept.size() == (size_t)maxCount) break;
+    }
+    return kept;
+}
+
+bool parseBitPattern(const std::string& s, std::vector<uint8_t>& out) {
+    out.clear();
+    size_t i = 0;
+    while (i < s.size() && s[i] == ' ') ++i;
+    const bool hex = s.size() >= i + 2 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X');
+    if (hex) i += 2;
+    for (; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == ' ' || c == '_') continue;
+        if (hex) {
+            int v;
+            if (c >= '0' && c <= '9') v = c - '0';
+            else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+            else return false;
+            for (int k = 3; k >= 0; --k) out.push_back((uint8_t)(v >> k & 1));
+        } else if (c == '0' || c == '1') {
+            out.push_back((uint8_t)(c - '0'));
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<size_t> findBits(const std::vector<uint8_t>& bits, const std::vector<uint8_t>& pat, bool invert, size_t maxHits) {
+    std::vector<size_t> hits;
+    const size_t m = pat.size();
+    if (m == 0 || bits.size() < m) return hits;
+    const uint8_t x = invert ? 1 : 0;
+    for (size_t i = 0; i + m <= bits.size() && hits.size() < maxHits;) {
+        size_t k = 0;
+        while (k < m && (bits[i + k] ^ x) == pat[k]) ++k;
+        if (k == m) {
+            hits.push_back(i);
+            i += m;
+        } else {
+            ++i;
+        }
+    }
+    return hits;
+}
+
+std::vector<BitRow> bitRows(size_t nbits, int width, int64_t offset, const std::vector<size_t>* starts) {
+    std::vector<BitRow> rows;
+    if (width < 1 || nbits == 0) return rows;
+    const auto n = (int64_t)nbits, w = (int64_t)width;
+    auto add = [&](int64_t a, int64_t b) {  // the bits a to b, cut to the data
+        b = std::min(b, n);
+        if (b > std::max<int64_t>(a, 0)) rows.push_back({a, b});
+    };
+    if (starts) {
+        for (size_t k = 0; k < starts->size(); ++k) {
+            const int64_t a = (int64_t)(*starts)[k] + offset;
+            const int64_t next = k + 1 < starts->size() ? (int64_t)(*starts)[k + 1] + offset : INT64_MAX;
+            add(a, std::min(a + w, next));
+        }
+    } else {
+        // The first row ends at offset (mod width), so that each row starts at offset + k width.
+        int64_t a = offset % w;
+        if (a > 0) a -= w;
+        for (; a < n; a += w) add(a, a + w);
+    }
+    return rows;
+}
+
 std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancelled, Progress* progress) {
     const auto start = std::chrono::steady_clock::now();
     auto res = std::make_shared<AnaRes>();
@@ -2430,6 +2573,15 @@ std::string analysisReport(const AnaRes& r) {
                        "phase_error_rms_deg=%.4f%s",
                        100 * e.evmRms, e.evmDb(), 100 * e.evmPeak, d.symT[e.peakAt], 100 * e.magRms, e.phRms * 180 / M_PI,
                        e.unsure ? " (unsure: many symbol decisions can be wrong)" : "");
+            if (!d.periods.empty()) {
+                std::string rep;
+                char one[48];
+                for (const BitPeriod& b : d.periods) {
+                    snprintf(one, sizeof one, " %d:%.1f%%", b.len, 100 * b.score);
+                    rep += one;
+                }
+                o.line("# repeats (bits:score)%s", rep.c_str());
+            }
             std::string bits;
             bits.reserve(d.bits.size());
             for (uint8_t b : d.bits) bits += (char)('0' + b);

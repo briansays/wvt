@@ -260,6 +260,35 @@ struct SymbolError {
 };
 SymbolError symbolError(const std::vector<float>& i, const std::vector<float>& q, int bitsPerSymbol);
 
+// --- the bit raster (issue #151) ----------------------------------------------
+// A repeat length of the bits: the bits that are the same as the bit `len`
+// before them, more than chance gives. score = the fraction of the bits that
+// repeat (1 = all; for frames with random data, about the fraction of the
+// frame that is the same in each frame: preamble, sync word, constant fields).
+struct BitPeriod {
+    int len = 0;
+    double score = 0;
+};
+// The strongest repeat lengths from minLen to maxLen, the strongest first. A
+// multiple of a shorter length with about the same score is left out. Uses the
+// first kPeriodBits bits.
+inline constexpr size_t kPeriodBits = size_t(1) << 19;
+std::vector<BitPeriod> bitPeriods(const std::vector<uint8_t>& bits, int minLen, int maxLen, int maxCount);
+// "0110 1001", or hexadecimal "0x2dd4" (4 bits for each digit). Spaces and _
+// are left out. False for other characters.
+bool parseBitPattern(const std::string& s, std::vector<uint8_t>& out);
+// The starts of the occurrences of pat in bits (each bit XOR invert), that do
+// not overlap, at most maxHits.
+std::vector<size_t> findBits(const std::vector<uint8_t>& bits, const std::vector<uint8_t>& pat, bool invert, size_t maxHits);
+// The rows of the raster: each row is `width` bits. With starts: a row at each
+// start (to the next start at most); else at 0, width, 2 width ... Each start
+// moves by offset bits. Column c of a row is bit start + c, when that is from
+// max(start, 0) to end (start can be before bit 0).
+struct BitRow {
+    int64_t start = 0, end = 0;
+};
+std::vector<BitRow> bitRows(size_t nbits, int width, int64_t offset, const std::vector<size_t>* starts);
+
 struct DigitalRes {
     double rate = 0;           // used
     double carrierHz = 0;      // PSK: the removed offset (Hz from the channel center)
@@ -268,8 +297,10 @@ struct DigitalRes {
     std::vector<float> soft, softQ;  // the decision values (PSK: I and Q after the carrier)
     std::vector<uint8_t> bits;       // one per byte, 0 or 1
     int bitsPerSymbol = 1;
+    int firstBitSymbol = 0;  // the symbol of bits[0]: 1 for differential PSK (the first symbol gives no bits)
     bool truncated = false;
     SymbolError error;  // PSK; else empty
+    std::vector<BitPeriod> periods;  // the repeat lengths of the bits (8 to 4096)
 };
 
 // --- signal detection ------------------------------------------------------

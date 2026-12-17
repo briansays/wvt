@@ -1835,13 +1835,19 @@ The **Demodulation** tab changes the region to bits.
 | **Differential** | BPSK and QPSK: each symbol is the phase change from the symbol before. This removes the phase ambiguity of the carrier recovery |
 | **Timing loop** | The gain of the timing recovery loop. 0 keeps the timing of the estimate |
 
-The tab shows the bits as text (or in hexadecimal), and the decision value of each symbol. For BPSK
-and QPSK, the plot shows the symbols on the I/Q plane.
+The tab shows the bits, and the decision value of each symbol. For BPSK and QPSK, the plot shows
+the symbols on the I/Q plane.
 
-- **Copy bits** copies the bits that show (up to 200000).
+- **Bits as** selects how the bits show: **Text**, **Hexadecimal** or **Raster** (an image, refer
+  to [The bit raster](#the-bit-raster)).
+- **Invert** shows each 0 as 1 and each 1 as 0.
+- **LSB first** (hexadecimal and raster): the first bit of each byte is its least significant bit.
+- **Copy bits** copies the bits as text or in hexadecimal (up to 200000 bits), with **Invert** and
+  **LSB first**.
 - **Save bits** writes all the bits to the file in **File**. A `.txt` file gets the characters `0`
   and `1`. A different file gets the bits packed into bytes, with the first bit in the most
-  significant bit. wvt does not replace a file that exists.
+  significant bit. The file gets the bits from the demodulator: **Invert** and **LSB first** do not
+  change it. wvt does not replace a file that exists.
 
 For BPSK and QPSK, the tab also shows the error vector magnitude (EVM). The EVM is the distance of
 a symbol from the nearest ideal point, relative to the size of the ideal points. The text shows the
@@ -1865,6 +1871,41 @@ the value, and the tab shows a warning.
 Without **Differential**, the BPSK and QPSK bits can have a phase ambiguity. Thus each bit can be
 the opposite value, or the I bits and the Q bits can change places. Use **Differential** if the signal uses
 differential coding, or compare the bits with a known preamble.
+
+##### The bit raster
+
+The raster shows the bits as an image. Each row has the same number of bits, and each bit is a
+cell: white for 1, black for 0. When the row has the length of a frame, the parts of the frames that
+are the same go down the image as straight vertical lines: the preamble, the sync word, the address
+and the counters. The data that changes shows as noise. Use the raster to find the structure of a
+protocol that you do not know.
+
+| Control | Function |
+|---|---|
+| **Bits per row** | The length of a row (1 to 4096). Use **-** and **+** to try the lengths near it |
+| **Offset** | Moves the start of each row by this number of bits |
+| **Repeats** | The row lengths at which the most bits are the same as the bit above them, the best first. The percentage is the part of the bits that repeats. Click a length to use it |
+| **Pattern** | Highlights each occurrence of these bits in orange, for example a sync word. Type `0` and `1` (`0110 1001`), or hexadecimal digits after `0x` (`0x2dd4`). The pattern is compared with the bits after **Invert**. The text after the box gives the number of occurrences |
+| **Rows start at the pattern** | Start a new row at each occurrence of the pattern. Use it for frames that do not have the same length, or that have gaps between them. A negative **Offset** shows the bits before the pattern |
+
+- Put the pointer on a cell to see the bit number, the row, the column and the time of the bit.
+- Click a cell to select the bit. The viewer shows its symbol and 10 symbols on each side. The
+  result stays, as for a symbol on the error plot.
+- Scroll to zoom and drag to move the image. When the image has more rows or columns than the
+  plot has pixels, a pixel shows the mean of its bits: gray is a mix of 0 and 1. A column that stays
+  black or white is the same in all the rows of that pixel.
+
+Example: a recording with frames of 96 bits. Each frame starts with a preamble of 16 bits
+(`1010...`), the sync word `0x2dd4`, a counter of 8 bits and 56 bits of data.
+
+1. Select the region and the channel, set **Mode** to `2-FSK`, and set **Bits as** to **Raster**.
+2. **Repeats** shows `96 (38 %)`: 38 % of the bits are the same in each frame (the preamble, the
+   sync word, and the high bits of the counter). Click it.
+3. The preamble is a set of black and white columns at the left. The counter is a set of columns
+   where the column of the lowest bit changes on each row.
+4. Type `0x2dd4` in **Pattern**. The sync word is orange in each row.
+5. For frames with different lengths, tick **Rows start at the pattern** and set **Offset** to `-16`.
+   Each row then starts at the preamble.
 
 #### Signal detection
 
@@ -1999,6 +2040,7 @@ wvt does not replace a file that exists.
 | `differential` | Demodulation | `0` or `1` |
 | `loop` | Demodulation | The gain of the timing loop |
 | `table` | Demodulation | `1` adds a line for each symbol to the result: its time and its value, and for BPSK and QPSK its errors |
+| `bits` | Demodulation | The window only: `text`, `hex` or `raster`, as **Bits as** |
 | `resolution` | Detection | The time of one row, in seconds |
 | `gap-time`, `gap-freq` | Detection | As **Join gaps**, in seconds and in Hz |
 | `min-bw`, `min-duration` | Detection | As **Min BW** and **Min duration** |
@@ -3978,6 +4020,15 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
    the intersymbol interference of a signal that needs one (for example, a root-raised-cosine
    signal). Step 4 removes the mean phase of each block of 256 symbols. Thus a slow phase error is
    not in the EVM, and a fast change of the phase can show as steps between the blocks.
+6. **Repeat lengths.** For each length L from 1 to 4096 bits, wvt counts the bits that are the same as
+   the bit L before them, in the first 524288 bits. A length is in the list when this count is
+   higher than chance gives (by 6 standard deviations, and by 2 % of the bits) and higher than at
+   the lengths L-1 and L+1. The score is the part of the bits that repeats more than chance:
+   0 % for random bits and 100 % for bits that repeat exactly. The list does not include a multiple of a shorter length
+   with almost the same score, a length that repeats because of a stronger length (for frames of
+   96 bits, also 171 = 96 + 75 when the bits repeat at 75), and a score less than a quarter of the
+   best. The list starts at 8 bits. The result (`--analyze demod`) gives the list in the
+   `# repeats` line, and in `repeats` in JSON.
 
 #### The phase noise calculations
 
