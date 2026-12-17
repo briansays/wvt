@@ -213,6 +213,23 @@ std::string analysisReportJson(const AnaRes& r) {
             }
             break;
         }
+        case AnaKind::PhaseNoise: {
+            const PhaseNoiseRes& p = r.phase;
+            o.num("carrier_hz", p.carrierHz);
+            o.num("drift_hz_per_s", p.driftHzS);
+            o.num("offset_from_hz", p.fLo);
+            o.num("offset_to_hz", p.fHi);
+            o.num("integrated_from_hz", p.intLo);
+            o.num("integrated_to_hz", p.intHi);
+            o.num("phase_error_rms_deg", p.rmsRad * 180 / M_PI);
+            o.num("jitter_rms_s", p.jitterS);
+            o.text("warning", p.warn);
+            o.array("offset_hz", p.f);
+            o.array("dbc_per_hz", p.l);
+            o.rows("decades", p.decades, [](const PhaseSpur& d) { return Members{{"offset_hz", d.f}, {"dbc_per_hz", d.dbc}}; });
+            o.rows("spurs", p.spurs, [](const PhaseSpur& d) { return Members{{"offset_hz", d.f}, {"dbc", d.dbc}}; });
+            break;
+        }
         case AnaKind::Detect: {
             const DetectRes& d = r.detect;
             o.flag("truncated", d.truncated);

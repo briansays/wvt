@@ -260,6 +260,7 @@ private:
     void drawAnCyclo(const AnaRes* r);
     void drawAnDemod(const AnaRes* r);
     void drawAnDetect(const AnaRes* r);
+    void drawAnPhaseNoise(const AnaRes* r);
     // Writes the signals of r into the recording's .sigmf-meta as annotations (issue #121).
     void saveDetectAnnotations(const AnaRes& r);
     void setAnnotations(std::vector<SigmfAnnotation> a);
