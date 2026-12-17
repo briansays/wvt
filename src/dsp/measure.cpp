@@ -59,3 +59,66 @@ ptrdiff_t snapIndex(const std::vector<double>& xs, const std::vector<double>& ys
         if (c >= 0 && dist(c) < dist(best) && dist(c) + minGain <= dist(nearest)) best = c;
     return best;
 }
+
+PeakBand peakBand(const std::vector<double>& f, const std::vector<double>& db, double fLo, double fHi) {
+    constexpr double kMinPeakDb = 10;    // a peak less than this over the floor can be noise
+    constexpr double kOverFloorDb = 6;   // a bin of the signal is this much over the floor ...
+    constexpr double kUnderPeakDb = 40;  // ... and at most this much under the peak
+    constexpr int kMinGap = 3;           // bins under the threshold inside a signal: at least this many,
+    constexpr double kGapFrac = 0.25;    // or this part of the width so far (the tones of FSK)
+    constexpr double kKeep = 0.995;      // of the power in the band
+
+    PeakBand r;
+    const ptrdiff_t n = (ptrdiff_t)std::min(f.size(), db.size());
+    ptrdiff_t k = -1;
+    std::vector<double> v;
+    v.reserve((size_t)n);
+    for (ptrdiff_t i = 0; i < n; ++i) {
+        if (!std::isfinite(db[i])) continue;
+        v.push_back(db[i]);
+        if (f[i] >= fLo && f[i] <= fHi && (k < 0 || db[i] > db[k])) k = i;
+    }
+    if (k < 0) return r;
+    r.found = true;
+    r.peakHz = f[k];
+    if (n < 2) return r;
+
+    const auto q = v.begin() + (ptrdiff_t)(v.size() / 4);
+    std::nth_element(v.begin(), q, v.end());
+    const double floorDb = *q;
+    if (db[k] < floorDb + kMinPeakDb) return r;
+
+    // Outward from the peak, across short gaps.
+    const double thr = std::max(floorDb + kOverFloorDb, db[k] - kUnderPeakDb);
+    auto on = [&](ptrdiff_t i) { return std::isfinite(db[i]) && db[i] > thr; };
+    ptrdiff_t lo = k, hi = k;
+    for (bool more = true; more;) {
+        more = false;
+        const ptrdiff_t reach = 1 + std::max<ptrdiff_t>(kMinGap, (ptrdiff_t)(kGapFrac * (double)(hi - lo + 1)));
+        for (ptrdiff_t i = std::max<ptrdiff_t>(0, lo - reach); i < lo; ++i)
+            if (on(i)) {
+                lo = i;
+                more = true;
+            }
+        for (ptrdiff_t i = std::min(n - 1, hi + reach); i > hi; --i)
+            if (on(i)) {
+                hi = i;
+                more = true;
+            }
+    }
+
+    // Trim the skirts: the band that has kKeep of the power over the noise.
+    const double noise = std::pow(10, floorDb / 10);
+    auto power = [&](ptrdiff_t i) { return std::isfinite(db[i]) ? std::max(0.0, std::pow(10, db[i] / 10) - noise) : 0.0; };
+    double total = 0;
+    for (ptrdiff_t i = lo; i <= hi; ++i) total += power(i);
+    const double cut = 0.5 * (1 - kKeep) * total;
+    for (double cum = power(lo); lo < k && cum < cut; cum += power(lo)) ++lo;
+    for (double cum = power(hi); hi > k && cum < cut; cum += power(hi)) --hi;
+
+    const double bin = (f[n - 1] - f[0]) / (double)(n - 1);
+    r.lo = f[lo] - bin / 2;
+    r.hi = f[hi] + bin / 2;
+    r.signal = true;
+    return r;
+}
