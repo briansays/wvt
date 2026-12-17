@@ -22,6 +22,8 @@
 #include "common/os.h"
 #include "imgui_impl_opengl2.h"
 
+static_assert(sizeof(ImDrawIdx) == 4, "large plots need 32-bit indices (see CMakeLists.txt)");
+
 // The OpenGL 1.1 header of Windows does not have it.
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
