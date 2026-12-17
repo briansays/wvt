@@ -1405,10 +1405,13 @@ void App::drawAnDemod(const AnaRes* r) {
     ImGui::SetItemTooltip("The gain of the Gardner timing loop. 0 = fixed timing from the estimate.");
     if (!r) return;
     const DigitalRes& d = r->digital;
+    // The mode of the result, not of the control: after a change of the mode, the
+    // old result stays until the new one is ready, and an FSK one has no Q values.
+    const int mode = r->req.digital.mode;
     ImGui::Text("%zu symbols, %zu bits%s at %s%s", d.symT.size(), d.bits.size(), d.truncated ? " (the first only)" : "",
                 fmtSI(d.rate, "Bd", 7).c_str(),
-                p.mode >= (int)DemodMode::BPSK ? (", carrier offset " + fmtSI(d.carrierHz, "Hz", 6)).c_str()
-                                               : (", threshold " + fmtSI(d.threshold, p.mode == (int)DemodMode::FSK ? "Hz" : "FS", 5)).c_str());
+                mode >= (int)DemodMode::BPSK ? (", carrier offset " + fmtSI(d.carrierHz, "Hz", 6)).c_str()
+                                             : (", threshold " + fmtSI(d.threshold, mode == (int)DemodMode::FSK ? "Hz" : "FS", 5)).c_str());
     // the bits as text, or as hexadecimal
     ImGui::Checkbox("Hexadecimal", &anBitsHex_);
     ImGui::SameLine();
@@ -1480,7 +1483,7 @@ void App::drawAnDemod(const AnaRes* r) {
             }
         }
     }
-    const bool psk = p.mode >= (int)DemodMode::BPSK;
+    const bool psk = mode >= (int)DemodMode::BPSK;
     const bool errs = psk && !d.error.evm.empty();
     if (errs) {
         const SymbolError& e = d.error;
@@ -1526,7 +1529,7 @@ void App::drawAnDemod(const AnaRes* r) {
             ImPlot::EndPlot();
         }
     } else if (ImPlot::BeginPlot("Decision values##andsoft", ImVec2(-1, h), ImPlotFlags_NoLegend)) {
-        ImPlot::SetupAxes("Symbol", p.mode == (int)DemodMode::FSK ? "Hz from the threshold" : "Amplitude from the threshold",
+        ImPlot::SetupAxes("Symbol", mode == (int)DemodMode::FSK ? "Hz from the threshold" : "Amplitude from the threshold",
                           0, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisLimits(ImAxis_X1, 0, std::min<double>(200, (double)d.soft.size()), ImPlotCond_Once);
         ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 2, kColA, 0, kColA);
