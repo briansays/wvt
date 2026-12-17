@@ -458,10 +458,17 @@ The app has the libraries for the RTL-SDR, the USRP, the network stream and Prot
 not need Homebrew. It does not have the BB60 or Sidekiq backends. To use them, build wvt from the
 source with the vendor SDK.
 
+The notes of a release tell you if its package is notarized. A notarized app starts with no other
+steps.
+
 The CI and the local builds sign the app ad hoc: they do not have an Apple Developer ID. The first
-time that you start a downloaded copy, macOS says that it cannot check the developer. To start it,
-Control-click `wvt.app` in Finder and select **Open**, then **Open** again. Or remove the quarantine
-mark in the Terminal:
+time that you start a downloaded copy, macOS says that it cannot check the developer. To start it:
+
+1. Try to open `wvt.app`, then close the message.
+2. Open **System Settings > Privacy & Security** and click **Open Anyway**.
+
+On macOS 14 and earlier, you can also Control-click `wvt.app` in Finder and select **Open**. Or
+remove the quarantine mark in the Terminal:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/wvt.app
@@ -519,6 +526,36 @@ cd build && cpack --config CPackConfig.cmake       # build/wvt-<version>-macos-a
 The install step copies the libraries that are not part of macOS into
 `wvt.app/Contents/Frameworks`, changes the programs to find them there, and signs the app. Refer to
 [WVT_CODESIGN_IDENTITY](#wvt_codesign_identity) and [WVT_VERSION](#wvt_version).
+
+#### Make a macOS release
+
+A version tag starts the `release` workflow (`.github/workflows/release.yml`):
+
+```sh
+git tag v1.2 && git push origin v1.2
+```
+
+The workflow builds the app, runs the self-tests, makes `wvt-1.2-macos-arm64.dmg` and puts it in a
+**draft** release with its SHA-256 sum. Read the draft on GitHub, then publish it. To try the
+workflow without a release, use **Run workflow** on the **Actions** page: the package is then in the
+artifacts of the run.
+
+To sign the app with a Developer ID and to notarize it, the workflow needs these secrets (**Settings
+> Secrets and variables > Actions**). They need a membership of the Apple Developer Program.
+
+| Secret | Value |
+|---|---|
+| `MACOS_CERTIFICATE` | The *Developer ID Application* certificate with its private key, exported from Keychain Access as a `.p12` file, in base64 (`base64 -i cert.p12`) |
+| `MACOS_CERTIFICATE_PASSWORD` | The password of the `.p12` file |
+| `NOTARY_KEY` | An App Store Connect API key (`.p8` file) with the *Developer* role, in base64 |
+| `NOTARY_KEY_ID` | The ID of the key |
+| `NOTARY_ISSUER` | The issuer ID, from the same page |
+
+Without the secrets, the workflow signs the app ad hoc, and the notes of the release say so. If only
+some of the secrets are set, the workflow stops.
+
+To notarize a package that you make on your Mac, set `WVT_CODESIGN_IDENTITY`, make the package, then
+use `scripts/macos-notarize.sh`. Start it without arguments to see how.
 
 ### Build reference
 
@@ -659,7 +696,8 @@ macOS only. Selects the window of wvt:
 
 macOS only. The `codesign` identity of `wvt.app`. The default, `-`, signs ad hoc. Apple silicon
 does not start a program that has no signature. A `Developer ID Application: ...` identity also
-turns on the hardened runtime, which notarization needs. Notarization is not part of the build.
+turns on the hardened runtime, which notarization needs. Notarization is not part of the build:
+refer to [Make a macOS release](#make-a-macos-release).
 
 ##### WVT_VERSION
 
