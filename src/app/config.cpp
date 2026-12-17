@@ -344,6 +344,10 @@ const std::vector<Key>& keys() {
          [](const WvtConfig& c) { return std::to_string(c.liveMaxColumns); }},
         {"live.history_rows", {Kind::Whole, 64, 4096}, "64 to 4096", [](WvtConfig& c, const Value& v) { c.liveHistoryRows = (int)v.whole; },
          [](const WvtConfig& c) { return std::to_string(c.liveHistoryRows); }},
+        {"live.density", {Kind::Bool}, "on | off", [](WvtConfig& c, const Value& v) { c.liveDensity = v.flag; },
+         [](const WvtConfig& c) { return onOff(c.liveDensity); }},
+        {"live.density_decay", {Kind::Number, 0, 3600}, "s; 0 = no decay", [](WvtConfig& c, const Value& v) { c.liveDensityDecay = v.num; },
+         [](const WvtConfig& c) { return fmtValue(c.liveDensityDecay); }},
         // general
         {"gpu", {Kind::Choice, 0, 0, "auto|on|off"}, "auto | on | off   (env WVT_GPU)", [](WvtConfig& c, const Value& v) { c.gpu = v.text; },
          [](const WvtConfig& c) { return c.gpu; }, nullptr, nullptr, "general"},

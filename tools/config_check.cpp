@@ -137,7 +137,7 @@ int main() {
         check(p.warnings.empty() && p.cfg.sdrs.empty() && p.cfg.origin.empty(), "an empty file sets nothing");
         check(d.recordingFolder == "~/wvt-recordings/" && d.recordingName == "wvt" && d.fftSize == 1024 &&
                   d.fftWindow == WindowType::BlackmanHarris && d.fftOverlapPct == 50 && d.liveFftSize == 2048 &&
-                  d.liveAvg == 0 && d.liveRowsPerSec == 30 && d.liveMaxColumns == 2048 && d.liveHistoryRows == 600 &&
+                  d.liveAvg == 0 && d.liveRowsPerSec == 30 && d.liveMaxColumns == 2048 && d.liveHistoryRows == 600 && !d.liveDensity && d.liveDensityDecay == 2 &&
                   d.recordingContainer == FileContainer::SigMF && !d.recordingCf32 && d.siggenSample == SampleFormat::CF32 && d.gpu == "auto" &&
                   d.uiWidth == 1600 && d.uiHeight == 950 && std::isnan(d.txMaxGainDb),
               "the defaults are wvt's built-in values");

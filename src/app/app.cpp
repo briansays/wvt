@@ -105,6 +105,8 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     liveParams_.rowsPerSec = cfg.liveRowsPerSec;
     liveParams_.maxCols = cfg.liveMaxColumns;
     liveHistory_ = cfg.liveHistoryRows;
+    liveParams_.density = cfg.liveDensity;
+    liveParams_.densityDecayS = cfg.liveDensityDecay;
 }
 
 App::~App() {
@@ -115,6 +117,7 @@ App::~App() {
     sgPrevWorker_.reset();
     live_.reset();
     win_.destroyTexture(liveTex_);
+    win_.destroyTexture(densTex_.id);
     wfWorker_.reset();
     dmWorker_.reset();
     ovWorker_.reset();

@@ -103,6 +103,12 @@ std::string analysisReportJson(const AnaRes& r) {
             o.array("avg_dbfs", p.avgDb);
             o.array("max_dbfs", p.maxDb);
             o.array("min_dbfs", p.minDb);
+            if (p.density.cols > 0) {
+                o.num("density_step_db", p.density.step);
+                o.rows("density", densityCells(p.density), [](const DensityCell& c) {
+                    return Members{{"freq_hz", c.f}, {"dbfs", c.db}, {"fraction", c.frac}};
+                });
+            }
             break;
         }
         case AnaKind::Histogram: histogramJson(o, r.hist); break;

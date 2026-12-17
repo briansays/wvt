@@ -1187,7 +1187,9 @@ target_include_directories(measure_check PRIVATE src)
 target_compile_options(measure_check PRIVATE ${WVT_WARNINGS})
 
 # Live signal detection self-test (issue #121)
-add_executable(live_check tools/live_check.cpp src/dsp/live_detect.cpp src/dsp/detect.cpp src/dsp/dsp.cpp src/io/recorder.cpp
+add_executable(live_check tools/live_check.cpp src/dsp/live_detect.cpp src/dsp/detect.cpp src/dsp/dsp.cpp src/dsp/engine.cpp src/io/recorder.cpp
+  src/device/live.cpp src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp
+  src/siggen/siggen_out.cpp src/net/zmq_wire.cpp src/net/zmq_pub.cpp
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(live_check PRIVATE src)
 target_link_libraries(live_check PRIVATE wvt_gpu imgui_implot Threads::Threads)

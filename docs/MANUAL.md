@@ -1039,7 +1039,7 @@ cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 | `config_check` | Self-check for the configuration file parser |
 | `measure_check` | Self-check for the point measurements |
 | `analysis_check` | Self-check for the tools of the Analysis window |
-| `live_check` | Self-check for the detection of live signals and for the recordings that they start |
+| `live_check` | Self-check for the detection of live signals, for the recordings that they start, and for the persistence spectrum |
 | `clipboard_check` | Self-check for the X11 clipboard. It needs an X server. Without one, CTest skips it. Not built on Windows or with the macOS Cocoa window |
 | `device_check` | Self-check for the device list and the sample rate rules |
 | `bb_check` | Self-check for the BB60 backend, with the simulated device. Only with `WVT_BB_SIM=ON` |
@@ -1634,6 +1634,9 @@ up to 1 M points. Thus the resolution can be much better than the spectrum of th
 |---|---|
 | **FFT size**, **Window**, **Overlap** | The settings of the Welch average |
 | **Max**, **Min** | Show the maximum and the minimum of each bin over all the FFTs |
+| **Density** | Show the [persistence spectrum](#the-persistence-spectrum) behind the traces |
+| **Step** | The height of one density cell, in dB |
+| **Log colors** | On: a logarithmic color scale over 4 decades, which shows rare signals. Off: the color is in proportion to the time |
 
 The line over the plot shows the RBW, the number of averages and the total power.
 
@@ -1643,6 +1646,27 @@ edges of the channel. The line then also shows:
 - The power between the markers, in dBFS.
 - The ACPR, in dBc. This is the power in the band of the same width below and above the channel,
   relative to the power in the channel.
+
+##### The persistence spectrum
+
+The persistence (density) spectrum shows how often each power level occurs at each frequency. The
+horizontal axis is the frequency, the vertical axis is the power, and the color is the fraction of
+the FFTs in each cell. The fractions at one frequency add up to 1. Hold the pointer on a cell to see
+its value.
+
+Use it to find what the average and the maximum hide:
+
+- A signal that is on for a short time. The average hides it, and the maximum does not show how often
+  it was on.
+- Two signals at one frequency with different levels: they show as two separate traces.
+- Noise shows as a wide band, because each FFT is alone, without an average. The average trace is in
+  the top part of this band.
+
+Select the FFT size for the signal. An FFT that is much longer than a burst spreads its power, so a
+smaller FFT size shows short bursts better. With more than 2048 bins, each column of the image has the
+largest of its bins, as in the waterfall. This makes the noise look higher.
+
+The same view is available on the [live spectrum](#the-live-view).
 
 #### Histograms and CCDF
 
@@ -1906,6 +1930,8 @@ wvt does not replace a file that exists.
 | `nfft` | Measurements, Spectrum, Detection | The FFT size (64 to 1048576; Detection: up to 65536) |
 | `window` | Measurements, Spectrum, Detection | `rect`, `hann`, `hamming`, `blackman`, `bh` or `flattop` |
 | `overlap` | Spectrum | The overlap in percent |
+| `density` | Spectrum | 1 = also the [persistence spectrum](#the-persistence-spectrum): one row for each cell that has FFTs (default 0) |
+| `density-step` | Spectrum | The height of one density cell, 0.1 to 10 dB (default 0.5) |
 | `band` | Spectrum | `LO:HI` in absolute Hz: the channel power and the ACPR |
 | `max-samples` | All | As **Max samples** |
 | `bins` | Histograms, Constellation | The number of bins |
@@ -2443,6 +2469,12 @@ rate, and the live view keeps its RF port configuration, channel mode and refere
     clearly, set a lower *Avg*.
 - The **spectrum** shows a running average and a peak hold. *Spec avg* sets the time constant of
   the average, in rows. *Reset*, next to *Peak hold* in the ⚙ options, starts the peak hold again.
+- **Density**, in the ⚙ options and in the **View** menu, shows the
+  [persistence spectrum](#the-persistence-spectrum) behind the traces. It counts each FFT alone,
+  also when a row averages many FFTs, so it shows bursts that the average hides. *Decay* is the time constant for old
+  spectra: they fade, and after 5 times this value less than 1 % of them is left. 0 keeps them until *Reset*. *Step* is the height
+  of one cell. Up to 20 MS/s, the density uses all the samples. At higher rates, it uses the newest part of the samples
+  of each row. A change to the frequency, the rate, the FFT size or the window starts it again.
 - The **status bar** shows the device, the actual rate and frequency, and all overflows. The device
   can change the rate and the frequency that you set. An overflow is a group of samples that the
   device sent but the computer did not receive in time.
@@ -3462,6 +3494,8 @@ If a key is in the file two times, wvt uses the last line, with a warning.
 | `live.rows_per_sec` | `30` | 1 to 100 |
 | `live.max_columns` | `2048` | 64 to 8192 |
 | `live.history_rows` | `600` | 64 to 4096 |
+| `live.density` | `off` | `on` or `off`: the [persistence spectrum](#the-persistence-spectrum) |
+| `live.density_decay` | `2` | Seconds. 0 = no decay |
 
 ##### General keys
 

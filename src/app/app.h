@@ -474,6 +474,7 @@ private:
     bool pubWasActive_ = false;  // for the error of a publisher that stops on its own
 
     LiveParams liveParams_;
+    DensityImage liveDens_;
     int liveHistory_ = 600;  // waterfall rows kept
     int specAvgRows_ = 8;    // spectrum average time constant in rows
     bool liveAutoDb_ = true;
@@ -549,7 +550,11 @@ private:
         int cmap = -1;
         float lo = 0, hi = 0;
     };
-    AnTex anTex_[4];  // constellation density, eye, spectral correlation, detection spectrogram
+    AnTex anTex_[5];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum
+    AnTex densTex_;   // the live persistence spectrum
+    bool densLog_ = true;  // its colors, and those of the Spectrum tab
+    // Draws d in the current plot (x = Hz, y = dBFS). key: changes when d changes.
+    void drawDensity(AnTex& t, const void* key, const DensityImage& d);
     bool anSpecMax_ = true, anSpecMin_ = false;
     const AnaRes* anFitFor_[kAnaKinds] = {};  // the result each plot was last fitted to (issue #112)
     int anHistQty_ = 0;

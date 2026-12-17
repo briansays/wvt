@@ -1,6 +1,7 @@
 // Live signal detection self-test (issue #121): the detector on made-up
 // waterfall rows, the trigger, the --signal-opt parser, and a recording that
-// starts before its trigger. Exit status is nonzero on failure.
+// starts before its trigger. Also the persistence spectrum (issue #148): its
+// counts, and those of a live engine with the simulated receiver. Exit status is nonzero on failure.
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,8 @@
 #include <vector>
 
 #include "common/os.h"
+#include "device/live.h"
+#include "dsp/density.h"
 #include "dsp/live_detect.h"
 #include "io/iq_file.h"
 #include "io/recorder.h"
@@ -267,6 +270,116 @@ void testRecorder(const std::string& dir) {
     for (int i = 0; i < 10; ++i) push(ring->written(), 20000);
     check(ring->written() == w + 200000 && ring->droppedGate() == 0, "... and the ring does not wait for it");
 }
+// The fraction of column c at db or higher (and the sum of the column).
+double above(const DensityImage& d, int c, double db) {
+    double s = 0;
+    for (int k = 0; k < d.levels; ++k)
+        if (d.db0 + k * d.step >= db - 1e-9) s += d.frac[(size_t)k * (size_t)d.cols + (size_t)c];
+    return s;
+}
+double worstSum(const DensityImage& d) {
+    double e = 0;
+    for (int c = 0; c < d.cols; ++c) e = std::max(e, std::fabs(above(d, c, -1e9) - 1));
+    return e;
+}
+
+void testDensity() {
+    printf("persistence spectrum\n");
+    double err = 0;
+    for (int i = 0; i < 16000; ++i) {
+        const double db = -200 + i * 0.0137;
+        err = std::max(err, std::fabs(fastDb((float)std::pow(10, db / 10)) - db));
+    }
+    check(err < 0.04, fmt("fastDb is within %.3f dB (0.04)", err));
+    DensityGrid g;
+    g.reset(4, 0.5);
+    DensityImage d;
+    g.image(0, 4, d);
+    check(d.levels == 0, "no FFTs: empty");
+    // Column 1: -20 dB in 10 % of the FFTs, else -60 dB. Column 2: zero power. Column 3: over the top.
+    for (int i = 0; i < 1000; ++i) {
+        const float p[4] = {1.05e-5f, i % 10 ? 1.05e-6f : 1.05e-2f, 0.f, 1e6f};  // not on the edge of a cell
+        g.add(p, 4, 1);
+    }
+    g.image(100, 500, d);
+    check(worstSum(d) < 1e-5, fmt("each column adds up to 1 (error %.1g)", worstSum(d)));
+    check(std::fabs(above(d, 1, -21) - 0.1) < 1e-5, fmt("a level that is on 10 %% of the time: %.4f", above(d, 1, -21)));
+    check(std::fabs(d.at(250, -59.9) - 0.9) < 1e-5 && std::fabs(d.at(250, -19.9) - 0.1) < 1e-5, "at(): the cell at a frequency and a level");
+    check(std::isnan(d.at(99, -60)) && std::isnan(d.at(500, -60)) && std::isnan(d.at(250, 50)), "at(): nothing outside");
+    check(d.peak == 1 && d.ffts == 1000, "the largest fraction and the number of FFTs");
+    // Pooling: the largest bin of each column counts.
+    g.reset(2, 1);
+    const float q[8] = {1e-8f, 1e-8f, 1.05e-3f, 1e-8f, 1.05e-5f, 1e-8f, 1e-8f, 1e-8f};
+    g.add(q, 8, 1);
+    g.image(0, 2, d);
+    check(d.at(0.5, -29.9) == 1 && d.at(1.5, -49.9) == 1, "more bins than columns: the largest one");
+    // Decay: 100 old FFTs, kept by a half 3 times, then 100 new ones at a different level.
+    g.reset(1, 0.5);
+    const float a = 1.05e-3f, b = 1.05e-6f;
+    for (int i = 0; i < 100; ++i) g.add(&a, 1, 1);
+    for (int i = 0; i < 3; ++i) g.decay(0.5);
+    for (int i = 0; i < 100; ++i) g.add(&b, 1, 1);
+    g.image(0, 1, d);
+    check(std::fabs(above(d, 0, -31) - 12.5 / 112.5) < 1e-5 && worstSum(d) < 1e-5, fmt("a decay: the old part is %.4f (0.1111)", above(d, 0, -31)));
+    for (int i = 0; i < 40; ++i) g.decay(0.4);  // the weight goes over its limit on the way
+    g.add(&b, 1, 1);
+    g.image(0, 1, d);
+    check(above(d, 0, -31) == 0 && std::fabs(above(d, 0, -61) - 1) < 1e-5 && d.levels <= 20, "after a long decay the old level is gone");
+}
+
+// The simulator: a carrier at -250 kHz that is always on, and FSK bursts of
+// 60 ms every 250 ms at +650 kHz (24 %).
+void testLiveDensity() {
+    printf("the persistence spectrum of a live engine\n");
+    for (int avg : {0, 1}) {
+        LiveEngine live([] {});
+        StreamConfig sc;
+        sc.driver = "sim";
+        sc.fc = 100e6;
+        sc.rate = 2e6;
+        LiveParams p;
+        p.nfft = 256;
+        p.avg = avg;
+        p.density = true;
+        p.densityDecayS = 0;
+        live.setParams(p);
+        std::string err;
+        if (!live.start(sc, err)) {
+            check(false, "start: " + err);
+            return;
+        }
+        DensityImage d;
+        LiveRows r;
+        const auto t0 = std::chrono::steady_clock::now();
+        // Whole periods of the burst, about 2 s. A slow computer gets more time.
+        while (d.ffts * 256 < 4e6 && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            live.takeRows(r);
+            live.takeDensity(d);
+        }
+        const std::string how = avg ? "1 FFT in a row: " : "automatic average: ";
+        if (d.cols != 256) {
+            check(false, how + "no density");
+            return;
+        }
+        auto col = [&](double f) { return (int)((f - d.f0) / (d.f1 - d.f0) * d.cols); };
+        check(worstSum(d) < 1e-3, how + fmt("each column adds up to 1 (error %.1g, %.0f FFTs)", worstSum(d), d.ffts));
+        const int cw = col(99.75e6);
+        check(above(d, cw, -40) > 0.99, how + fmt("the carrier is on in %.3f of the FFTs", above(d, cw, -40)));
+        double on = 0;
+        for (int c = col(100.62e6); c <= col(100.68e6); ++c) on = std::max(on, above(d, c, -70));
+        check(on > 0.15 && on < 0.35, how + fmt("the bursts are on in %.3f (0.24)", on));
+        p.nfft = 512;  // another size: the old density does not come back
+        live.setParams(p);
+        DensityImage e;
+        for (int i = 0; i < 500 && e.cols != 512; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            live.takeDensity(e);
+        }
+        check(e.cols == 512 && e.ffts < d.ffts, how + "a new FFT size starts again");
+        live.stop();
+    }
+}
 }  // namespace
 
 int main() {
@@ -279,6 +392,8 @@ int main() {
     testTrigger();
     testOptions();
     testRecorder(dir);
+    testDensity();
+    testLiveDensity();
     os::removeTree(dir);
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

@@ -153,6 +153,57 @@ void testSpectrum() {
     check(near(sp.totalDb, 10 * std::log10(0.1 + 1e-4), 0.1), fmt("total power %.3f dBFS", sp.totalDb));
     check(sp.averages == (n - 65536) / 32768 + 1, fmt("averages %.0f", (double)sp.averages));
     check(near(sp.rbwHz, 1.9 * fs / 65536, 0.2 * fs / 65536), fmt("RBW %.2f Hz", sp.rbwHz));
+    check(sp.density.cols == 0, "no density when it is not asked for");
+}
+
+// The persistence spectrum (issue #148): noise, a carrier, and at +300 kHz a
+// carrier of -20 dBFS that goes to -50 dBFS for 2 % of the time.
+void testDensity() {
+    printf("persistence spectrum\n");
+    const double fs = 1e6, fc = 10e6;
+    const int64_t n = 1 << 21;
+    cvec x((size_t)n);
+    std::mt19937 rng(7);
+    std::normal_distribution<float> g(0.f, 1e-3f);
+    for (int64_t k = 0; k < n; ++k) {
+        const double t = (double)k / fs;
+        const double a = k % 102400 < 2048 ? -50 : -20;
+        const bool burst = k % 102400 >= 51200 && k % 102400 < 52224;  // 1 % of the time, at -300 kHz
+        x[k] = std::complex<float>(std::polar(std::pow(10.0, a / 20), 2 * M_PI * 300e3 * t) +
+                                   std::polar(burst ? 0.01 : 0.0, 2 * M_PI * -300e3 * t)) +
+               std::complex<float>(g(rng), g(rng));
+    }
+    const Source s = writeFile("density", x, fs, fc);
+    AnaReq q = request(AnaKind::Spectrum, s, n);
+    std::string err;
+    check(anaSetOptions(q, "nfft=256,overlap=0,density=1,density-step=0.5", err), "the options " + err);
+    auto r = run(q);
+    const DensityImage& d = r->spectrum.density;
+    check(d.cols == 256 && d.step == 0.5 && near(d.f0, fc - fs / 2 - fs / 512, 1) && near(d.f1, fc + fs / 2 - fs / 512, 1), "the size and the band");
+    check((int64_t)d.ffts == r->spectrum.averages, "one count for each FFT");
+    auto part = [&](int c, double lo, double hi) {
+        double p = 0;
+        for (int k = 0; k < d.levels; ++k) {
+            const double v = d.db0 + (k + 0.5) * d.step;
+            if (v >= lo && v < hi) p += d.frac[(size_t)k * (size_t)d.cols + (size_t)c];
+        }
+        return p;
+    };
+    double worst = 0;
+    for (int c = 0; c < d.cols; ++c) worst = std::max(worst, std::abs(part(c, -1e9, 1e9) - 1));
+    check(worst < 1e-5, fmt("each column adds up to 1 (error %.1g)", worst));
+    const int hi = (int)((fc + 300e3 - d.f0) / (d.f1 - d.f0) * d.cols), lo = (int)((fc - 300e3 - d.f0) / (d.f1 - d.f0) * d.cols);
+    check(near(part(hi, -58, -45), 0.02, 0.004), fmt("2 %% of the time at the low level: %.4f", part(hi, -58, -45)));
+    check(near(part(hi, -30, -15), 0.98, 0.004), fmt("98 %% of the time at the high level: %.4f", part(hi, -30, -15)));
+    check(near(part(lo, -48, -38), 0.01, 0.003), fmt("a burst of 1 %%, 40 dB under the carrier: %.4f", part(lo, -48, -38)));
+    // Larger FFTs: pooled to kDensityCols columns. The other results do not change.
+    q.spectrum.nfft = 8192;
+    r = run(q);
+    check(r->spectrum.density.cols == kDensityCols && r->spectrum.f.size() == 8192, "8192 bins in 2048 columns");
+    const std::string csv = analysisReport(*r), js = analysisReportJson(*r);
+    check(csv.find("density_freq_hz,density_dbfs,fraction") != std::string::npos && js.find("\"density\"") != std::string::npos,
+          "the reports have the density");
+    check(!anaSetOptions(q, "density-step=0", err), "refused: a step of 0");
 }
 
 void testHistogram() {
@@ -868,6 +919,7 @@ int main() {
     }
     testMeasure();
     testSpectrum();
+    testDensity();
     testHistogram();
     testConstellation();
     testPulses();
