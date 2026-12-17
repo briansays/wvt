@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "dsp/density.h"
 #include "dsp/engine.h"
 
 enum class AnaKind : int { Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, Count };
@@ -61,8 +62,11 @@ struct SpectrumParams {
     double overlap = 0.5;
     bool band = false;  // channel power and ACPR in [fLo, fHi]
     double fLo = 0, fHi = 0;  // absolute Hz
+    bool density = false;      // also the persistence spectrum (issue #148)
+    double densityStepDb = 0.5;
     bool operator==(const SpectrumParams&) const = default;
 };
+constexpr int kDensityCols = 2048;
 struct SpectrumRes {
     std::vector<double> f, avgDb, maxDb, minDb;  // absolute Hz; dBFS in a bin
     double rbwHz = 0;
@@ -70,6 +74,7 @@ struct SpectrumRes {
     double bandDb = -200;               // the power in [fLo, fHi] (dBFS)
     double acprLoDb = 0, acprHiDb = 0;  // the bands of the same width below and above, relative to it (dBc)
     double totalDb = -200;              // the power of the whole spectrum (dBFS)
+    DensityImage density;               // empty when not asked for; up to kDensityCols columns
 };
 
 // --- histograms and CCDF -------------------------------------------------
@@ -361,6 +366,11 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
 // "key=value,key=value": each one through anaSetOption.
 bool anaSetOptions(AnaReq& r, const std::string& list, std::string& err);
 const char* analysisOptionHelp();
+// The cells of a density that have counts, at their centers, column by column (for the reports).
+struct DensityCell {
+    double f = 0, db = 0, frac = 0;
+};
+std::vector<DensityCell> densityCells(const DensityImage& d);
 
 // The result as text (--analyze --analyze-out): a header of "# " lines and
 // CSV rows.

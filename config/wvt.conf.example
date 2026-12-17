@@ -37,6 +37,8 @@ live.avg            = auto               # auto (all new samples) | 1 to 64
 live.rows_per_sec   = 30                 # 1 to 100
 live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
 live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off: the persistence spectrum
+live.density_decay  = 2                  # seconds; 0 = no decay
 
 # ---- general ----------------------------------------------------------------
 gpu                 = auto               # auto | on | off   (env WVT_GPU)

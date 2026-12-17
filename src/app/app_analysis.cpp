@@ -286,7 +286,9 @@ JsonValue App::analysisToJson() const {
                     ", \"channel\": " + b(anUseChan_) + ", \"max_samples\": " + n(anMaxSamples_);
     j += ", \"measure\": {\"nfft\": " + i(r.measure.nfft) + ", \"window\": " + q(windowName((WindowType)r.measure.window)) + "}";
     j += ", \"spectrum\": {\"nfft\": " + i(r.spectrum.nfft) + ", \"window\": " + q(windowName((WindowType)r.spectrum.window)) +
-         ", \"overlap\": " + n(r.spectrum.overlap) + ", \"max\": " + b(anSpecMax_) + ", \"min\": " + b(anSpecMin_) + "}";
+         ", \"overlap\": " + n(r.spectrum.overlap) + ", \"max\": " + b(anSpecMax_) + ", \"min\": " + b(anSpecMin_) +
+         ", \"density\": " + b(r.spectrum.density) + ", \"density_step\": " + n(r.spectrum.densityStepDb) + ", \"density_log\": " +
+         b(densLog_) + "}";
     j += ", \"histogram\": {\"bins\": " + i(r.hist.bins) + ", \"show\": " + q(histQtyName((HistQty)anHistQty_)) +
          ", \"log\": " + b(anHistLog_) + "}";
     j += ", \"constellation\": {\"carrier\": " + q(carrierFixName((CarrierFix)r.cons.carrier)) + ", \"manual_hz\": " +
@@ -353,6 +355,9 @@ void App::analysisFromJson(const JsonValue& v) {
         r.spectrum.overlap = num(o, "overlap", def.spectrum.overlap, 0, 0.95);
         anSpecMax_ = o->boolean("max", true);
         anSpecMin_ = o->boolean("min", false);
+        r.spectrum.density = o->boolean("density", false);
+        r.spectrum.densityStepDb = num(o, "density_step", def.spectrum.densityStepDb, 0.1, 10);
+        densLog_ = o->boolean("density_log", true);
     }
     if (const JsonValue* o = v.get("histogram")) {
         r.hist.bins = (int)num(o, "bins", def.hist.bins, 10, 4096);
@@ -449,6 +454,35 @@ void App::analysisTexture(int slot, const void* key, const std::vector<float>& v
     t.cmap = cmap_;
     t.lo = lo;
     t.hi = hi;
+}
+
+void App::drawDensity(AnTex& t, const void* key, const DensityImage& d) {
+    if (d.cols <= 0 || d.levels <= 0 || !(d.peak > 0)) return;
+    if (t.key != key || t.cmap != cmap_ || t.lo != (float)densLog_ || !t.id) {
+        if (lutCmap_ != cmap_) buildLut();
+        // The colors go up to the largest fraction. Logarithmic: over 4 decades (40 dB).
+        // The top row of the texture is the highest level.
+        std::vector<uint32_t> px((size_t)d.cols * (size_t)d.levels, 0);
+        const float inv = 1 / d.peak;
+        for (int k = 0; k < d.levels; ++k) {
+            const float* src = &d.frac[(size_t)(d.levels - 1 - k) * (size_t)d.cols];
+            uint32_t* dst = &px[(size_t)k * (size_t)d.cols];
+            for (int c = 0; c < d.cols; ++c) {
+                if (!(src[c] > 0)) continue;  // transparent
+                const float f = densLog_ ? 1 + fastDb(src[c] * inv) / 40 : src[c] * inv;
+                dst[c] = lut_[std::clamp((int)(f * 255.f), 12, 255)];
+            }
+        }
+        win_.updateTexture(t.id, d.cols, d.levels, px.data());
+        t.key = key;
+        t.cmap = cmap_;
+        t.lo = (float)densLog_;
+    }
+    ImPlot::PlotImage("##density", t.id, ImPlotPoint(d.f0, d.db0), ImPlotPoint(d.f1, d.db0 + d.levels * d.step));
+    if (!ImPlot::IsPlotHovered()) return;
+    const ImPlotPoint m = ImPlot::GetPlotMousePos();
+    if (const float v = d.at(m.x, m.y); v > 0)
+        ImGui::SetTooltip("%s, %.1f dBFS\n%.3g %% of the FFTs", fmtSI(m.x, "Hz", 8).c_str(), m.y, 100.0 * v);
 }
 
 // ---------------------------------------------------------------------------
@@ -702,6 +736,20 @@ void App::drawAnSpectrum(const AnaRes* r) {
     ImGui::Checkbox("Max", &anSpecMax_);
     ImGui::SameLine();
     ImGui::Checkbox("Min", &anSpecMin_);
+    ImGui::SameLine();
+    ImGui::Checkbox("Density", &p.density);
+    ImGui::SetItemTooltip("Show how often each level occurs at each frequency (a persistence spectrum).\n"
+                          "It shows short signals that the average hides. A smaller FFT size shows them better.");
+    if (p.density) {
+        ImGui::SameLine();
+        labelled("Step");
+        ImGui::SetNextItemWidth(emW(5));
+        if (ImGui::InputDouble("##andstep", &p.densityStepDb, 0, 0, "%.3g dB")) p.densityStepDb = std::clamp(p.densityStepDb, 0.1, 10.0);
+        ImGui::SetItemTooltip("The height of one density cell (0.1 to 10 dB)");
+        ImGui::SameLine();
+        ImGui::Checkbox("Log colors", &densLog_);
+        ImGui::SetItemTooltip("On: rare signals show. Off: the color is in proportion to the time.");
+    }
     if (!r) return;
     const SpectrumRes& s = r->spectrum;
     std::string line = "RBW " + fmtSI(s.rbwHz, "Hz", 4) + ", " + std::to_string(s.averages) + " averages, total " +
@@ -725,12 +773,14 @@ void App::drawAnSpectrum(const AnaRes* r) {
             finiteRange(s.minDb, 5, l2, h2);
             lo = std::max(std::min(lo, l2), hi - 200);  // an empty bin is -200 dB
         }
+        if (p.density) lo -= 15;  // the single FFTs spread under the average
         const ImPlotCond cond = anFitFor_[(int)AnaKind::Spectrum] != r ? ImPlotCond_Always : ImPlotCond_Once;
         anFitFor_[(int)AnaKind::Spectrum] = r;
         ImPlot::SetupAxes("Frequency", "dBFS in one bin");
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
         if (!s.f.empty()) ImPlot::SetupAxesLimits(s.f.front(), s.f.back(), lo, hi, cond);
         const int n = (int)s.f.size();
+        if (p.density) drawDensity(anTex_[4], r, s.density);
         if (anSpecMax_) {
             ImPlot::SetNextLineStyle(kColB);
             ImPlot::PlotLine("Max hold", s.f.data(), s.maxDb.data(), n);

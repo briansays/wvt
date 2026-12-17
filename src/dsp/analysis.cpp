@@ -129,7 +129,10 @@ bool forBlocks(const ChannelReader& rd, int64_t j, int64_t n, int64_t block, int
 struct WelchAcc {
     std::vector<double> sum, mx, mn;
     int64_t count = 0;
+    double densityStep = 0;  // dB; 0 = no density
+    DensityGrid density;
     void init(int n) {
+        if (densityStep > 0) density.reset(std::min(n, kDensityCols), densityStep);
         sum.assign(n, 0.0);
         mx.assign(n, 0.0);
         mn.assign(n, INFINITY);
@@ -142,6 +145,7 @@ struct WelchAcc {
             mn[i] = std::min(mn[i], o.mn[i]);
         }
         count += o.count;
+        if (densityStep > 0) density.merge(o.density);
     }
 };
 
@@ -153,8 +157,10 @@ void welchSegments(const cf* x, int64_t nseg, int64_t hop, int nfft, const std::
     std::mutex m;
     parallelFor((int)nseg, [&](int b, int e) {
         WelchAcc local;
+        local.densityStep = acc.densityStep;
         local.init(nfft);
         std::vector<cf> buf(nfft);
+        std::vector<float> one(acc.densityStep > 0 ? nfft : 0);
         for (int s = b; s < e; ++s) {
             if (cancelled && (s & 15) == 0 && (*cancelled)()) break;
             const cf* p = x + (int64_t)s * hop;
@@ -165,7 +171,9 @@ void welchSegments(const cf* x, int64_t nseg, int64_t hop, int nfft, const std::
                 local.sum[i] += pw;
                 local.mx[i] = std::max(local.mx[i], pw);
                 local.mn[i] = std::min(local.mn[i], pw);
+                if (!one.empty()) one[i] = (float)pw;
             }
+            if (!one.empty()) local.density.add(one.data(), nfft, 1.f);
             ++local.count;
         }
         std::lock_guard<std::mutex> lk(m);
@@ -408,6 +416,7 @@ bool doSpectrum(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n,
     SpectrumRes& s = res.spectrum;
     const int nfft = std::clamp(nextPow2(r.spectrum.nfft), 64, 1 << 20);
     WelchAcc acc;
+    if (r.spectrum.density) acc.densityStep = r.spectrum.densityStepDb;
     if (!welchStream(rd, j0, n, nfft, r.spectrum.window, r.spectrum.overlap, cancelled, progress, acc)) return false;
     const double rate = rd.rate(), binHz = rate / nfft;
     const double enbw = windowEnbw(r.spectrum.window, nfft);
@@ -427,6 +436,7 @@ bool doSpectrum(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n,
         s.minDb[i] = dB(std::isfinite(acc.mn[i]) ? acc.mn[i] : 0.0);
     }
     s.totalDb = dB(total / enbw);
+    if (r.spectrum.density) acc.density.image(s.f.front() - binHz / 2, s.f.back() + binHz / 2, s.density);
     if (r.spectrum.band && r.spectrum.fHi > r.spectrum.fLo) {
         auto bandPower = [&](double a, double b) -> double {
             if (b < s.f.front() - binHz / 2 || a > s.f.back() + binHz / 2) return NAN;
@@ -1716,8 +1726,18 @@ const char* demodModeName(DemodMode m) {
 // --------------------------------------------------------------------------
 // Options (--analyze-opt)
 // --------------------------------------------------------------------------
+std::vector<DensityCell> densityCells(const DensityImage& d) {
+    std::vector<DensityCell> v;
+    for (int c = 0; c < d.cols; ++c)
+        for (int k = 0; k < d.levels; ++k)
+            if (const float x = d.frac[(size_t)k * (size_t)d.cols + (size_t)c]; x > 0)
+                v.push_back({d.f0 + (c + 0.5) * (d.f1 - d.f0) / d.cols, d.db0 + (k + 0.5) * d.step, x});
+    return v;
+}
+
 const char* analysisOptionHelp() {
     return "nfft=N  window=rect|hann|hamming|blackman|bh|flattop  overlap=PCT  band=LO:HI (Hz)\n"
+           "density=0|1  density-step=DB\n"
            "max-samples=N  bins=N  carrier=none|mean|power|HZ  power=2|4|8  threshold=X\n"
            "hysteresis=DB  min-width=S  smooth=N  absolute=0|1  template=T0:T1  search=T0:T1\n"
            "method=envelope|envchange|frequency  rate=BD  t0=S  trace=i|q|am|fm|pm  np=N  blocks=N\n"
@@ -1770,6 +1790,12 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
     } else if (key == "overlap") {
         if (!needNum(0, 95)) return false;
         r.spectrum.overlap = v / 100;
+    } else if (key == "density") {
+        if (!needNum(0, 1)) return false;
+        r.spectrum.density = v != 0;
+    } else if (key == "density-step") {
+        if (!needNum(0.1, 10)) return false;
+        r.spectrum.densityStepDb = v;
     } else if (key == "band") {
         double a, b;
         if (!range(a, b)) return false;
@@ -2059,6 +2085,11 @@ std::string analysisReport(const AnaRes& r) {
             o.line("freq_hz,avg_dbfs,max_dbfs,min_dbfs");
             for (size_t i = 0; i < s.f.size(); ++i)
                 o.line("%.6f,%.3f,%.3f,%.3f", s.f[i], s.avgDb[i], s.maxDb[i], s.minDb[i]);
+            if (s.density.cols > 0) {
+                o.line("# density: the fraction of the FFTs in each %g dB; cells with none are left out", s.density.step);
+                o.line("density_freq_hz,density_dbfs,fraction");
+                for (const DensityCell& c : densityCells(s.density)) o.line("%.6f,%.3f,%.6g", c.f, c.db, c.frac);
+            }
             break;
         }
         case AnaKind::Histogram: {
