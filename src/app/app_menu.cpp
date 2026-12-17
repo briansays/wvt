@@ -143,6 +143,10 @@ void App::drawMenuBar() {
         ImGui::SetItemTooltip("Label frequency axes relative to the center frequency");
         ImGui::MenuItem("Peak hold", nullptr, &showPeak_);
         ImGui::SetItemTooltip("Show the peak-hold trace in the spectrum");
+        if (liveMode_) {
+            ImGui::MenuItem("Density", nullptr, &liveParams_.density);
+            ImGui::SetItemTooltip("Show how often each level occurs at each frequency, behind the spectrum");
+        }
         if (!liveMode_) {
             ImGui::Separator();
             ImGui::MenuItem("Overview strip", nullptr, &showOverview_);

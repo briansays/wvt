@@ -63,6 +63,8 @@ struct WvtConfig {
     double liveRowsPerSec = 30;
     int liveMaxColumns = 2048;
     int liveHistoryRows = 600;
+    bool liveDensity = false;
+    double liveDensityDecay = 2;  // s; 0 = none
 
     // General
     std::string gpu = "auto";  // auto | on | off

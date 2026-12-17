@@ -133,6 +133,14 @@ void LiveEngine::setParams(const LiveParams& p) {
     cv_.notify_all();
 }
 
+bool LiveEngine::takeDensity(DensityImage& out) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (!densityNew_) return false;
+    densityNew_ = false;
+    std::swap(out, density_);
+    return out.gen == gen_;  // else from before the latest change
+}
+
 void LiveEngine::takeRows(LiveRows& out) {
     std::lock_guard<std::mutex> lk(m_);
     out = std::move(pending_);
@@ -202,8 +210,16 @@ void LiveEngine::spectrumLoop() {
     const int bps = ring_->bytesPerSample();
     std::vector<uint8_t> raw;
     std::vector<cf> buf, seg;
-    std::vector<float> pw, win;
+    std::vector<float> pw, win, one;
     LiveParams p;
+    uint64_t gen = 0;
+    // The persistence spectrum, and what it was started for.
+    DensityGrid dens;
+    DensityImage densImg;
+    uint64_t densGen = 0;
+    int64_t densFresh = -1;
+    int densWin = -1, densCols = 0;
+    double densStep = 0;
     int winFor = -1, winType = -1;
     int64_t lastEnd = ring_->written();  // newest sample used by the previous row
     auto lastRow = clock::now();
@@ -221,6 +237,7 @@ void LiveEngine::spectrumLoop() {
             std::unique_lock<std::mutex> lk(m_);
             cv_.wait_until(lk, next, [&] { return quit_.load(); });
             p = params_;
+            gen = gen_;
         }
         if (quit_) break;
         if (const int64_t g = ring_->deviceGapEvents(); g != gapsLogged && clock::now() - lastGapLog >= std::chrono::seconds(5)) {
@@ -261,9 +278,19 @@ void LiveEngine::spectrumLoop() {
         if (frames < 1) continue;
         const int avg = (int)frames;
         const int64_t need = (int64_t)n * avg;
+        // The density counts single FFTs, which the GPU does not give (it returns
+        // their sum), and all the new ones also when the row averages only a few.
+        const int64_t fresh0 = freshFrom_.load();
+        int dens1 = 0;
+        if (p.density) {
+            const auto most = std::max<int64_t>(1, (int64_t)(kMaxAnalyzeRate / p.rowsPerSec / n));
+            dens1 = (int)std::clamp<int64_t>(std::min((w - lastEnd) / n, (w - fresh0) / n), 0, most);
+        }
+        const int total = std::max(avg, dens1);  // FFTs read; the row uses the last avg of them
+        const int64_t readN = (int64_t)n * total;
 
-        raw.resize((size_t)need * bps);
-        if (!ring_->read(w - need, need, raw.data())) continue;
+        raw.resize((size_t)readN * bps);
+        if (!ring_->read(w - readN, readN, raw.data())) continue;
 
         if (winFor != n || winType != p.window) {
             win = makeWindow((WindowType)p.window, n);
@@ -274,19 +301,36 @@ void LiveEngine::spectrumLoop() {
         for (float v : win) wsum += v;
         const float norm = (float)(1.0 / (wsum * wsum)) / avg;
         pw.resize(n);
-        const bool onGpu = tryGpu && gpu.run(raw.data(), fp, n, avg, win.data(), pw.data()) == GpuStatus::Ok;
-        if (!onGpu) {
+        const bool onGpu = tryGpu && gpu.run(raw.data() + (size_t)(readN - need) * bps, fp, n, avg, win.data(), pw.data()) == GpuStatus::Ok;
+        const int cols = std::min(n, std::max(16, p.maxCols));
+        if (densityReset_.exchange(false) || (dens1 > 0 && (densGen != gen || densFresh != fresh0 || densWin != p.window ||
+                                                            densCols != cols || densStep != p.densityStepDb))) {
+            dens.reset(cols, p.densityStepDb);
+            densGen = gen;
+            densFresh = fresh0;
+            densWin = p.window;
+            densCols = cols;
+            densStep = p.densityStepDb;
+        }
+        if (dens1 > 0 && p.densityDecayS > 0)
+            dens.decay(std::exp(-(double)(w - lastEnd) / std::max(1.0, dev_->sampleRate()) / p.densityDecayS));
+        if (!onGpu) pw.assign(n, 0.f);
+        if (const int cpu = onGpu ? dens1 : total; cpu > 0) {
             // After a GPU failure this one row may be larger than the CPU cap; the next uses the CPU cap.
-            buf.resize(need);
-            decodeSamples(fp, raw.data(), need, buf.data());
+            const int64_t m = (int64_t)n * cpu;
+            buf.resize(m);
+            decodeSamples(fp, raw.data() + (size_t)(readN - m) * bps, m, buf.data());
             auto fft = getFFT(n);
-            pw.assign(n, 0.f);
             seg.resize(n);
-            for (int a = 0; a < avg; ++a) {
+            one.resize(n);
+            for (int a = 0; a < cpu; ++a) {
                 const cf* s = &buf[(size_t)a * n];
                 for (int i = 0; i < n; ++i) seg[i] = s[i] * win[i];
                 fft->forward(seg.data());
-                for (int i = 0; i < n; ++i) pw[i] += std::norm(seg[(i + n / 2) & (n - 1)]);  // fftshift
+                for (int i = 0; i < n; ++i) one[i] = std::norm(seg[(i + n / 2) & (n - 1)]);  // fftshift
+                if (!onGpu && a >= cpu - avg)
+                    for (int i = 0; i < n; ++i) pw[i] += one[i];
+                if (a >= cpu - dens1) dens.add(one.data(), n, norm * (float)avg);
             }
         }
         if (side != (int)onGpu) {
@@ -296,10 +340,14 @@ void LiveEngine::spectrumLoop() {
         }
         onGpu_ = onGpu;
 
-        const int cols = std::min(n, std::max(16, p.maxCols));
         const int perCol = n / cols;
         const double rate = dev_->sampleRate(), fc = dev_->centerFreq();
         const double binHz = rate / n;
+        const double fa = fc + (-n / 2 - 0.5) * binHz, fb = fc + (n / 2 - 0.5) * binHz;
+        if (dens1 > 0) {
+            dens.image(fa, fb, densImg);
+            densImg.gen = gen;
+        }
         auto now = clock::now();
         {
             std::lock_guard<std::mutex> lk(m_);
@@ -316,8 +364,8 @@ void LiveEngine::spectrumLoop() {
                 o.gen = gen_;
                 o.cols = cols;
             }
-            o.f0 = fc + (-n / 2 - 0.5) * binHz;
-            o.f1 = fc + (n / 2 - 0.5) * binHz;
+            o.f0 = fa;
+            o.f1 = fb;
             if (o.n >= kMaxPendingRows) {
                 o.db.erase(o.db.begin(), o.db.begin() + cols);
                 o.lin.erase(o.lin.begin(), o.lin.begin() + cols);
@@ -333,6 +381,10 @@ void LiveEngine::spectrumLoop() {
             }
             o.span.push_back({std::max(lastEnd, std::min(w - need, freshFrom_.load())), w, avg});
             ++o.n;
+            if (dens1 > 0) {
+                std::swap(density_, densImg);
+                densityNew_ = true;
+            }
         }
         lastEnd = w;
         lastRow = now;

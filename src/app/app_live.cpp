@@ -1027,6 +1027,7 @@ void App::resetLiveHistory(uint64_t gen, int cols) {
     livePeakLin_.clear();
     liveAvgDb_.clear();
     livePeakDb_.clear();
+    liveDens_ = {};
     liveFitY_ = true;
     liveTexDirty_ = cols > 0;
 }
@@ -1075,6 +1076,7 @@ void App::pollLive() {
 
     LiveRows r;
     live_->takeRows(r);
+    if (live_->takeDensity(liveDens_)) densTex_.key = nullptr;
     if (r.gen != liveGen_ || liveRows_ != liveHistory_ || (r.n > 0 && r.cols != liveCols_))
         resetLiveHistory(r.gen, r.n > 0 ? r.cols : 0);
     pollLiveSignals(r);
@@ -1184,7 +1186,7 @@ void App::drawLiveLeft() {
     ImGui::Checkbox("Auto", &liveAutoDb_);
     ImGui::SetItemTooltip("Auto-range the color scale to the waterfall history");
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-    settingsButton("##lopts", "Averaging, scroll speed, history, image size, colormap and peak hold");
+    settingsButton("##lopts", "Averaging, scroll speed, history, image size, colormap, peak hold and density");
     if (ImGui::BeginPopup("##lopts")) {
         if (beginForm("##lform", 5.5f, 20)) {
             row("Avg", "FFTs averaged into each waterfall row.\nauto: all samples since the previous row (up to 20 MS/s,\nor 100 MS/s on the GPU), so nothing is missed at RTL-SDR rates. Lower values show short bursts more sharply.");
@@ -1210,6 +1212,23 @@ void App::drawLiveLeft() {
             ImGui::SameLine();
             if (ImGui::SmallButton("Reset")) livePeakLin_ = liveAvgLin_;
             ImGui::SetItemTooltip("Restart the peak hold");
+            row("Density", "Show how often each level occurs at each frequency (a persistence spectrum), behind the traces.\n"
+                           "It counts single FFTs, so it shows short signals that the average hides.\n"
+                           "Up to 20 MS/s it sees each sample; at higher rates a part of them.");
+            ImGui::Checkbox("##ldens", &liveParams_.density);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!liveParams_.density);
+            if (ImGui::SmallButton("Reset##ldensr") && live_) live_->resetDensity();
+            ImGui::SetItemTooltip("Start the density again");
+            row("Decay", "Old spectra fade with this time constant. 0 = they stay until Reset.");
+            if (InputSI("##ldecay", &liveParams_.densityDecayS, "s", ImGui::GetContentRegionAvail().x))
+                liveParams_.densityDecayS = std::clamp(liveParams_.densityDecayS, 0.0, 3600.0);
+            row("Step", "The height of one density cell");
+            if (ImGui::InputDouble("##ldstep", &liveParams_.densityStepDb, 0.1, 0.5, "%.3g dB"))
+                liveParams_.densityStepDb = std::clamp(liveParams_.densityStepDb, 0.1, 10.0);
+            row("Log colors", "A logarithmic color scale shows rare signals. Off: in proportion to the time.");
+            ImGui::Checkbox("##ldlog", &densLog_);
+            ImGui::EndDisabled();
             ImGui::EndTable();
         }
         ImGui::EndPopup();
@@ -1235,6 +1254,7 @@ void App::drawLiveLeft() {
         setupSpacedTicks(ImAxis_X1, fFmt_, plotW - ImGui::GetFontSize() * 4);
         ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, fc_ - fs_, fc_ + fs_);
         ImPlot::SetupAxis(ImAxis_Y1, "dBFS");
+        if (liveParams_.density) drawDensity(densTex_, &liveDens_, liveDens_);
         if (!liveSpecF_.empty()) {
             if (showPeak_) {
                 ImPlot::SetNextLineStyle(kColSpecPeak);

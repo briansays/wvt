@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "dsp/density.h"
 #include "dsp/dsp.h"
 #include "io/recorder.h"
 #include "common/sample_ring.h"
@@ -23,6 +24,9 @@ struct LiveParams {
     int avg = 0;             // FFTs averaged per row; 0 = all new samples (up to kMaxAnalyzeRate)
     int maxCols = 2048;      // bins beyond this are max-pooled
     double rowsPerSec = 30;  // target row rate
+    bool density = false;    // collect the persistence spectrum (issue #148) from each FFT
+    double densityDecayS = 2;     // old FFTs fade with this time constant; 0 = they stay
+    double densityStepDb = 0.5;
     bool operator==(const LiveParams&) const = default;
 };
 
@@ -77,6 +81,10 @@ public:
     void setParams(const LiveParams& p);
 
     void takeRows(LiveRows& out);
+    // The persistence spectrum, when it changed since the last call. It counts each
+    // FFT of the new samples, up to kMaxAnalyzeRate, whatever the rows average.
+    bool takeDensity(DensityImage& out);
+    void resetDensity() { densityReset_ = true; }
     // For extra readers (audio): the ring, its format, and the first sample of
     // the current tuning.
     std::shared_ptr<SampleRing> ring() const { return ring_; }
@@ -114,6 +122,9 @@ private:
     uint64_t gen_ = 1;
     uint64_t gainChanges_ = 0;  // the caller's thread only
     LiveRows pending_;
+    DensityImage density_;       // guarded by m_
+    bool densityNew_ = false;    // guarded by m_: the UI did not take density_ yet
+    std::atomic<bool> densityReset_{false};
     double analyzed_ = 1, rowPeriod_ = 0;
     std::atomic<bool> onGpu_{false};
     std::atomic<int64_t> freshFrom_{0};  // rows use only samples from here on (set on retune)
