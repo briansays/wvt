@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <random>
 #include <string>
 #include <vector>
@@ -711,6 +712,140 @@ void testBitRaster() {
     check(js.find("\"repeats\": [\n      {\"bits\": 96, \"score\": ") != std::string::npos, "the JSON gives the repeat length");
 }
 
+// The range-Doppler map (issue #152): a coherent pulse train with two echoes.
+void testRangeDoppler() {
+    printf("range-Doppler map\n");
+    const double fs = 10e6, fc = 1e9;
+    const int pri = 1000, width = 20, first = 300;  // samples
+    struct Echo {
+        int delay;  // samples
+        double db, hz;
+    };
+    const Echo echoes[] = {{0, 0, 0}, {200, -20, 1250}, {473, -30, -3125}};
+    // pulses: the sample of each pulse start; skip: no pulse k
+    auto train = [&](const std::vector<int64_t>& starts) {
+        cvec x((size_t)(starts.back() + 2 * pri));
+        std::mt19937 rng(152);
+        std::normal_distribution<float> g(0.f, 0.002f);
+        for (auto& v : x) v = {g(rng), g(rng)};
+        for (int64_t s0 : starts)
+            for (const Echo& e : echoes)
+                for (int i = 0; i < width; ++i) {
+                    const int64_t k = s0 + e.delay + i;
+                    x[(size_t)k] += std::complex<float>(std::polar(0.5 * std::pow(10, e.db / 20), 2 * M_PI * e.hz * (double)k / fs));
+                }
+        return x;
+    };
+    std::vector<int64_t> starts;
+    for (int k = 0; k < 64; ++k) starts.push_back(first + (int64_t)k * pri);
+    const cvec x = train(starts);
+    const Source src = writeFile("rd", x, fs, fc);
+    auto map = [&](const Source& s, int64_t n, const std::function<void(RangeDopplerParams&)>& set) {
+        AnaReq q = request(AnaKind::RangeDoppler, s, n);
+        if (set) set(q.rdop);
+        return run(q);
+    };
+    auto nearest = [](const RangeDopplerRes& d, double delay, double hz) -> const RdPoint* {
+        const RdPoint* b = nullptr;
+        for (const RdPoint& p : d.points)
+            if (std::abs(p.delayS - delay) < 1e-6 && std::abs(p.dopplerHz - hz) < 200 && (!b || p.db > b->db)) b = &p;
+        return b;
+    };
+    auto checkEchoes = [&](const char* what, const RangeDopplerRes& d, bool zero, double dbTol, double delayTol) {
+        for (const Echo& e : echoes) {
+            if (e.delay == 0 && !zero) continue;
+            const RdPoint* p = nearest(d, e.delay / fs, e.hz);
+            char b[200];
+            if (!p) {
+                snprintf(b, sizeof b, "%s: a point at %.1f us, %.0f Hz", what, e.delay / fs * 1e6, e.hz);
+                check(false, b);
+                continue;
+            }
+            snprintf(b, sizeof b, "%s: %.3f us (%.1f), %.1f Hz (%.0f), %.2f dB (%.0f)", what, p->delayS * 1e6, e.delay / fs * 1e6,
+                     p->dopplerHz, e.hz, p->db, e.db);
+            check(std::abs(p->delayS - e.delay / fs) < delayTol && std::abs(p->dopplerHz - e.hz) < 10 &&
+                      std::abs(p->db - e.db) < dbTol,
+                  b);
+        }
+    };
+    {
+        const auto r = map(src, (int64_t)x.size(), nullptr);
+        const RangeDopplerRes& d = r->rdop;
+        check(r->err.empty() && d.pulses == 64, fmt("64 pulses (%.0f), no error", d.pulses));
+        // 64 direct pulses and their echoes (the echo at -20 dB is over the threshold)
+        check(d.pulsesFound > 64 && d.weaker == d.pulsesFound - 64 && d.warn.empty(),
+              fmt("%.0f pulses found: the %.0f weak ones are not used", d.pulsesFound, d.weaker));
+        check(near(d.pri, pri / fs, 1e-10) && near(d.prf, fs / pri, 1e-3), fmt("PRI %.6f us, PRF %.3f Hz", d.pri * 1e6, d.prf));
+        checkEchoes("mean reference", d, true, 0.5, 0.05e-6);
+        check(d.points.size() == 3, fmt("3 points (%.0f)", (double)d.points.size()));
+        const RdPoint* p = nearest(d, 200 / fs, 1250);
+        check(p && near(p->rangeM, kLightSpeed * 20e-6 / 2, 8) && near(p->speedMps, 1250 * kLightSpeed / (2 * fc), 0.5),
+              fmt("the echo at 20 us: %.1f m, %.2f m/s", p ? p->rangeM : 0, p ? p->speedMps : 0));
+        check(near(d.floorDb, -76, 6), fmt("the floor %.1f dB", d.floorDb));
+        const std::string csv = analysisReport(*r), js = analysisReportJson(*r);
+        check(csv.find("\ndelay_s,range_m,doppler_hz,speed_mps,db\n") != std::string::npos &&
+                  csv.find("# pulses=64 of 193 pri_s=") != std::string::npos,
+              "the text report");
+        check(js.find("\"points\": [\n      {\"delay_s\": ") != std::string::npos &&
+                  js.find("\"unambiguous_range_m\": ") != std::string::npos,
+              "the JSON report");
+    }
+    {
+        const auto r = map(src, (int64_t)x.size(), [](RangeDopplerParams& p) { p.removeZero = true; });
+        checkEchoes("zero Doppler removed", r->rdop, false, 0.5, 0.05e-6);
+        bool zero = false;
+        for (const RdPoint& p : r->rdop.points) zero = zero || (std::abs(p.dopplerHz) < 100 && p.db > -50);
+        check(!zero, "zero Doppler removed: no point at 0 Hz over -50 dB");
+    }
+    {
+        const auto r = map(src, (int64_t)x.size(), [](RangeDopplerParams& p) {
+            p.reference = (int)RdRef::Pulse;
+            p.refPulse = 7;
+        });
+        checkEchoes("pulse 7 as the reference", r->rdop, true, 0.5, 0.05e-6);
+    }
+    {
+        const auto r = map(src, (int64_t)x.size(), [&](RangeDopplerParams& p) {
+            p.reference = (int)RdRef::Template;
+            p.tmplS0 = first + 5 * pri;
+            p.tmplS1 = first + 5 * pri + width;
+        });
+        // the template starts half a sample after the 50 % edge, which is delay 0
+        checkEchoes("a template", r->rdop, true, 0.5, 0.1e-6);
+    }
+    {
+        const auto r = map(src, (int64_t)x.size(), [](RangeDopplerParams& p) { p.pulses = 16; });
+        check(r->rdop.pulses == 16 && near(r->rdop.dopplerStep, fs / pri / 64, 1e-3),
+              fmt("16 pulses: Doppler step %.2f Hz (64 bins at least)", r->rdop.dopplerStep));
+        checkEchoes("16 pulses", r->rdop, true, 0.8, 0.05e-6);
+    }
+    // refusals
+    auto refused = [&](const char* name, const std::vector<int64_t>& st, const char* want,
+                       const std::function<void(RangeDopplerParams&)>& set = nullptr) {
+        const cvec y = train(st);
+        const auto r = map(writeFile(name, y, fs, fc), (int64_t)y.size(), set);
+        check(r->err.find(want) != std::string::npos, std::string(name) + ": " + (r->err.empty() ? "no error" : r->err));
+    };
+    std::vector<int64_t> stag;
+    for (int k = 0; k < 40; ++k) stag.push_back(first + (int64_t)(k / 2) * 2200 + (k % 2) * 1000);
+    refused("stagger", stag, "not fixed");
+    std::vector<int64_t> miss = starts;
+    miss.erase(miss.begin() + 10);
+    refused("missing", miss, "missing");
+    refused("gap", starts, "gap at", [&](RangeDopplerParams& p) { p.gaps = {first + 20 * pri + 500}; });
+    refused("three", {300, 1300, 2300}, "needs 4");
+    std::vector<int64_t> jit = starts;
+    jit[30] += 7;
+    refused("jitter", jit, "fit a fixed PRI");
+    SigmfAnnotation a;
+    a.start = 1234;
+    a.comment = "100 samples dropped: overflow";
+    SigmfAnnotation b2;
+    b2.start = 99;
+    b2.comment = "a burst";
+    check(recordingGaps({a, b2}) == std::vector<int64_t>{1234}, "the gaps of the annotations");
+}
+
 void testPhaseNoise() {
     printf("phase noise\n");
     const double fs = 1e6, fc = 100e6;
@@ -1219,6 +1354,7 @@ int main() {
     testEvm();
     testBitRaster();
     testPhaseNoise();
+    testRangeDoppler();
     testDetect();
     testDetectThen();
     testDetectStages();

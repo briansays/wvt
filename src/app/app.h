@@ -261,6 +261,7 @@ private:
     void drawAnDemod(const AnaRes* r);
     void drawAnDetect(const AnaRes* r);
     void drawAnPhaseNoise(const AnaRes* r);
+    void drawAnRangeDoppler(const AnaRes* r);
     // Writes the signals of r into the recording's .sigmf-meta as annotations (issue #121).
     void saveDetectAnnotations(const AnaRes& r);
     void setAnnotations(std::vector<SigmfAnnotation> a);
@@ -552,7 +553,8 @@ private:
         int cmap = -1;
         float lo = 0, hi = 0;
     };
-    AnTex anTex_[6];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum, bit raster
+    AnTex anTex_[7];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum, bit raster,
+                      // range-Doppler map
     AnTex densTex_;   // the live persistence spectrum
     bool densLog_ = true;  // its colors, and those of the Spectrum tab
     // Draws d in the current plot (x = Hz, y = dBFS). key: changes when d changes.
@@ -573,6 +575,8 @@ private:
     int anTmplSrc_ = 0, anTmplBookmark_ = 0;  // correlation template: time markers or a bookmark
     bool anSearchView_ = false;               // search the view, else the whole segment
     double anCycloRange_ = 40;
+    bool anRdMeters_ = false;  // the range-Doppler axes in m and m/s, else s and Hz
+    int anRdSel_ = -1;         // the point selected in the list
     bool anViewerCursors_ = false;  // the symbol cursors on the viewer's time plots
     // The bits on the Demodulation tab (issue #151 for the raster).
     int anBitsView_ = 0;      // 0 text, 1 hexadecimal, 2 raster

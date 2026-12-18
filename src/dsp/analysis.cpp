@@ -1548,6 +1548,287 @@ bool doPhaseNoise(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t 
 // --------------------------------------------------------------------------
 // Digital demodulation
 // --------------------------------------------------------------------------
+// --------------------------------------------------------------------------
+// Range-Doppler map (issue #152)
+// --------------------------------------------------------------------------
+
+bool doRangeDoppler(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, AnaRes& res, const CancelFn& cancelled,
+                    Progress* progress) {
+    RangeDopplerRes& o = res.rdop;
+    const RangeDopplerParams& p = r.rdop;
+    const double rate = rd.rate();
+    o.fc = rd.center() > 0 ? rd.center() : 0;
+    // 1. The pulses: the detection of the Pulses tab, then the strong ones (the direct pulses).
+    std::vector<Pulse> pl;
+    {
+        AnaReq q = r;
+        q.pulse.overlayPulses = 0;
+        AnaRes tmp;
+        if (!doPulses(q, rd, j0, n, tmp, cancelled, progress)) return false;
+        double top = -400;
+        for (const Pulse& u : tmp.pulse.pulses) top = std::max(top, u.peakDb);
+        for (const Pulse& u : tmp.pulse.pulses)
+            if (u.peakDb >= top - std::max(0.0, p.pulseDb)) pl.push_back(u);
+        o.pulsesFound = (int)tmp.pulse.pulses.size();
+        o.weaker = o.pulsesFound - (int)pl.size();
+    }
+    const int M = (int)std::min<size_t>(pl.size(), (size_t)std::clamp(p.pulses, 4, 4096));
+    if (M < 4) {
+        res.err = "The region has " + std::to_string(pl.size()) +
+                  " pulses: the map needs 4 or more. Select a longer region, or change the threshold on the Pulses tab.";
+        return true;
+    }
+    pl.resize((size_t)M);
+    // 2. A fixed PRI: each PRI within 1 % of the median, and each pulse near the fitted grid.
+    std::vector<double> pris((size_t)M - 1);
+    for (int k = 1; k < M; ++k) pris[(size_t)k - 1] = pl[k].toa - pl[k - 1].toa;
+    const double med = percentile(pris, 0.5);
+    for (int k = 1; k < M; ++k) {
+        const double ratio = pris[(size_t)k - 1] / med;
+        if (std::abs(ratio - 1) <= 0.01) continue;
+        char b[320];
+        if (std::abs(ratio - std::round(ratio)) < 0.02 && ratio > 1.5)
+            snprintf(b, sizeof b,
+                     "A pulse is missing before %.6f s (a gap of %.0f PRIs). The map needs a pulse in each PRI: select a "
+                     "region without the gap, or a lower threshold on the Pulses tab.",
+                     pl[k].toa, ratio);
+        else
+            snprintf(b, sizeof b,
+                     "The PRI is not fixed: %s and %s (at %.6f s). The map needs a fixed PRI; a stagger or a jitter "
+                     "needs a different calculation. If strong echoes count as pulses, set a lower Pulses within.",
+                     fmtSI(med, "s", 5).c_str(), fmtSI(pris[(size_t)k - 1], "s", 5).c_str(), pl[k].toa);
+        res.err = b;
+        return true;
+    }
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (int k = 0; k < M; ++k) {
+        sx += k;
+        sy += pl[k].toa;
+        sxx += (double)k * k;
+        sxy += k * pl[k].toa;
+    }
+    const double pri = (M * sxy - sx * sy) / (M * sxx - sx * sx), t0 = (sy - pri * sx) / M;
+    {
+        double worst = 0;
+        int at = 0;
+        for (int k = 0; k < M; ++k)
+            if (const double e = std::abs(pl[k].toa - (t0 + pri * k)); e > worst) {
+                worst = e;
+                at = k;
+            }
+        if (worst > std::max(2 / rate, 0.002 * pri)) {
+            res.err = "The pulses do not fit a fixed PRI: the pulse at " + fmtSI(pl[at].toa, "s", 8) + " is " +
+                      fmtSI(worst, "s", 3) + " from it. The recording can have a gap, or the PRI a jitter.";
+            return true;
+        }
+    }
+    o.pulses = M;
+    o.pri = pri;
+    o.prf = 1 / pri;
+    o.firstPulse = t0;
+    // Gaps of the recording (its SigMF annotations) in the pulses used
+    {
+        const double fs = r.reg.src.fs;
+        for (int64_t g : p.gaps) {
+            const double tg = (double)g / fs;
+            if (tg > t0 && tg < t0 + pri * M) {
+                res.err = "The recording has a gap at " + fmtSI(tg, "s", 8) +
+                          " (samples dropped). The pulses after it are not coherent with those before it: select a "
+                          "region without the gap.";
+                return true;
+            }
+        }
+    }
+    // 3. The reference
+    std::vector<double> widths(pl.size());
+    for (size_t k = 0; k < pl.size(); ++k) widths[k] = pl[k].width;
+    const double width = percentile(widths, 0.5);
+    auto segment = [&](double toa, int len, std::vector<cf>& out) {  // len samples from toa, interpolated
+        const double x = toa * rate;
+        const auto a = (int64_t)std::floor(x);
+        const auto f = (float)(x - (double)a);
+        std::vector<cf> y((size_t)len + 1);
+        rd.read(a, len + 1, y.data(), cancelled, false);
+        out.resize((size_t)len);
+        for (int i = 0; i < len; ++i) out[(size_t)i] = y[(size_t)i] + f * (y[(size_t)i + 1] - y[(size_t)i]);
+    };
+    std::vector<cf> ref;
+    if (p.reference == (int)RdRef::Template) {
+        const int64_t a = rd.outIndex(p.tmplS0), b = rd.outIndex(p.tmplS1);
+        if (b - a < 2) {
+            res.err = "The template is too short. Put the time markers around one pulse.";
+            return true;
+        }
+        if (b - a > (1 << 17)) {
+            res.err = "The template has more than 131072 samples. Put the time markers around one pulse.";
+            return true;
+        }
+        ref.resize((size_t)(b - a));
+        if (!rd.read(a, b - a, ref.data(), cancelled)) return false;
+    } else {
+        const int L = (int)std::max<int64_t>(2, std::llround(width * rate));
+        if (L > (1 << 17)) {
+            res.err = "The pulses are longer than 131072 samples. Decimate with the channel filter.";
+            return true;
+        }
+        if (p.reference == (int)RdRef::Pulse) {
+            const int k = std::clamp(p.refPulse, 0, M - 1);
+            segment(pl[k].toa, L, ref);
+        } else {  // the mean, each pulse turned to the phase of the first
+            std::vector<cf> first, seg;
+            segment(pl[0].toa, L, first);
+            ref.assign((size_t)L, cf(0, 0));
+            for (int k = 0; k < M; ++k) {
+                segment(pl[k].toa, L, seg);
+                std::complex<double> c = 0;
+                for (int i = 0; i < L; ++i) c += std::complex<double>(std::conj(first[(size_t)i]) * seg[(size_t)i]);
+                const cf turn = std::abs(c) > 0 ? cf(std::conj(c / std::abs(c))) : cf(1, 0);
+                for (int i = 0; i < L; ++i) ref[(size_t)i] += seg[(size_t)i] * turn;
+            }
+            for (cf& v : ref) v /= (float)M;
+        }
+    }
+    const int Lr = (int)ref.size();
+    o.refLen = Lr / rate;
+    // The range window on the reference. Scale: an echo of the shape of the reference, and of its size, gives 1.
+    const std::vector<float> wr = makeWindow((WindowType)std::clamp(p.rangeWindow, 0, (int)WindowType::Count - 1), Lr);
+    double gain = 0;
+    for (int i = 0; i < Lr; ++i) gain += wr[(size_t)i] * std::norm(ref[(size_t)i]);
+    if (!(gain > 0)) {
+        res.err = "The reference has no signal.";
+        return true;
+    }
+    // 4. The delays
+    // Up to the PRI less the reference: an echo after that meets the next pulse (and the next
+    // pulse would be a point at the end).
+    const int64_t perPri = std::max<int64_t>(2, (int64_t)std::floor(pri * rate) - Lr);
+    const int64_t d0 = std::clamp<int64_t>((int64_t)std::floor(std::max(0.0, p.delayLo) * rate), 0, perPri - 1);
+    const int64_t d1 = std::clamp<int64_t>(p.delayHi > 0 ? (int64_t)std::ceil(p.delayHi * rate) : perPri, d0 + 1, perPri);
+    const int64_t nDel = d1 - d0;
+    const int nD = std::max(64, nextPow2(2 * (int64_t)M));
+    if ((double)nDel * nD > (double)(1 << 24)) {
+        char b[256];
+        snprintf(b, sizeof b,
+                 "The map has too many cells (%lld delays by %d Doppler bins). Use fewer pulses, a shorter delay "
+                 "range, or decimate with the channel filter.",
+                 (long long)nDel, nD);
+        res.err = b;
+        return true;
+    }
+    o.delayLo = (double)d0 / rate;
+    o.delayHi = (double)d1 / rate;
+    o.dopplerStep = o.prf / nD;
+    // 5. The matched filter of each pulse interval: S[d * nD + k], the delay at d0 + d
+    const int nf = std::max(1 << 10, nextPow2(nDel + Lr + 1));
+    std::vector<cf> H((size_t)nf, cf(0, 0));
+    for (int i = 0; i < Lr; ++i) H[(size_t)i] = ref[(size_t)i] * wr[(size_t)i];
+    getFFT(nf)->forward(H.data());
+    std::vector<cf> S((size_t)nDel * (size_t)nD, cf(0, 0));
+    const int per = (int)std::max<int64_t>(1, std::min<int64_t>(M, (int64_t(1) << 23) / nf));
+    std::vector<cf> X((size_t)per * (size_t)nf);
+    const auto scale = (float)(1.0 / ((double)nf * gain));
+    if (progress) progress->reset(M);
+    for (int k0 = 0; k0 < M; k0 += per) {
+        const int cnt = std::min(per, M - k0);
+        parallelFor(cnt, [&](int q0, int q1) {
+            for (int q = q0; q < q1; ++q) {
+                const double x = (t0 + pri * (k0 + q)) * rate;
+                rd.read((int64_t)std::floor(x) + d0, nf, X.data() + (size_t)q * nf, cancelled, false);
+            }
+        });
+        if (cancelled() || !fftBlocks(X.data(), nf, cnt, false, cancelled, &res.gpu)) return false;
+        parallelFor(cnt, [&](int q0, int q1) {
+            for (int q = q0; q < q1; ++q) {
+                cf* x = X.data() + (size_t)q * nf;
+                for (int i = 0; i < nf; ++i) x[i] *= std::conj(H[(size_t)i]);
+            }
+        });
+        if (!fftBlocks(X.data(), nf, cnt, true, cancelled, &res.gpu)) return false;
+        for (int q = 0; q < cnt; ++q) {
+            const int k = k0 + q;
+            const double x = (t0 + pri * k) * rate;
+            const auto f = (float)(x - std::floor(x));  // the pulse is between two samples
+            const cf* c = X.data() + (size_t)q * nf;
+            for (int64_t d = 0; d < nDel; ++d) S[(size_t)d * nD + (size_t)k] = (c[d] + f * (c[d + 1] - c[d])) * scale;
+        }
+        if (progress) progress->add(cnt);
+    }
+    // 6. Zero Doppler out, the window, and the FFT over the pulses
+    const std::vector<float> wd = makeWindow((WindowType)std::clamp(p.dopplerWindow, 0, (int)WindowType::Count - 1), M);
+    double wsum = 0;
+    for (float v : wd) wsum += v;
+    parallelFor((int)nDel, [&](int b, int e) {
+        for (int d = b; d < e; ++d) {
+            cf* s = S.data() + (size_t)d * nD;
+            if (p.removeZero) {
+                cf m(0, 0);
+                for (int k = 0; k < M; ++k) m += s[k];
+                m /= (float)M;
+                for (int k = 0; k < M; ++k) s[k] -= m;
+            }
+            for (int k = 0; k < M; ++k) s[k] *= wd[(size_t)k] / (float)wsum;
+        }
+    });
+    if (!fftBlocks(S.data(), nD, nDel, false, cancelled, &res.gpu)) return false;
+    // 7. dB, columns from -prf/2 (fftshift)
+    std::vector<float> db((size_t)nDel * (size_t)nD);
+    for (int64_t d = 0; d < nDel; ++d)
+        for (int c = 0; c < nD; ++c)
+            db[(size_t)d * nD + (size_t)c] = (float)dB(std::max(1e-30, (double)std::norm(S[(size_t)d * nD + (size_t)((c + nD / 2) % nD)])));
+    o.peakDb = *std::max_element(db.begin(), db.end());
+    o.floorDb = percentileOf(db, 0.5);
+    // 8. The points: a cell over its 8 neighbors, over the floor by 12 dB and within rangeDb of the peak
+    const double thr = std::max(o.floorDb + 12, o.peakDb - std::max(1.0, p.rangeDb));
+    auto at = [&](int64_t d, int c) { return db[(size_t)d * nD + (size_t)((c + nD) % nD)]; };
+    std::vector<RdPoint> pts;
+    for (int64_t d = 0; d < nDel; ++d)
+        for (int c = 0; c < nD; ++c) {
+            const float v = at(d, c);
+            if (v < thr) continue;
+            bool top = true;
+            for (int64_t dd = -1; dd <= 1 && top; ++dd)
+                for (int dc = -1; dc <= 1 && top; ++dc) {
+                    if ((dd == 0 && dc == 0) || d + dd < 0 || d + dd >= nDel) continue;
+                    const float u = at(d + dd, c + dc);
+                    // the first of equal cells
+                    if (u > v || (u == v && (dd < 0 || (dd == 0 && dc < 0)))) top = false;
+                }
+            if (!top) continue;
+            // the peak between the cells: a parabola through 3 cells in dB, in each direction
+            auto vertex = [](double a, double b, double c2, double& off) {
+                const double den = a - 2 * b + c2;
+                off = den < 0 ? std::clamp(0.5 * (a - c2) / den, -0.5, 0.5) : 0;
+                return b - 0.25 * (a - c2) * off;
+            };
+            double oc = 0, od = 0;
+            const double lc = vertex(at(d, c - 1), v, at(d, c + 1), oc);
+            double ld = v;
+            if (d > 0 && d + 1 < nDel) ld = vertex(at(d - 1, c), v, at(d + 1, c), od);
+            RdPoint pt;
+            pt.delayS = ((double)(d0 + d) + od) / rate;
+            pt.dopplerHz = ((double)(c - nD / 2) + oc) * o.dopplerStep;
+            if (std::abs(pt.dopplerHz) < 0.01 * o.dopplerStep) pt.dopplerHz = 0;  // not more precise than this
+            pt.db = v + (lc - v) + (ld - v);
+            pt.rangeM = o.rangeOf(pt.delayS);
+            pt.speedMps = o.speedOf(pt.dopplerHz);
+            pts.push_back(pt);
+        }
+    std::sort(pts.begin(), pts.end(), [](const RdPoint& a, const RdPoint& b) { return a.db > b.db; });
+    if (pts.size() > 100) pts.resize(100);
+    o.points = std::move(pts);
+    // 9. The image: at most 1024 rows, each the largest of its delays
+    const int64_t g = (nDel + 1023) / 1024;
+    o.imgW = nD;
+    o.imgH = (int)((nDel + g - 1) / g);
+    o.img.assign((size_t)o.imgW * (size_t)o.imgH, -400.f);
+    for (int64_t d = 0; d < nDel; ++d) {
+        float* row = &o.img[(size_t)(d / g) * (size_t)nD];
+        for (int c = 0; c < nD; ++c) row[c] = std::max(row[c], at(d, c));
+    }
+    if (o.fc <= 0) o.warn = "The channel center is not known: no speeds (set the center frequency).";
+    return !cancelled();
+}
+
 bool doDigital(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, AnaRes& res, const CancelFn& cancelled,
                Progress* progress) {
     std::vector<cf> y;
@@ -1931,12 +2212,13 @@ double strongestLine(const std::vector<float>& v, double fs, double lo, double h
 
 const char* anaKindName(AnaKind k) {
     static const char* n[] = {"measure", "spectrum", "histogram", "constellation", "pulses",
-                              "correlation", "symbols", "cyclo", "demod", "detect", "phasenoise"};
+                              "correlation", "symbols", "cyclo", "demod", "detect", "phasenoise", "rangedoppler"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 const char* anaKindLabel(AnaKind k) {
     static const char* n[] = {"Measurements", "Spectrum", "Histograms", "Constellation", "Pulses",
-                              "Correlation", "Symbols", "Cyclostationary", "Demodulation", "Detection", "Phase noise"};
+                              "Correlation", "Symbols", "Cyclostationary", "Demodulation", "Detection", "Phase noise",
+                              "Range-Doppler"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 bool anaKindFromName(const std::string& s, AnaKind& out) {
@@ -1946,6 +2228,20 @@ bool anaKindFromName(const std::string& s, AnaKind& out) {
             return true;
         }
     return false;
+}
+double RangeDopplerRes::speedOf(double hz) const { return fc > 0 ? hz * kLightSpeed / (2 * fc) : NAN; }
+double RangeDopplerRes::rangeOf(double s) const { return s * kLightSpeed / 2; }
+
+std::vector<int64_t> recordingGaps(const std::vector<SigmfAnnotation>& annotations) {
+    std::vector<int64_t> v;
+    for (const SigmfAnnotation& a : annotations)
+        if (a.comment.find("samples dropped") != std::string::npos) v.push_back(a.start);
+    return v;
+}
+
+const char* rdRefName(RdRef r) {
+    static const char* n[] = {"mean", "pulse", "template"};
+    return (int)r >= 0 && (int)r < (int)RdRef::Count ? n[(int)r] : "";
 }
 const char* histQtyName(HistQty q) {
     static const char* n[] = {"I", "Q", "AM", "FM", "PM"};
@@ -1989,6 +2285,8 @@ const char* analysisOptionHelp() {
            "mode=ook|fsk|bpsk|qpsk  differential=0|1  loop=G  table=0|1\n"
            "resolution=S  gap-time=S  gap-freq=HZ  min-bw=HZ  min-duration=S\n"
            "per-decade=N  offsets=HZ:HZ\n"
+           "reference=mean|pulse|template  ref-pulse=N  pulses=N  pulse-db=DB  range-window=W  doppler-window=W\n"
+           "remove-zero=0|1  delays=LO:HI (s)  range-db=DB\n"
            "the window: cursors=0|1  bits=text|hex|raster";
 }
 
@@ -2094,8 +2392,39 @@ bool anaSetOption(AnaReq& r, const std::string& key, const std::string& value, s
         double a, b;
         if (!range(a, b)) return false;
         r.corr.search = true;
-        r.corr.tmplS0 = (int64_t)std::llround(a * fs);
-        r.corr.tmplS1 = (int64_t)std::llround(b * fs);
+        r.corr.tmplS0 = r.rdop.tmplS0 = (int64_t)std::llround(a * fs);
+        r.corr.tmplS1 = r.rdop.tmplS1 = (int64_t)std::llround(b * fs);
+        r.rdop.reference = (int)RdRef::Template;
+    } else if (key == "reference") {
+        if (!pick({"mean", "pulse", "template"}, r.rdop.reference)) return false;
+    } else if (key == "ref-pulse") {
+        if (!needNum(0, 4095)) return false;
+        r.rdop.refPulse = (int)v;
+        r.rdop.reference = (int)RdRef::Pulse;
+    } else if (key == "pulses") {
+        if (!needNum(4, 4096)) return false;
+        r.rdop.pulses = (int)v;
+    } else if (key == "pulse-db") {
+        if (!needNum(0, 200)) return false;
+        r.rdop.pulseDb = v;
+    } else if (key == "range-window" || key == "doppler-window") {
+        int w;
+        if (!pick({"rect", "hann", "hamming", "blackman", "bh", "flattop"}, w)) return false;
+        (key == "range-window" ? r.rdop.rangeWindow : r.rdop.dopplerWindow) = w;
+    } else if (key == "remove-zero") {
+        r.rdop.removeZero = value != "0";
+    } else if (key == "delays") {
+        double lo, hi;
+        if (!range(lo, hi)) return false;
+        if (lo < 0) {
+            err = "delays wants 0 s or more (got '" + value + "')";
+            return false;
+        }
+        r.rdop.delayLo = lo;
+        r.rdop.delayHi = hi;
+    } else if (key == "range-db") {
+        if (!needNum(3, 200)) return false;
+        r.rdop.rangeDb = v;
     } else if (key == "search") {
         double a, b;
         if (!range(a, b)) return false;
@@ -2196,6 +2525,10 @@ AnaReq anaOnlyKind(const AnaReq& r) {
         case AnaKind::Demod: o.digital = r.digital; break;
         case AnaKind::Detect: o.detect = r.detect; break;
         case AnaKind::PhaseNoise: o.phase = r.phase; break;
+        case AnaKind::RangeDoppler:
+            o.rdop = r.rdop;
+            o.pulse = r.pulse;  // its pulse detection
+            break;
         default: break;
     }
     return o;
@@ -2400,7 +2733,7 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
         return res;
     }
     const bool streams = r.kind == AnaKind::Measure || r.kind == AnaKind::Spectrum || r.kind == AnaKind::Pulses ||
-                         r.kind == AnaKind::Detect;
+                         r.kind == AnaKind::Detect || r.kind == AnaKind::RangeDoppler;
     const int64_t n = streams ? res->wanted : std::min(res->wanted, std::max<int64_t>(16, g.maxSamples));
     res->used = n;
     bool ok = true;
@@ -2419,6 +2752,7 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
         case AnaKind::Demod: ok = doDigital(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::Detect: ok = doDetect(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::PhaseNoise: ok = doPhaseNoise(r, rd, j0, n, *res, cancelled, progress); break;
+        case AnaKind::RangeDoppler: ok = doRangeDoppler(r, rd, j0, n, *res, cancelled, progress); break;
         default: res->err = "Unknown analysis."; break;
     }
     if (!ok) return nullptr;
@@ -2596,6 +2930,20 @@ std::string analysisReport(const AnaRes& r) {
                     else o.line("%.9f,%.6g", d.symT[k], d.soft[k]);
                 }
             }
+            break;
+        }
+        case AnaKind::RangeDoppler: {
+            const RangeDopplerRes& d = r.rdop;
+            o.line("# pulses=%d of %d pri_s=%.9g prf_hz=%.6f first_pulse_s=%.9f reference=%s reference_s=%.9g", d.pulses,
+                   d.pulsesFound, d.pri, d.prf, d.firstPulse, rdRefName((RdRef)r.req.rdop.reference), d.refLen);
+            o.line("# delays_s=%.9g:%.9g doppler_step_hz=%.6g unambiguous_range_m=%.6g unambiguous_doppler_hz=%.6g "
+                   "unambiguous_speed_mps=%.6g",
+                   d.delayLo, d.delayHi, d.dopplerStep, d.rangeOf(d.pri), d.prf / 2, d.speedOf(d.prf / 2));
+            o.line("# peak_db=%.3f floor_db=%.3f points=%zu", d.peakDb, d.floorDb, d.points.size());
+            if (!d.warn.empty()) o.line("# warning: %s", d.warn.c_str());
+            o.line("delay_s,range_m,doppler_hz,speed_mps,db");
+            for (const RdPoint& q : d.points)
+                o.line("%.9g,%.4f,%.4f,%.4f,%.3f", q.delayS, q.rangeM, q.dopplerHz, q.speedMps, q.db);
             break;
         }
         case AnaKind::PhaseNoise: {

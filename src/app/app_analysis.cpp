@@ -335,7 +335,13 @@ JsonValue App::analysisToJson() const {
          n(r.detect.gapHz) + ", \"min_bw_hz\": " + n(r.detect.minBwHz) + ", \"min_duration_s\": " + n(r.detect.minDurS) +
          "}";
     j += ", \"phasenoise\": {\"per_decade\": " + i(r.phase.perDecade) + ", \"from_hz\": " + n(r.phase.intLo) + ", \"to_hz\": " +
-         n(r.phase.intHi) + "}}";
+         n(r.phase.intHi) + "}";
+    const RangeDopplerParams& rp = r.rdop;
+    j += ", \"rangedoppler\": {\"reference\": " + q(rdRefName((RdRef)rp.reference)) + ", \"ref_pulse\": " + i(rp.refPulse) +
+         ", \"pulses\": " + i(rp.pulses) + ", \"pulse_db\": " + n(rp.pulseDb) + ", \"range_window\": " +
+         q(windowName((WindowType)rp.rangeWindow)) + ", \"doppler_window\": " + q(windowName((WindowType)rp.dopplerWindow)) +
+         ", \"remove_zero\": " + b(rp.removeZero) + ", \"delay_lo_s\": " + n(rp.delayLo) + ", \"delay_hi_s\": " +
+         n(rp.delayHi) + ", \"range_db\": " + n(rp.rangeDb) + ", \"meters\": " + b(anRdMeters_) + "}}";
     JsonValue v;
     std::string err;
     if (!parseJson(j, v, err)) LOG_ERROR("analysis", "session state is not JSON: %s", err.c_str());
@@ -424,6 +430,21 @@ void App::analysisFromJson(const JsonValue& v) {
         r.cyclo.np = pow2(o, "np", def.cyclo.np, 16, 256);
         r.cyclo.maxP = pow2(o, "blocks", def.cyclo.maxP, 16, 8192);
         anCycloRange_ = num(o, "range_db", 40, 5, 120);
+    }
+    if (const JsonValue* o = v.get("rangedoppler")) {
+        RangeDopplerParams& rp = r.rdop;
+        rp.reference = indexOf<RdRef>(o->string("reference"), (int)RdRef::Count, rdRefName, def.rdop.reference);
+        rp.refPulse = (int)num(o, "ref_pulse", 0, 0, 4095);
+        rp.pulses = (int)num(o, "pulses", def.rdop.pulses, 4, 4096);
+        rp.pulseDb = num(o, "pulse_db", def.rdop.pulseDb, 0, 200);
+        rp.rangeWindow = indexOf<WindowType>(o->string("range_window"), (int)WindowType::Count, windowName, def.rdop.rangeWindow);
+        rp.dopplerWindow =
+            indexOf<WindowType>(o->string("doppler_window"), (int)WindowType::Count, windowName, def.rdop.dopplerWindow);
+        rp.removeZero = o->boolean("remove_zero");
+        rp.delayLo = num(o, "delay_lo_s", 0, 0, 1e6);
+        rp.delayHi = num(o, "delay_hi_s", 0, 0, 1e6);
+        rp.rangeDb = num(o, "range_db", def.rdop.rangeDb, 3, 200);
+        anRdMeters_ = o->boolean("meters");
     }
     if (const JsonValue* o = v.get("phasenoise")) {
         r.phase.perDecade = (int)num(o, "per_decade", def.phase.perDecade, 5, 100);
@@ -626,6 +647,16 @@ void App::drawAnalysisWindow() {
             req.corr.searchS1 = segS1_;
         }
     }
+    if (req.kind == AnaKind::RangeDoppler) {
+        req.rdop.gaps = recordingGaps(annotations_);
+        req.rdop.tmplS0 = req.rdop.tmplS1 = 0;
+        if (req.rdop.reference == (int)RdRef::Template) {
+            double a = 0, b = 0;
+            ready = ready && analysisTemplate(a, b, why);
+            req.rdop.tmplS0 = (int64_t)std::llround(a * fs_);
+            req.rdop.tmplS1 = (int64_t)std::llround(b * fs_);
+        }
+    }
     if (req.kind == AnaKind::Constellation && anConsSymbols_) {
         const auto& sr = anRes_[(int)AnaKind::Symbols];
         if (sr && sr->sym.rate > 0) {
@@ -684,6 +715,7 @@ void App::drawAnalysisWindow() {
         case AnaKind::Correlation: drawAnCorrelation(fresh ? res.get() : nullptr); break;
         case AnaKind::Symbols: drawAnSymbols(fresh ? res.get() : nullptr); break;
         case AnaKind::PhaseNoise: drawAnPhaseNoise(fresh ? res.get() : nullptr); break;
+        case AnaKind::RangeDoppler: drawAnRangeDoppler(fresh ? res.get() : nullptr); break;
         case AnaKind::Cyclo: drawAnCyclo(fresh ? res.get() : nullptr); break;
         case AnaKind::Demod: drawAnDemod(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
         case AnaKind::Detect: drawAnDetect(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
@@ -1460,6 +1492,148 @@ void App::drawAnCyclo(const AnaRes* r) {
         ImPlot::PlotScatter("Peaks", px.data(), py.data(), (int)px.size());
         ImPlot::EndPlot();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Range-Doppler map (issue #152)
+// ---------------------------------------------------------------------------
+void App::drawAnRangeDoppler(const AnaRes* r) {
+    RangeDopplerParams& p = anReq_.rdop;
+    labelled("Reference");
+    static const char* const refs[] = {"Mean of the pulses", "One pulse", "Template"};
+    ImGui::SetNextItemWidth(emW(12));
+    ImGui::Combo("##anrdref", &p.reference, refs, 3);
+    ImGui::SetItemTooltip("The pulse of the matched filter:\n"
+                          "Mean of the pulses: the pulses used, each turned to the phase of the first.\n"
+                          "One pulse: the pulse in the box (0 is the first pulse used).\n"
+                          "Template: the template of the Correlation tab (the time markers or a bookmark).");
+    if (p.reference == (int)RdRef::Pulse) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(emW(7));
+        ImGui::InputInt("##anrdrp", &p.refPulse);
+        p.refPulse = std::clamp(p.refPulse, 0, 4095);
+    }
+    ImGui::SameLine();
+    labelled("Pulses");
+    ImGui::SetNextItemWidth(emW(7));
+    ImGui::InputInt("##anrdn", &p.pulses, 0, 0);
+    p.pulses = std::clamp(p.pulses, 4, 4096);
+    ImGui::SetItemTooltip("The pulses of the coherent interval: the first of the region (4 to 4096).\n"
+                          "More pulses give a finer Doppler resolution (the PRF divided by the pulses).");
+    ImGui::SameLine();
+    labelled("Pulses within");
+    InputSI("##anrdpdb", &p.pulseDb, "dB", emW(6));
+    p.pulseDb = std::clamp(p.pulseDb, 0.0, 200.0);
+    ImGui::SetItemTooltip("The pulses used are those within this level of the strongest pulse: the direct pulses,\n"
+                          "not the echoes. The pulse detection uses the settings of the Pulses tab.");
+    labelled("Range window");
+    windowCombo("##anrdrw", p.rangeWindow);
+    ImGui::SetItemTooltip("On the reference: lower range sidelobes, and a wider peak");
+    ImGui::SameLine();
+    labelled("Doppler window");
+    windowCombo("##anrddw", p.dopplerWindow);
+    ImGui::SameLine();
+    ImGui::Checkbox("Remove zero Doppler", &p.removeZero);
+    ImGui::SetItemTooltip("Subtract the mean over the pulses at each delay: this removes the direct signal\n"
+                          "and the echoes that do not move.");
+    labelled("Delays");
+    optionalSI("##anrdlo", p.delayLo, "s", 8, "0");
+    ImGui::SameLine();
+    ImGui::TextUnformatted("to");
+    ImGui::SameLine();
+    optionalSI("##anrdhi", p.delayHi, "s", 8, "PRI");
+    ImGui::SetItemTooltip("The delays after each pulse. Empty: up to the PRI less the length of the reference.");
+    ImGui::SameLine();
+    labelled("Range");
+    InputSI("##anrddb", &p.rangeDb, "dB", emW(6));
+    p.rangeDb = std::clamp(p.rangeDb, 3.0, 200.0);
+    ImGui::SetItemTooltip("The colors, and the points in the list: down to the strongest cell less this");
+    ImGui::SameLine();
+    ImGui::Checkbox("Meters and m/s", &anRdMeters_);
+    ImGui::SetItemTooltip("Range = c delay / 2 and speed = c Doppler / (2 fc), for a monostatic radar.\n"
+                          "A positive speed is toward the radar. fc is the center of the channel.");
+    if (!r) return;
+    const RangeDopplerRes& d = r->rdop;
+    const bool m = anRdMeters_ && d.fc > 0;
+    ImGui::Text("%d pulses, PRI %s (PRF %s), reference %s. Unambiguous: %s, +/- %s. Doppler resolution %s", d.pulses,
+                fmtSI(d.pri, "s", 6).c_str(), fmtSI(d.prf, "Hz", 6).c_str(), fmtSI(d.refLen, "s", 4).c_str(),
+                m ? fmtSI(d.rangeOf(d.pri), "m", 4).c_str() : fmtSI(d.pri, "s", 4).c_str(),
+                m ? fmtSI(d.speedOf(d.prf / 2), "m/s", 4).c_str() : fmtSI(d.prf / 2, "Hz", 4).c_str(),
+                fmtSI(d.prf / d.pulses, "Hz", 4).c_str());
+    if (d.weaker > 0) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%d weaker pulses not used)", d.weaker);
+        ImGui::SetItemTooltip("The pulse detection found them, but they are more than Pulses within under the strongest\n"
+                              "pulse: echoes, or a pulse train that changes its level.");
+    }
+    if (!d.warn.empty()) ImGui::TextColored(kColWarn, "%s", d.warn.c_str());
+    // x: Doppler (or speed), y: delay (or range)
+    const double xs = m ? d.speedOf(1) : 1, ys = m ? d.rangeOf(1) : 1;
+    const double x0 = -d.prf / 2 * xs, x1 = d.prf / 2 * xs, y0 = d.delayLo * ys, y1 = d.delayHi * ys;
+    const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetContentRegionAvail().y;
+    const float listW = std::min(w * 0.35f, ImGui::GetFontSize() * 24);
+    const bool fit = anFitFor_[(int)AnaKind::RangeDoppler] != r;
+    anFitFor_[(int)AnaKind::RangeDoppler] = r;
+    if (fit) anRdSel_ = -1;
+    if (ImPlot::BeginPlot("Range-Doppler##anrdp", ImVec2(w - listW - ImGui::GetStyle().ItemSpacing.x, h), ImPlotFlags_NoLegend)) {
+        ImPlot::SetupAxes(m ? "Speed (toward the radar)" : "Doppler", m ? "Range" : "Delay");
+        ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)(m ? "m/s" : "Hz"));
+        ImPlot::SetupAxisFormat(ImAxis_Y1, formatValueSI, (void*)(m ? "m" : "s"));
+        ImPlot::SetupAxesLimits(x0, x1, y0, y1, fit ? ImPlotCond_Always : ImPlotCond_Once);
+        if (d.imgW > 0 && d.imgH > 0) {
+            analysisTexture(6, r, d.img, d.imgW, d.imgH, false, (float)(d.peakDb - r->req.rdop.rangeDb), (float)d.peakDb);
+            // the texture's first row is the shortest delay: at the bottom
+            ImPlot::PlotImage("##rdmap", anTex_[6].id, ImPlotPoint(x0, y0), ImPlotPoint(x1, y1), ImVec2(0, 1), ImVec2(1, 0));
+        }
+        std::vector<double> px, py;
+        for (const RdPoint& q : d.points) {
+            px.push_back(q.dopplerHz * xs);
+            py.push_back(q.delayS * ys);
+        }
+        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 6, ImVec4(0, 0, 0, 0), 1.5f, kColC);
+        ImPlot::PlotScatter("Points", px.data(), py.data(), (int)px.size());
+        if (anRdSel_ >= 0 && anRdSel_ < (int)px.size()) {
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 10, ImVec4(0, 0, 0, 0), 2.5f, kColWarn);
+            ImPlot::PlotScatter("Selected", &px[(size_t)anRdSel_], &py[(size_t)anRdSel_], 1);
+        }
+        if (ImPlot::IsPlotHovered() && d.imgW > 0 && d.imgH > 0) {
+            const ImPlotPoint mp = ImPlot::GetPlotMousePos();
+            const int c = (int)std::floor((mp.x - x0) / (x1 - x0) * d.imgW);
+            const int k = (int)std::floor((mp.y - y0) / (y1 - y0) * d.imgH);
+            if (c >= 0 && c < d.imgW && k >= 0 && k < d.imgH)
+                ImGui::SetTooltip("%s, %s: %.1f dB", fmtSI(mp.x, m ? "m/s" : "Hz", 5).c_str(), fmtSI(mp.y, m ? "m" : "s", 5).c_str(),
+                                  d.img[(size_t)k * (size_t)d.imgW + (size_t)c]);
+        }
+        snapNotePlot(SnapPlot::Analysis);
+        ImPlot::EndPlot();
+    }
+    ImGui::SameLine();
+    ImGui::BeginChild("##anrdlist", ImVec2(listW, h));
+    ImGui::Text("%zu points", d.points.size());
+    ImGui::SetItemTooltip("The cells over their neighbors, 12 dB over the median cell and within the range of the\n"
+                          "strongest, the strongest first. 0 dB is an echo of the size of the reference.");
+    if (ImGui::BeginTable("##anrdpts", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn(m ? "Range" : "Delay");
+        ImGui::TableSetupColumn(m ? "Speed" : "Doppler");
+        ImGui::TableSetupColumn("Level");
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < d.points.size(); ++i) {
+            const RdPoint& q = d.points[i];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const std::string a = m ? fmtSI(q.rangeM, "m", 5) : fmtSI(q.delayS, "s", 5);
+            if (ImGui::Selectable((a + "##rdp" + std::to_string(i)).c_str(), (int)i == anRdSel_,
+                                  ImGuiSelectableFlags_SpanAllColumns))
+                anRdSel_ = (int)i == anRdSel_ ? -1 : (int)i;
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted((m ? fmtSI(q.speedMps, "m/s", 5) : fmtSI(q.dopplerHz, "Hz", 5)).c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%.1f dB", q.db);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
 }
 
 // ---------------------------------------------------------------------------

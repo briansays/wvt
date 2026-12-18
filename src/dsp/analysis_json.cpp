@@ -214,6 +214,30 @@ std::string analysisReportJson(const AnaRes& r) {
             }
             break;
         }
+        case AnaKind::RangeDoppler: {
+            const RangeDopplerRes& d = r.rdop;
+            o.count("pulses", d.pulses);
+            o.count("pulses_found", d.pulsesFound);
+            o.num("pri_s", d.pri);
+            o.num("prf_hz", d.prf);
+            o.num("first_pulse_s", d.firstPulse);
+            o.text("reference", rdRefName((RdRef)r.req.rdop.reference));
+            o.num("reference_s", d.refLen);
+            o.num("delay_lo_s", d.delayLo);
+            o.num("delay_hi_s", d.delayHi);
+            o.num("doppler_step_hz", d.dopplerStep);
+            o.num("unambiguous_range_m", d.rangeOf(d.pri));
+            o.num("unambiguous_doppler_hz", d.prf / 2);
+            o.num("unambiguous_speed_mps", d.speedOf(d.prf / 2));
+            o.num("peak_db", d.peakDb);
+            o.num("floor_db", d.floorDb);
+            if (!d.warn.empty()) o.text("warning", d.warn);
+            o.rows("points", d.points, [](const RdPoint& q) {
+                return Members{{"delay_s", q.delayS}, {"range_m", q.rangeM}, {"doppler_hz", q.dopplerHz},
+                               {"speed_mps", q.speedMps}, {"db", q.db}};
+            });
+            break;
+        }
         case AnaKind::PhaseNoise: {
             const PhaseNoiseRes& p = r.phase;
             o.num("carrier_hz", p.carrierHz);
