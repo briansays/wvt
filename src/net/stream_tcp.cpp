@@ -26,6 +26,7 @@
 #include <cstring>
 #include <deque>
 #include <string>
+#include <system_error>
 
 namespace {
 
@@ -67,7 +68,7 @@ bool addrInUse(int e) { return e == EADDRINUSE; }
 void closeSock(sock_t s) { ::close(s); }
 int pollSocks(struct pollfd* p, size_t n, int ms) { return ::poll(p, (nfds_t)n, ms); }
 using pollfd_t = struct pollfd;
-std::string errText(int e) { return strerror(e); }
+std::string errText(int e) { return std::system_category().message(e); }  // thread-safe, unlike strerror
 #ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
 #else
