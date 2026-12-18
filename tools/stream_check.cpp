@@ -188,8 +188,9 @@ struct Reader {
     std::thread th;
     std::atomic<bool> quit{false};
     std::atomic<int64_t> messages{0}, samples{0}, gaps{0}, bad{0};
-    std::string first;  // the kind of the first message
-    std::string end;    // why it ended
+    std::atomic<bool> firstInfo{false};  // the first message was the info message
+    std::atomic<bool> ended{false};      // the connection ended: `end` says why
+    std::string end;                     // read it after stop() (the thread wrote it)
 
     void run() {
         std::vector<uint8_t> m;
@@ -200,6 +201,7 @@ struct Reader {
             const int rc = c.receive(m, 50, why);
             if (rc < 0) {
                 end = why;
+                ended = true;
                 return;
             }
             if (rc == 0) continue;
@@ -208,7 +210,7 @@ struct Reader {
                 ++bad;
                 continue;
             }
-            if (messages == 0) first = sm.h.kind == StreamKind::Info ? "info" : "data";
+            if (messages == 0) firstInfo = sm.h.kind == StreamKind::Info;
             ++messages;
             if (sm.h.kind != StreamKind::Data) continue;
             if (started && sm.h.index != expected) ++gaps;
@@ -302,7 +304,7 @@ void checkServer() {
     const auto t0 = std::chrono::steady_clock::now();
     while ((a.samples < want || b.samples < want) && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10))
         srv.poll(5);
-    check(a.first == "info" && b.first == "info", "the first message is the info message");
+    check(a.firstInfo && b.firstInfo, "the first message is the info message");
     check(a.samples == want && b.samples == want && a.gaps == 0 && b.gaps == 0 && a.bad == 0 && b.bad == 0,
           "the readers get all " + std::to_string(want) + " samples in order (" + std::to_string(a.samples.load()) +
               ", " + std::to_string(b.samples.load()) + ")");
@@ -360,10 +362,10 @@ void checkServer() {
     s2.flush(200);
     s2.close();
     const auto t1 = std::chrono::steady_clock::now();
-    while (r.end.empty() && std::chrono::steady_clock::now() - t1 < std::chrono::seconds(3))
+    while (!r.ended && std::chrono::steady_clock::now() - t1 < std::chrono::seconds(3))
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    check(!r.end.empty(), "the subscriber sees the server close: " + r.end);
-    r.stop();
+    r.stop();  // joins: `end` is safe to read now
+    check(r.ended && !r.end.empty(), "the subscriber sees the server close: " + r.end);
 }
 
 }  // namespace
