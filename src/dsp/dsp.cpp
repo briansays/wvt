@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <new>
 #include <thread>
 
 #ifdef __APPLE__
@@ -43,13 +44,27 @@ FFT::~FFT() {
 void FFT::forward(cf* d) const {
     const int n = n_;
 #ifdef __APPLE__
-    // vDSP works on split complex: one scratch pair per thread.
-    thread_local std::vector<float> re, im;
-    if ((int)re.size() < n) {
-        re.resize(n);
-        im.resize(n);
+    // vDSP works on split complex: one scratch pair per thread, 64-byte aligned.
+    // vDSP gives other low bits when the arrays are not 64-byte aligned (n >= 256),
+    // and malloc gives 16-byte alignment to small blocks: the result then depended
+    // on the thread that made it (issue #140).
+    struct Scratch {
+        float* p = nullptr;
+        size_t cap = 0;  // floats in each array
+        Scratch() = default;
+        Scratch(const Scratch&) = delete;
+        Scratch& operator=(const Scratch&) = delete;
+        ~Scratch() { ::operator delete(p, std::align_val_t{64}); }
+    };
+    thread_local Scratch scr;
+    if (scr.cap < (size_t)n) {
+        const size_t cap = ((size_t)n + 15) / 16 * 16;  // the second array starts on 64 bytes too
+        float* p = static_cast<float*>(::operator new(2 * cap * sizeof(float), std::align_val_t{64}));
+        ::operator delete(scr.p, std::align_val_t{64});
+        scr.p = p;
+        scr.cap = cap;
     }
-    DSPSplitComplex sc{re.data(), im.data()};
+    DSPSplitComplex sc{scr.p, scr.p + scr.cap};
     vDSP_ctoz(reinterpret_cast<const DSPComplex*>(d), 2, &sc, 1, n);
     vDSP_fft_zip((FFTSetup)setup_, &sc, 1, log2n_, kFFTDirection_Forward);
     vDSP_ztoc(&sc, 1, reinterpret_cast<DSPComplex*>(d), 2, n);
