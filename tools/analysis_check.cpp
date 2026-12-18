@@ -784,7 +784,7 @@ void testRangeDoppler() {
         check(near(d.floorDb, -76, 6), fmt("the floor %.1f dB", d.floorDb));
         const std::string csv = analysisReport(*r), js = analysisReportJson(*r);
         check(csv.find("\ndelay_s,range_m,doppler_hz,speed_mps,db\n") != std::string::npos &&
-                  csv.find("# pulses=64 of 193 pri_s=") != std::string::npos,
+                  csv.find("# pulses=64 of " + std::to_string(d.pulsesFound) + " pri_s=") != std::string::npos,
               "the text report");
         check(js.find("\"points\": [\n      {\"delay_s\": ") != std::string::npos &&
                   js.find("\"unambiguous_range_m\": ") != std::string::npos,
