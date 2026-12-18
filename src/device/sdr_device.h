@@ -187,9 +187,10 @@ void enumerateBb(std::vector<DeviceInfo>& out);
 std::unique_ptr<SdrDevice> openSkiqDevice(const StreamConfig& cfg, std::string& err);
 void enumerateSkiq(std::vector<DeviceInfo>& out);
 #endif
-#ifdef WVT_HAVE_ZMQ
-// The stream of another wvt over ZMQ on UDP (issue #96). It opens when the
-// first message arrives (up to 3 s).
+#ifdef WVT_HAVE_STREAM_DEVICE
+// The stream of another wvt (issue #96): over TCP in every build of wvt
+// (issue #157), over ZMQ (UDP, format files) with WVT_HAVE_ZMQ. It opens
+// when the first message arrives (up to 3 s).
 std::unique_ptr<SdrDevice> openZmqDevice(const StreamConfig& cfg, std::string& err);
 void enumerateZmq(std::vector<DeviceInfo>& out);
 #endif

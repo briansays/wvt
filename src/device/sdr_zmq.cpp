@@ -1,5 +1,6 @@
 // Network stream receiver (issue #96): a ZMQ socket receives a stream of
-// samples and delivers it like a device. The message format (issue #101) is
+// samples and delivers it like a device. The built-in format on TCP (issue
+// #157) uses net/stream_tcp instead, and works without libzmq. The message format (issue #101) is
 // the built-in wvt stream (a DISH on UDP that receives another wvt's
 // net/zmq_pub), or a zmq_*.ini file of the config folder (net/zmq_format):
 // a DISH, SUB or PULL socket, and the header layout of another tool.
@@ -33,7 +34,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef WVT_HAVE_ZMQ
 #include <zmq.h>
+#endif
 
 #include "common/log.h"
 #include "common/ui_util.h"
@@ -44,9 +47,11 @@
 
 namespace {
 
+#ifdef WVT_HAVE_ZMQ
 constexpr int kRecvHwm = 20000;            // messages queued in libzmq, at most
 constexpr size_t kRecvMemory = 160 << 20;  // ... and at most about this many bytes of them
 constexpr int kRecvBuffer = 8 << 20;       // the socket buffer, if the system allows it
+#endif
 constexpr int kRecvTimeoutMs = 100;
 constexpr double kOpenWaitSec = 3;  // for the first data message
 constexpr double kQuietSec = 2;     // no message for this long: "waiting for the source"
@@ -54,6 +59,7 @@ constexpr auto kBadLogPeriod = std::chrono::seconds(5);
 constexpr int kConnectMs = 2000;                  // TCP: the publisher must answer in this time
 constexpr double kReconnectMinSec = 0.25, kReconnectMaxSec = 5;  // TCP: the wait between tries
 
+#ifdef WVT_HAVE_ZMQ
 // libzmq binds a udp:// endpoint later, on its I/O thread: zmq_bind returns 0
 // and a bind error is never reported. It also allows a second socket on the
 // port. So bind a plain UDP socket (without SO_REUSEADDR) first, and close it:
@@ -119,18 +125,21 @@ const char* socketName(FormatSocket s) {
     }
     return "DISH";
 }
+#endif  // WVT_HAVE_ZMQ
 
 class ZmqDevice : public SdrDevice {
 public:
     ~ZmqDevice() override {
         stop();
         tcpc_.close();
+#ifdef WVT_HAVE_ZMQ
         if (sock_) {
             const int linger = 0;
             zmq_setsockopt(sock_, ZMQ_LINGER, &linger, sizeof linger);
             zmq_close(sock_);
         }
         if (ctx_) zmq_ctx_term(ctx_);
+#endif
     }
 
     // Makes the socket and waits for the first data message.
@@ -159,6 +168,11 @@ public:
 
     // The libzmq socket of a format file, or of the built-in format on UDP.
     bool openZmq(std::string& err) {
+#ifndef WVT_HAVE_ZMQ
+        err = "this wvt was built without ZMQ (WVT_WITH_ZMQ): it receives only the built-in format on TCP "
+              "(the publisher's host:port)";
+        return false;
+#else
         const bool dish = fmt_.socket == FormatSocket::Dish;
         ctx_ = zmq_ctx_new();
         sock_ = ctx_ ? zmq_socket(ctx_, socketType(fmt_.socket)) : nullptr;
@@ -204,6 +218,7 @@ public:
                  ep_.endpoint.c_str(), dish && ep_.udp.multicast ? " (multicast)" : "", socketName(fmt_.socket),
                  fmt_.id.c_str());
         return true;
+#endif
     }
 
     // Waits for the first data message: it has the rate and the format.
@@ -321,6 +336,11 @@ private:
     // (`reconnect`) and gives 0, or ends the connection (why set).
     int receive(std::vector<uint8_t>& out, std::string& why, bool reconnect = true) {
         if (tcp_) return receiveTcp(out, why, reconnect);
+#ifndef WVT_HAVE_ZMQ
+        (void)out;
+        why = "built without ZMQ";
+        return -1;
+#else
         int frames = 0;
         bool got = false;
         for (;;) {
@@ -346,6 +366,7 @@ private:
             return -1;
         }
         return 1;
+#endif
     }
 
     int receiveTcp(std::vector<uint8_t>& out, std::string& why, bool reconnect) {
@@ -542,8 +563,10 @@ private:
     std::chrono::steady_clock::time_point nextTry_{};
     double backoff_ = kReconnectMinSec;
     std::atomic<bool> reconnecting_{false};
+#ifdef WVT_HAVE_ZMQ
     void* ctx_ = nullptr;
     void* sock_ = nullptr;
+#endif
     std::vector<uint8_t> first_, rx_, scratch_;
     SampleFormat fmt0_ = SampleFormat::CI16;  // of the samples that the device delivers
     double rate_ = 0;

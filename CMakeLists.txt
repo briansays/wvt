@@ -889,8 +889,10 @@ if(NOT WVT_WITH_ZMQ STREQUAL "OFF")
     endif()
   endif()
 endif()
+# The stream device: the built-in format on TCP in every build (issue #157).
+target_sources(wvt PRIVATE src/device/sdr_zmq.cpp)
+target_compile_definitions(wvt PRIVATE WVT_HAVE_STREAM_DEVICE)
 if(WVT_ZMQ_OK)
-  target_sources(wvt PRIVATE src/device/sdr_zmq.cpp)
   target_link_libraries(wvt PRIVATE wvt_zmq)
   target_compile_definitions(wvt PRIVATE WVT_HAVE_ZMQ)
   message(STATUS "wvt: ZMQ streaming enabled (${WVT_ZMQ_WHAT})")
@@ -1279,7 +1281,7 @@ if(WVT_ZMQ_OK)
     src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp
     src/dsp/engine.cpp src/dsp/dsp.cpp src/common/ui_util.cpp)
   target_link_libraries(zmq_check PRIVATE wvt_zmq wvt_gpu imgui_implot)
-  target_compile_definitions(zmq_check PRIVATE WVT_HAVE_ZMQ)
+  target_compile_definitions(zmq_check PRIVATE WVT_HAVE_ZMQ WVT_HAVE_STREAM_DEVICE)
 endif()
 
 # TCP stream transport self-test (issue #157): the frames, the address, and a
@@ -1338,8 +1340,8 @@ add_test(NAME tx_dry_run COMMAND wvt --no-log-file --gen cw -c 915M -r 1M --tx-g
   --tx-allow 902M:928M --tx-dry-run)
 add_test(NAME tx_dry_run_refused COMMAND wvt --no-log-file --gen cw -c 927.8M -r 1M --tx-allow 902M:928M --tx-dry-run)
 set_tests_properties(tx_dry_run_refused PROPERTIES WILL_FAIL TRUE)
-# The network stream options (issue #96): the refusals need no ZMQ; the
-# two-program test on the loopback does.
+# The network stream options (issue #96): the refusals need no ZMQ, nor the
+# two-program test on the loopback over TCP; over UDP it does.
 add_test(NAME zmq_cli_no_tuning COMMAND wvt --no-log-file --no-config --device zmq -c 915M --no-gui --record x)
 add_test(NAME zmq_cli_no_loop COMMAND wvt --no-log-file --no-config --device zmq:127.0.0.1:15999
   --publish 127.0.0.1:15999 --no-gui)
@@ -1347,9 +1349,10 @@ add_test(NAME zmq_cli_bad_address COMMAND wvt --no-log-file --no-config --device
 set_tests_properties(zmq_cli_no_tuning PROPERTIES PASS_REGULAR_EXPRESSION "takes the frequency, rate and gain")
 set_tests_properties(zmq_cli_no_loop PROPERTIES PASS_REGULAR_EXPRESSION "back to this wvt")
 set_tests_properties(zmq_cli_bad_address PROPERTIES PASS_REGULAR_EXPRESSION "--publish: ")
+# On TCP (issue #157) in every build; on UDP with ZMQ.
+add_test(NAME zmq_cli_loopback COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt>
+  -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
 if(WVT_ZMQ_OK)
-  add_test(NAME zmq_cli_loopback COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt>
-    -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
   add_test(NAME zmq_cli_loopback_udp COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DSCHEME=udp://
     -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback_udp -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
 endif()
