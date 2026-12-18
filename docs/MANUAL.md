@@ -805,8 +805,9 @@ for normal use, because the device list then shows the simulated card.
 
 ##### WVT_WITH_ZMQ
 
-Enables or disables streaming over the network with ZMQ. The built-in stream uses the RADIO and
-DISH sockets on UDP. These sockets are in the draft API of libzmq. Most libzmq packages (Homebrew,
+Enables or disables streaming over the network with ZMQ: the built-in stream on UDP, and the
+[ZMQ message formats](#zmq-message-formats). The built-in stream on TCP does not need ZMQ, and
+works in every build. The UDP stream uses the RADIO and DISH sockets. These sockets are in the draft API of libzmq. Most libzmq packages (Homebrew,
 Debian, Fedora) do not have the draft API. CMake gets libzmq in this order:
 
 1. A system libzmq (`pkg-config libzmq`), if it has the draft API.
@@ -819,7 +820,7 @@ libzmq shows one CMake warning about its old `cmake_minimum_required`. You can i
 
 - With `AUTO`, if the download fails (for example, on a computer without a network), wvt builds
   without ZMQ and CMake tells you why.
-- Without ZMQ, the self-check `zmq_check` tests the message format only.
+- Without ZMQ, the self-check `zmq_check` tests the message format and the TCP publisher only.
 
 Output: `wvt: ZMQ streaming enabled (libzmq 4.3.5, static, draft API, built here)`.
 
@@ -966,7 +967,7 @@ Output: `wvt: sanitizers enabled (address: -fsanitize=address,undefined ...)`.
 ##### WVT_FUZZ
 
 `ON` also builds the libFuzzer targets `fuzz_json`, `fuzz_chain`, `fuzz_meta`, `fuzz_parse_si`,
-`fuzz_config`, `fuzz_zmq_wire` and `fuzz_zmq_format`, with AddressSanitizer and
+`fuzz_config`, `fuzz_zmq_wire`, `fuzz_zmq_format` and `fuzz_stream_tcp`, with AddressSanitizer and
 UndefinedBehaviorSanitizer. CTest then also runs each target on its seed inputs in
 `tools/fuzz/corpus/`. The option needs clang. With a different compiler, the configure step stops
 with an error. On macOS, use the clang of the Homebrew `llvm` package, because Apple clang has no
@@ -1044,9 +1045,10 @@ cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 | `device_check` | Self-check for the device list and the sample rate rules |
 | `bb_check` | Self-check for the BB60 backend, with the simulated device. Only with `WVT_BB_SIM=ON` |
 | `skiq_check` | Self-check for the Sidekiq logic. With `WVT_SKIQ_SIM=ON`, also for the backend with the simulated card |
-| `zmq_check` | Self-check for the network stream format. With ZMQ ([`WVT_WITH_ZMQ`](#wvt_with_zmq)), also for the sockets |
+| `zmq_check` | Self-check for the network stream format and the TCP publisher. With ZMQ ([`WVT_WITH_ZMQ`](#wvt_with_zmq)), also for the sockets and the device on TCP and UDP |
+| `stream_check` | Self-check for the TCP transport of the network stream: the frames, the address, and a publisher with several subscribers |
 | `gpu_check` | Compares the GPU results with the CPU results, and measures the speed. Refer to [Check the GPU](#check-the-gpu) |
-| `fuzz_json`, `fuzz_chain`, `fuzz_meta`, `fuzz_parse_si`, `fuzz_config`, `fuzz_zmq_wire`, `fuzz_zmq_format` | The fuzz targets. Only with `WVT_FUZZ=ON` |
+| `fuzz_json`, `fuzz_chain`, `fuzz_meta`, `fuzz_parse_si`, `fuzz_config`, `fuzz_zmq_wire`, `fuzz_zmq_format`, `fuzz_stream_tcp` | The fuzz targets. Only with `WVT_FUZZ=ON` |
 
 The self-checks do not need hardware. To run all of them, type
 `ctest --test-dir build --output-on-failure`. To run one of them, add `-R NAME`, for example
@@ -2770,37 +2772,54 @@ as the device **ZMQ stream**, and shows it as if the device were attached. Use i
 a remote computer, for example a computer without a display next to the antenna. Then look at the
 stream on your desktop.
 
-The stream goes one way, from the publisher to the subscriber, over UDP. It uses the ZMQ RADIO and
-DISH sockets. Thus wvt must be built with ZMQ (refer to [WVT_WITH_ZMQ](#wvt_with_zmq)). Each
-message has a header with the sample format, the rate, the center frequency, the gain and the
-sample index. Thus the subscriber takes these values from the stream.
+The stream goes one way, from the publisher to the subscriber. By default it uses TCP: the
+publisher listens on a port, and any number of subscribers connect to it, from the local network
+or from a different network. Each message has a header with the sample format, the rate, the
+center frequency, the gain and the sample index. Thus the subscriber takes these values from the
+stream. The TCP stream does not need ZMQ. It works in every build.
+
+The stream can also use UDP, with the ZMQ RADIO and DISH sockets. Use UDP for multicast on a local
+network. UDP needs a build with ZMQ (refer to [WVT_WITH_ZMQ](#wvt_with_zmq)).
 
 ##### The address
 
-The publisher sends to an address. The subscriber receives on the same address.
+On TCP (the default):
 
-- **Unicast** (one subscriber): the address of the computer of the subscriber, for example
-  `192.168.1.50:5600`. Use this address on both sides. Use unicast when one computer receives.
-- **Multicast** (any number of subscribers): a group from `224.0.0.0` to `239.255.255.255`, for
-  example `239.10.0.1:5600`. Use the same group on all computers. To use one network interface,
-  put its name or address first: `en0;239.10.0.1:5600`.
+- **The publisher** listens on `*:PORT`, which is all the interfaces of its computer. The default
+  is `*:5600`. To listen on one interface only, type its address, for example
+  `192.168.1.20:5600`.
+- **The subscriber** connects to the computer of the publisher: `HOST:PORT`, for example
+  `192.168.1.20:5600` or `sdr-host.local:5600`. Put an IPv6 address in brackets, for example
+  `[fd00::20]:5600`.
 
-The port is 5600 when you do not give one. The default address is the address of this computer.
-This is the first interface that is up and is not the loopback, a VPN link or a link-local
-address. If there is no such interface, the default is `127.0.0.1:5600`. The configuration file
-can set a different default with [`zmq.address`](#network-stream-keys).
+On UDP:
+
+- **Unicast** (one subscriber): `udp://` and the address of the computer of the subscriber, for
+  example `udp://192.168.1.50:5600`. Use this address on both sides.
+- **Multicast** (any number of subscribers on the local network): a group from `224.0.0.0` to
+  `239.255.255.255`, for example `239.10.0.1:5600`. A group is always UDP, so you do not need
+  `udp://`. Use the same group on all computers. To use one network interface, put its name or
+  address first: `en0;239.10.0.1:5600`.
+
+The port is 5600 when you do not give one. Without an address, the subscriber connects to this
+computer. This is the address of the first interface that is up and is not the loopback, a VPN link
+or a link-local address. If there is no such interface, the default is `127.0.0.1:5600`. The
+configuration file can set a different default with [`zmq.address`](#network-stream-keys).
 
 ##### Publish
 
-On the device row, click **Publish**. Its ⚙ button sets the **Address** (the subscriber, or a
-multicast group). For a group, it also sets the **TTL**, the number of router hops. A TTL of 1
-keeps the stream on the local network. While wvt publishes, the row shows the address and the data
-rate.
+On the device row, click **Publish**. Its ⚙ button sets the **Address**: where wvt listens
+(`*:5600` by default), or a UDP address or multicast group. For a group, it also sets the **TTL**,
+the number of router hops. A TTL of 1 keeps the stream on the local network. While wvt publishes,
+the row shows the address, the data rate and, on TCP, the number of subscribers.
 
 - Publishing does not change the device, the spectrum or a recording. You can record and publish
   at the same time.
-- If the network is slower than the stream, the publisher skips samples and shows the number. The
-  subscriber sees each skip as a gap.
+- On TCP, each subscriber has its own queue. If a subscriber or its network is slower than the
+  stream, that subscriber loses messages and sees each loss as a gap. The other subscribers lose
+  nothing. A new subscriber gets the stream from the newest sample.
+- On UDP, if the network is slower than the stream, the publisher skips samples and shows the
+  number. The subscriber sees each skip as a gap.
 - If you change the sample rate or a device option, the device restarts and wvt publishes again.
 
 To send to a different program, select a format file in **Format** in the ⚙ options. The other
@@ -2811,8 +2830,11 @@ refer to [Publish with a format](#publish-with-a-format).
 On a computer without a display, use `--publish` with `--no-gui`. Press Ctrl+C to stop:
 
 ```sh
-# On the computer with the SDR: send to the subscriber at 192.168.1.50
-wvt --device uhd -c 915M -r 10M --gain 40 --publish 192.168.1.50:5600 --no-gui
+# On the computer with the SDR: listen on port 5600 for any number of subscribers
+wvt --device uhd -c 915M -r 10M --gain 40 --publish "*:5600" --no-gui
+
+# Send on UDP to one subscriber at 192.168.1.50
+wvt --device uhd -c 915M -r 10M --gain 40 --publish udp://192.168.1.50:5600 --no-gui
 
 # Publish and record at the same time. The run stops after 60 s
 wvt --device rtlsdr -c 100.1M -r 2.4M --publish 239.10.0.1 --record ~/caps/fm --record-duration 60 --no-gui
@@ -2824,9 +2846,13 @@ wvt --device rtlsdr -c 433.92M -r 1M --publish "" --publish-format raw_pull_ci16
 ##### Receive
 
 1. In the **Device** list, select **ZMQ stream**.
-2. In **Address**, type the address to receive on: an address of this computer, or the multicast
-   group of the publisher. Press Enter.
+2. In **Address**, type the address of the publisher, for example `192.168.1.20:5600`. For UDP,
+   type `udp://` and an address of this computer, or the multicast group of the publisher. Press
+   Enter.
 3. Click **Start**. wvt waits up to 3 s for the stream.
+
+On TCP, if the connection is lost, wvt connects again by itself. The status bar shows
+*reconnecting* until the publisher is back. The samples that it did not get show as a gap.
 
 The frequency, the rate and the gain come from the publisher. Thus these fields are read-only. If
 the publisher retunes, the subscriber retunes at the same sample. **Record** works as for a device.
@@ -2836,12 +2862,13 @@ status bar shows lost messages as *network loss*.
 From the command line:
 
 ```sh
-wvt --device zmq:192.168.1.50:5600                       # receive on this computer's address
+wvt --device zmq:192.168.1.20:5600                       # connect to the publisher on 192.168.1.20
+wvt --device zmq:udp://192.168.1.50:5600                 # UDP: receive on this computer's address
 wvt --device zmq:239.10.0.1 --record ~/caps/remote --record-duration 30 --no-gui
 ```
 
-To try it on one computer, start two wvt windows. Publish from the first one to `127.0.0.1:5600`,
-and receive on `127.0.0.1:5600` in the second one.
+To try it on one computer, start two wvt windows. Publish from the first one on `*:5600`, and
+receive from `127.0.0.1:5600` in the second one. A third window can connect too.
 
 ##### Receive other formats
 
@@ -2878,8 +2905,13 @@ header does not have them.
 
 | Message | Cause | What to do |
 |---|---|---|
-| *no stream on ADDR in 3 s* | Nothing arrives on the address | Start publishing first. Check that the publisher sends to this address, and check the firewall |
-| *port N is in use* | Another program receives on the port | Stop the other subscriber, or use a different port on both sides |
+| *cannot connect to ADDR: Connection refused* | TCP: nothing listens on the address | Start publishing first. Check the host and the port |
+| *cannot connect to ADDR: no answer* | TCP: the computer does not answer, or a firewall blocks the port | Check the address and the firewall of the publisher |
+| *connected to ADDR, but no data in 3 s* | TCP: the publisher accepted the connection, but sends nothing | Check that the device of the publisher runs |
+| *connection lost: reconnecting* | TCP: the connection ended without the end message | Check the publisher and the network. wvt connects again by itself |
+| *cannot listen on ADDR* | TCP: the publisher address is not on this computer | Type `*:PORT`, or an address of this computer. For UDP, type `udp://ADDR` |
+| *no stream on ADDR in 3 s* | UDP: nothing arrives on the address | Start publishing first. Check that the publisher sends to this address, and check the firewall |
+| *port N is in use* | Another program uses the port: a second publisher on TCP, a second subscriber on UDP | Stop the other program, or use a different port on both sides |
 | *X is not an address of this computer* | A unicast address of a different computer | Type an address of this computer. The publisher sends to it |
 | *the source stopped publishing* | The publisher stopped | Start publishing again, then click **Start** |
 | *the source started again with another rate* | The publisher changed its rate | Click **Start** |
@@ -2890,8 +2922,9 @@ header does not have them.
 
 ##### Stream bandwidth
 
-The stream has the native samples of the device, and a header of 64 bytes for each 8000 bytes of
-samples:
+The stream has the native samples of the device, and a header of 64 bytes for each message. A
+message has up to 256 KiB of samples on TCP, and 8000 bytes on UDP. On TCP, each subscriber gets
+its own copy of the stream: three subscribers need three times the data rate.
 
 | Device and rate | Samples | Data rate |
 |---|---|---|
@@ -2901,15 +2934,18 @@ samples:
 | USRP, 56 MS/s | `ci16` | 224 MB/s (1.8 Gbit/s) |
 
 - 1 Gbit Ethernet carries up to approximately 25 MS/s of `ci16`. Above that, use 10 Gbit Ethernet.
-- A message is larger than an Ethernet frame. Thus the network sends it in parts (IP fragments).
-  If one part is lost, the subscriber loses the full message.
+- On UDP, a message is larger than an Ethernet frame. Thus the network sends it in parts (IP
+  fragments). If one part is lost, the subscriber loses the full message. TCP sends again what
+  the network loses.
 - Wi-Fi is not good for multicast, because many access points send multicast at a low rate. Use
   unicast over Wi-Fi.
 
 ##### Network notes
 
-- **Firewall:** the computer of the subscriber must accept UDP on the port (5600 by default), for
-  example `sudo ufw allow 5600/udp` on Ubuntu.
+- **Firewall:** on TCP, the computer of the publisher must accept TCP on the port (5600 by
+  default), for example `sudo ufw allow 5600/tcp` on Ubuntu. On UDP, the computer of the subscriber
+  must accept UDP on the port, for example `sudo ufw allow 5600/udp`.
+- **Subscribers:** a publisher accepts up to 32 subscribers.
 - **macOS:** to send to and receive from other computers and multicast groups, wvt needs the
   *Local Network* permission. Set it in System Settings → Privacy & Security → Local Network. On a Mac with
   multicast routed to Wi-Fi, two programs on the same computer did not always receive a multicast
@@ -2917,9 +2953,11 @@ samples:
 - **Multicast across switches:** a switch with IGMP snooping sends a group only to the ports that
   joined it. Without an IGMP querier on the network, some switches stop sending the group after a
   few minutes.
-- **Security:** the stream has no encryption and no authentication. Any computer on the network
-  can receive a multicast stream, or send a stream to a subscriber. Use it only on a network that
-  you trust.
+- **Security:** the stream has no encryption and no authentication. On TCP, any computer that can
+  reach the port can receive the stream. On UDP, any computer on the network can receive a
+  multicast stream, or send a stream to a subscriber. Use it only on a network that you trust. To
+  publish to a different network, use a VPN or an SSH tunnel, for example
+  `ssh -L 5600:localhost:5600 sdr-host`, then connect to `127.0.0.1:5600`.
 
 #### Live devices on the command line
 
@@ -2951,7 +2989,7 @@ samples:
 | `--live-detect` | Set **Detect** on: [mark the signals](#signals-on-the-live-waterfall) on the live waterfall |
 | `--signal-opt K=V,...` | The settings of `--live-detect` and `--record-on-signal`: `threshold` (dB), `min-bw` (Hz), `min-duration` (s), `gap` (s), `before` (s), `after` (s) and `count` (stop after this many recordings; 0 = no limit) |
 | `--no-gui` | Record or publish without a window. Ctrl+C stops |
-| `--publish ADDR` | Send the live stream to `ADDR`: the `a.b.c.d[:PORT]` of the subscriber, or a multicast group `[IFACE;]GROUP[:PORT]` (port 5600 by default). With a tcp `--publish-format`: `HOST:PORT`, `*:PORT`, or `""` for the address of the format file |
+| `--publish ADDR` | Publish the live stream. TCP: listen on `ADDR`, `[HOST\|*]:PORT` (`""` = `*:5600`), for any number of subscribers. UDP: send to `udp://a.b.c.d[:PORT]`, the subscriber, or to a multicast group `[IFACE;]GROUP[:PORT]` (port 5600 by default). With a tcp `--publish-format`: `HOST:PORT`, `*:PORT`, or `""` for the address of the format file |
 | `--publish-format NAME` | The message format of `--publish`: `wvt` (the built-in format), or the `NAME` of `zmq_NAME.ini` in the config folder (default `publish.format`, else `wvt`) |
 | `--publish-ttl N` | The multicast hops, 1 to 255 (default `zmq.ttl`, 1) |
 | `--zmq-format NAME` | The message format of `--device zmq`: `wvt` (the built-in format), or the `NAME` of `zmq_NAME.ini` in the config folder (default `zmq.format`, else `wvt`) |
@@ -2960,8 +2998,9 @@ samples:
 With `--device`, the [SDR profile](#sdr-profiles) of that device sets its frequency, rate, gain and
 the other device values. The options win over the profile.
 
-`--device zmq[:ADDR]` receives on `ADDR`: an address of this computer or a multicast group. Without
-`ADDR`, it uses `zmq.address`, else the address of this computer. With `--zmq-format NAME`, `ADDR`
+`--device zmq[:ADDR]` connects to the publisher at `ADDR` (`HOST[:PORT]`, TCP). With `udp://` and
+an address of this computer, or with a multicast group, it receives on UDP. Without `ADDR`, it uses
+`zmq.address`, else the address of this computer. With `--zmq-format NAME`, `ADDR`
 is the address for the format, for example `zmq:192.168.1.30:5555`. Without `ADDR`, wvt then uses
 the address in the format file. `--device zmq` does not accept `-c`, `-r`, `--gain` or the other
 device options.
@@ -3667,14 +3706,14 @@ If a key is in the file two times, wvt uses the last line, with a warning.
 
 | Key | Default | Function |
 |---|---|---|
-| `zmq.address` | The address of this computer, port 5600 (else `127.0.0.1:5600`) | The default address of the [network stream](#stream-over-the-network) on this computer. The publisher (**Publish**) sends to it. The **ZMQ stream** device receives on it. `a.b.c.d[:port]`, or a multicast group `[iface;]group[:port]` |
+| `zmq.address` | The address of this computer, port 5600 (else `127.0.0.1:5600`) | The default address of the [network stream](#stream-over-the-network). TCP: `host[:port]` of the publisher. The **ZMQ stream** device connects to it, and the publisher (**Publish**) listens on `*:` and its port. UDP: `udp://a.b.c.d[:port]` or a multicast group `[iface;]group[:port]`. The publisher sends to it, and the device receives on it |
 | `zmq.ttl` | `1` | Multicast hops, 1 to 255. `1` keeps the stream on the local network. `--publish-ttl` changes it |
 | `zmq.format` | `wvt`, the built-in format | The [message format](#zmq-message-formats) of the **ZMQ stream** device: `wvt`, or the `NAME` of `zmq_NAME.ini` in the config folder. `--zmq-format` changes it |
 | `publish.format` | `wvt`, the built-in format | The [message format](#publish-with-a-format) of the publisher (**Publish**), as `zmq.format`. `--publish-format` changes it |
 
-On the computer that publishes, set `zmq.address` to the address of the subscriber. On the
-subscriber, leave it empty (the address of this computer) or set it to the address to receive on.
-With a multicast group, set the same group on both computers. `--publish` always needs its
+On TCP, set `zmq.address` on the subscribers to the address of the publisher. The publisher uses
+only its port. On UDP, set it on the publisher to `udp://` and the address of the subscriber. With
+a multicast group, set the same group on both computers. `--publish` always needs its
 address. `zmq.address` is the address of the built-in format only. A format file has its own
 address.
 
