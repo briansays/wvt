@@ -208,6 +208,7 @@ add_executable(wvt
   src/device/live.cpp
   src/device/live_signals.cpp
   src/net/zmq_wire.cpp
+  src/net/stream_tcp.cpp
   src/net/zmq_pub.cpp
   src/net/zmq_format.cpp
   src/net/zmq_format_proto.cpp
@@ -1276,13 +1277,21 @@ if(WVT_ZMQ_OK)
   target_compile_definitions(zmq_check PRIVATE WVT_HAVE_ZMQ)
 endif()
 
+# TCP stream transport self-test (issue #157): the frames, the address, and a
+# server with several subscribers on the loopback. No libzmq.
+add_executable(stream_check tools/stream_check.cpp src/net/stream_tcp.cpp src/net/zmq_wire.cpp src/io/iq_file.cpp
+  src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
+target_include_directories(stream_check PRIVATE src)
+target_link_libraries(stream_check PRIVATE Threads::Threads)
+target_compile_options(stream_check PRIVATE ${WVT_WARNINGS})
+
 # ---------------------------------------------------------------------------
 # CTest (issue #53): "ctest --test-dir build --output-on-failure" runs every
 # self-check. The checks need no hardware.
 # ---------------------------------------------------------------------------
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
-  session_check measure_check config_check skiq_check zmq_check analysis_check live_check os_check blue_check)
+  session_check measure_check config_check skiq_check zmq_check stream_check analysis_check live_check os_check blue_check)
 if(NOT WIN32 AND NOT WVT_COCOA)
   list(APPEND WVT_CHECKS clipboard_check)
 endif()
@@ -1357,9 +1366,10 @@ if(WVT_FUZZ)
   set(_fuzz_parse_si src/common/ui_util.cpp src/common/log.cpp)
   set(_fuzz_config src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp)
   set(_fuzz_zmq_wire src/net/zmq_wire.cpp)
+  set(_fuzz_stream_tcp src/net/stream_tcp.cpp src/net/zmq_wire.cpp)
   set(_fuzz_zmq_format src/net/zmq_format.cpp src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/net/zmq_wire.cpp src/common/paths.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
     src/common/log.cpp)
-  foreach(_f json chain meta parse_si config zmq_wire zmq_format)
+  foreach(_f json chain meta parse_si config zmq_wire zmq_format stream_tcp)
     add_executable(fuzz_${_f} tools/fuzz/fuzz_${_f}.cpp ${_fuzz_${_f}})
     target_include_directories(fuzz_${_f} PRIVATE src tools/fuzz)
     target_compile_options(fuzz_${_f} PRIVATE ${_fuzz_flags} ${WVT_WARNINGS})
@@ -1371,13 +1381,13 @@ if(WVT_FUZZ)
     file(GLOB _seeds "${CMAKE_SOURCE_DIR}/tools/fuzz/corpus/${_f}/*")
     add_test(NAME fuzz_${_f}_seeds COMMAND fuzz_${_f} ${_seeds})
   endforeach()
-  message(STATUS "wvt: libFuzzer targets enabled (fuzz_json, fuzz_chain, fuzz_meta, fuzz_parse_si, fuzz_config, fuzz_zmq_wire, fuzz_zmq_format)")
+  message(STATUS "wvt: libFuzzer targets enabled (fuzz_json, fuzz_chain, fuzz_meta, fuzz_parse_si, fuzz_config, fuzz_zmq_wire, fuzz_zmq_format, fuzz_stream_tcp)")
 endif()
 
 # Every program of this project links the operating system layer.
 foreach(_t wvt iqgen siggen_check audio_check log_check segment_check extract_check gpu_check clipboard_check
-    session_check measure_check analysis_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check
-    os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format)
+    session_check measure_check analysis_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check stream_check
+    os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format fuzz_stream_tcp)
   if(TARGET ${_t})
     target_link_libraries(${_t} PRIVATE wvt_os)
     # Windows has no rpath: copy the DLLs of the imported libraries (vcpkg:
