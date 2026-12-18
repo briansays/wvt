@@ -2002,11 +2002,62 @@ The result has these limits:
   than the offsets of interest.
 - wvt shows a warning if the signal has modulation, or if the SNR is too low.
 
+#### Range-Doppler map
+
+The **Range-Doppler** tab changes a coherent pulse train into a map of delay against Doppler. Each
+echo or reflector is a point. The delay of the echo from its pulse is on the vertical axis. The
+Doppler frequency, from the phase change from pulse to pulse, is on the horizontal axis. Use the tab
+for a recording of a pulse radar with a fixed PRI.
+
+wvt finds the pulses with the settings of the **Pulses** tab. It uses the pulses that are within
+**Pulses within** of the strongest pulse. These are the direct pulses. The echoes are weaker, and
+the line over the map gives the number of the weaker pulses that wvt does not use.
+
+| Control | Function |
+|---|---|
+| **Reference** | The pulse of the matched filter. **Mean of the pulses**: the mean of the pulses used, each turned to the phase of the first pulse. **One pulse**: the pulse in the box (0 is the first pulse used). **Template**: the template of the **Correlation** tab (the time markers or a bookmark) |
+| **Pulses** | The number of pulses in the coherent interval: the first pulses of the region (4 to 4096). More pulses give a finer Doppler resolution |
+| **Pulses within** | The level under the strongest pulse of the pulses to use (default 10 dB) |
+| **Range window** | The window on the reference. A window other than **Rectangular** makes the range sidelobes of a chirp lower and the peak wider |
+| **Doppler window** | The window over the pulses. The default, **Blackman-Harris**, has sidelobes below 92 dB. A window with higher sidelobes (for example **Hann**) can give a point at the sidelobes of a strong echo |
+| **Remove zero Doppler** | Subtract the mean over the pulses at each delay. This removes the direct signal and the echoes that do not move |
+| **Delays** | The delays after each pulse. Empty: from 0 to the PRI less the length of the reference. An echo after that meets the next pulse |
+| **Range** | The colors and the points: down to the strongest cell less this value (default 60 dB) |
+| **Meters and m/s** | Show the range and the speed in place of the delay and the Doppler frequency |
+
+The line over the map gives the number of pulses, the PRI and the PRF, the length of the reference,
+the unambiguous delay (the PRI) and Doppler (plus or minus half the PRF), and the Doppler
+resolution (the PRF divided by the number of pulses).
+
+The list at the right gives the points, the strongest first. A point is a cell that is higher than
+the 8 cells around it, 12 dB over the median cell, and within **Range** of the strongest cell. The
+level is relative to the reference: 0 dB is an echo with the size of the reference pulse. Click a
+point in the list to show it on the map. Put the pointer on the map to see the level of a cell.
+
+**Meters and m/s** uses the equations of a monostatic radar: the range is c × delay / 2, and the
+speed is c × Doppler / (2 × fc). fc is the center frequency of the channel, thus the center
+frequency of the file must be correct. A positive speed is toward the radar.
+
+The map has these limits:
+
+- The recording must be coherent from pulse to pulse. wvt stops with a message if a SigMF annotation
+  of wvt's recorder shows a gap (samples dropped) between the pulses used, if a pulse is missing, or
+  if a pulse is not at its place for a fixed PRI.
+- The PRI must be fixed. A stagger or a jitter gives a message. If strong echoes count as pulses
+  (the message then gives a PRI that is too short), set a smaller **Pulses within**.
+- If the receiver and the transmitter do not use the same clock, their frequency difference moves
+  all the points by the same Doppler frequency.
+- A recording that has only the direct signal shows one point at zero delay and zero Doppler. That
+  is correct.
+
+For the steps of the calculation, refer to
+[The range-Doppler calculations](#the-range-doppler-calculations).
+
 #### Analysis on the command line
 
 | Option | Function |
 |---|---|
-| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod`, `detect` or `phasenoise` |
+| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod`, `detect`, `phasenoise` or `rangedoppler` |
 | `--analyze-out F` | With `--analyze`: do not open a window. Write the result to `F` as text, then stop. `-` writes it to the terminal |
 | `--analyze-format text\|json` | The format of `--analyze-out`. The default is JSON when `F` ends in `.json`, else text. Refer to [The JSON result](#the-json-result) |
 | `--analyze-opt K=V,...` | The settings of the tab. Refer to the table below |
@@ -2046,6 +2097,15 @@ wvt does not replace a file that exists.
 | `min-bw`, `min-duration` | Detection | As **Min BW** and **Min duration** |
 | `per-decade` | Phase noise | As **Points per decade** |
 | `offsets=LO:HI` | Phase noise | As **Integrate from** and **to**, in Hz |
+| `reference` | Range-Doppler | `mean`, `pulse` or `template` |
+| `ref-pulse` | Range-Doppler | The pulse of `reference=pulse` (0 is the first pulse used) |
+| `template` | Correlation, Range-Doppler | `T0:T1` in seconds. Range-Doppler: also sets `reference=template` |
+| `pulses` | Range-Doppler | As **Pulses** (4 to 4096) |
+| `pulse-db` | Range-Doppler | As **Pulses within**, in dB |
+| `range-window`, `doppler-window` | Range-Doppler | `rect`, `hann`, `hamming`, `blackman`, `bh` or `flattop` |
+| `remove-zero` | Range-Doppler | `1` removes zero Doppler |
+| `delays=LO:HI` | Range-Doppler | As **Delays**, in seconds |
+| `range-db` | Range-Doppler | As **Range**, in dB |
 
 The output starts with lines that start with `#`. These lines give the kind, the sample rate, the
 channel center, the first time and the number of samples, and the summary values. CSV rows follow.
@@ -2059,6 +2119,7 @@ wvt cap.sigmf-meta --analyze detect --analyze-opt nfft=4096,min-duration=5m --an
 wvt cap.sigmf-meta --analyze detect --analyze-out - --analyze-annotate
 wvt cap.sigmf-meta --analyze detect --analyze-out signals.json
 wvt cap.sigmf-meta --chan 300k:150k --analyze phasenoise --analyze-opt offsets=100:10k --analyze-out -
+wvt radar.sigmf-meta --analyze rangedoppler --analyze-opt pulses=128,remove-zero=1 --analyze-out points.csv
 ```
 
 ##### The JSON result
@@ -4050,6 +4111,31 @@ off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
 wvt shows a warning in these conditions: the phase changes by more than 1 rad between samples, the
 amplitude changes by more than 25 % RMS, or the phase error is more than 1 rad.
 
+#### The range-Doppler calculations
+
+1. **Pulses.** The pulse detection of the **Pulses** tab finds the pulses in the region. wvt keeps
+   the pulses within **Pulses within** of the strongest, and uses the first **Pulses** of them.
+2. **PRI.** Each PRI must be within 1 % of the median PRI. A PRI of 2 or more times the median
+   shows a missing pulse. A least-squares line through the times of arrival gives the PRI and the
+   time of the first pulse. Each pulse must be within 2 samples of this line, or within 0.2 % of
+   the PRI if that is more.
+3. **Reference.** The reference has the median pulse width, from the 50 % point of the leading
+   edge. The mean of the pulses turns each pulse to the phase of the first pulse before the sum.
+4. **Matched filter.** For each pulse, wvt correlates the samples from the line time of the pulse
+   with the reference (FFT correlation). It interpolates the result linearly, because the line
+   time is between two samples. The result is divided by the energy of the reference (with its
+   window). Thus an echo with the shape and the size of the reference gives 1 (0 dB). Delay 0 is
+   the 50 % point of the leading edge of each pulse.
+5. **Doppler.** At each delay, wvt applies the Doppler window to the values of the pulses, divides
+   them by the sum of the window, and calculates an FFT with 2 times zero padding (64 bins
+   minimum). The columns go from -PRF/2 to +PRF/2.
+6. **Points.** A parabola through 3 cells in dB, in each direction, gives the delay, the Doppler
+   frequency and the level of each point between the cells.
+7. **Image.** When the map has more than 1024 delays, each row of the image is the highest of its
+   delays.
+
+The FFTs of the matched filter and of the Doppler can use the GPU.
+
 #### The analysis self-checks
 
 - `build/analysis_check` tests each tool on signals with known values. Most of the signals come
@@ -4058,6 +4144,10 @@ amplitude changes by more than 25 % RMS, or the phase error is more than 1 rad.
   tones, a short burst and a chirp that crosses the tone. It also tests each stage of detection
   apart, on spectrograms that it makes: the noise floor with tones and bursts, a carrier and a chirp
   that crosses it, a gap in a carrier, the measurements of a known signal, and the picture.
+- For the range-Doppler map: a coherent pulse train with echoes at known delays, Doppler frequencies
+  and levels, with each reference, with zero Doppler removed and with fewer pulses. It also checks
+  the messages for a stagger, a missing pulse, a pulse that is not at its place, a gap in the
+  recording and too few pulses.
 - The CTest `analysis_cli` runs each `--analyze` kind through wvt, and the refusals.
 - The CTest `analysis_window` opens each tab in the window and takes a screenshot. It needs an X
   server. Without one, CTest skips it.
@@ -4069,7 +4159,8 @@ wvt can calculate these items on the GPU:
 - The file waterfall.
 - The live spectrum.
 - The channel filter of the time plots, of the region export and of the Analysis window.
-- The FFTs of the template search and of the cyclostationary analysis in the Analysis window.
+- The FFTs of the template search, of the cyclostationary analysis and of the range-Doppler map in
+  the Analysis window.
 
 wvt supports CUDA on an NVIDIA GPU under Linux, and Metal on an Apple GPU under macOS. With a GPU,
 wide views can keep "FFT sees 100 %", and the live spectrum can analyze all samples at USRP rates.

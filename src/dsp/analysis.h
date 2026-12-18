@@ -17,7 +17,9 @@
 #include "dsp/density.h"
 #include "dsp/engine.h"
 
-enum class AnaKind : int { Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, PhaseNoise, Count };
+enum class AnaKind : int {
+    Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, PhaseNoise, RangeDoppler, Count
+};
 constexpr int kAnaKinds = (int)AnaKind::Count;
 // "measure", "spectrum", ... (the --analyze names), and the tab labels.
 const char* anaKindName(AnaKind k);
@@ -368,6 +370,55 @@ struct PhaseNoiseRes {
     std::string warn;                 // why the result can be wrong
 };
 
+// --- range-Doppler map (issue #152) ---------------------------------------------
+// A coherent pulse train with a fixed PRI: the matched filter of each pulse
+// interval with a reference pulse (delay), then an FFT over the pulses at each
+// delay (Doppler). The pulses come from the pulse detection (the settings of the
+// Pulses tab); only those within pulseDb of the strongest are used (the direct
+// pulses, not the echoes). docs/MANUAL.md, "The range-Doppler calculations".
+inline constexpr double kLightSpeed = 299792458.0;  // m/s
+enum class RdRef : int { Mean = 0, Pulse, Template, Count };
+const char* rdRefName(RdRef r);
+struct RangeDopplerParams {
+    int reference = (int)RdRef::Mean;   // the mean of the pulses (phase aligned), one pulse, or a template
+    int refPulse = 0;                   // RdRef::Pulse: the pulse, from 0 (the first used)
+    int64_t tmplS0 = 0, tmplS1 = 0;     // RdRef::Template (input samples)
+    int pulses = 256;                   // in the coherent interval: the first of the region
+    double pulseDb = 10;                // the pulses used: within this of the strongest
+    int rangeWindow = (int)WindowType::Rect;             // on the reference (lower range sidelobes)
+    int dopplerWindow = (int)WindowType::BlackmanHarris;  // over the pulses
+    bool removeZero = false;            // subtract the mean over the pulses at each delay (zero Doppler)
+    double delayLo = 0, delayHi = 0;    // s from each pulse; hi 0 = the PRI less the reference
+    double rangeDb = 60;                // the points and the colors: down to the peak minus this
+    std::vector<int64_t> gaps;          // input samples where the recording has a gap (its SigMF annotations)
+    bool operator==(const RangeDopplerParams&) const = default;
+};
+// The starts of the gaps that wvt's recorder wrote as SigMF annotations ("samples dropped").
+std::vector<int64_t> recordingGaps(const std::vector<SigmfAnnotation>& annotations);
+struct RdPoint {
+    double delayS = 0, rangeM = NAN;     // range: c delay / 2 (monostatic)
+    double dopplerHz = 0, speedMps = NAN;  // speed: Doppler c / (2 fc), > 0 = toward the radar; NaN without fc
+    double db = 0;                       // 0 dB: an echo the size of the reference
+};
+struct RangeDopplerRes {
+    int pulses = 0, pulsesFound = 0;     // used; detected in the region (all levels: also the echoes)
+    int weaker = 0;                      // detected, but more than pulseDb under the strongest
+    double pri = 0, prf = 0, firstPulse = 0;  // s, Hz, s (file time)
+    double refLen = 0;                   // s
+    double fc = 0;                       // the channel center (Hz); 0: no speeds
+    double delayLo = 0, delayHi = 0;     // s
+    double dopplerStep = 0;              // Hz between the columns (the FFT has 2x zero padding)
+    double peakDb = -200, floorDb = -200;  // the strongest cell, the median cell
+    // The map in dB: imgW columns (Doppler from -prf/2) by imgH rows (delay from
+    // delayLo); a row is the largest of its delays when there are more than 1024.
+    std::vector<float> img;
+    int imgW = 0, imgH = 0;
+    std::vector<RdPoint> points;         // the strongest first, at most 100
+    std::string warn;
+    double speedOf(double hz) const;     // NaN without fc
+    double rangeOf(double s) const;
+};
+
 struct AnaReq {
     AnaKind kind = AnaKind::Measure;
     AnaRegion reg;
@@ -382,6 +433,7 @@ struct AnaReq {
     DigitalParams digital;
     DetectParams detect;
     PhaseNoiseParams phase;
+    RangeDopplerParams rdop;
     bool operator==(const AnaReq&) const = default;
 };
 
@@ -405,6 +457,7 @@ struct AnaRes {
     DigitalRes digital;
     DetectRes detect;
     PhaseNoiseRes phase;
+    RangeDopplerRes rdop;
 };
 
 // r with only the settings of r.kind (the others at their defaults), so that

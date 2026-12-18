@@ -399,6 +399,7 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
     }
     r.corr.searchS0 = seg.s0;
     r.corr.searchS1 = seg.s1;
+    r.rdop.gaps = recordingGaps(g.annotations);
     if (!anaSetOptions(r, opts, err)) {
         LOG_ERROR("analysis", "%s", err.c_str());
         return 2;
@@ -849,7 +850,7 @@ int main(int argc, char** argv) {
     cli.add(nullptr, "--session-out", "F", "open the file and options, write a file session to F and exit", text(sessionOut));
     cli.add(nullptr, "--analyze", "KIND",
             "open the Analysis window on this tab: measure | spectrum | histogram |\n"
-            "constellation | pulses | correlation | symbols | cyclo | demod | detect | phasenoise\n"
+            "constellation | pulses | correlation | symbols | cyclo | demod | detect | phasenoise | rangedoppler\n"
             "(with --analyze-out: no window; the region is --view, else the segment)",
             [&](const char* v) {
                 if (!anaKindFromName(v, analyzeKind)) return bad("--analyze: unknown kind '%s'", v);
