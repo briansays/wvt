@@ -47,6 +47,7 @@
 #include <vector>
 
 #include "io/iq_file.h"
+#include "net/stream_tcp.h"
 #include "net/zmq_wire.h"
 
 enum class FormatSocket : uint8_t { Dish, Sub, Pull };
@@ -211,11 +212,17 @@ bool resolveStreamFormat(const std::string& id, StreamFormat& f, std::string& er
 //   dish:     "a.b.c.d[:port]" or "iface;group[:port]" (parseStreamAddress)
 //   sub/pull: "host:port"; "*:port" binds on all interfaces (mode = bind)
 // A "udp://" or "tcp://" before it must fit the transport.
+//
+// The built-in format (issue #157) is TCP: the publisher listens ("*:port",
+// the default) and subscribers connect to "host:port". "udp://ADDR", or a
+// multicast group, keeps the RADIO/DISH stream on UDP.
 struct FormatEndpoint {
     std::string endpoint;  // for zmq_bind / zmq_connect: "udp://...", "tcp://..."
     std::string text;      // for messages: "127.0.0.1:5555"
     int port = 0;
     StreamAddress udp;     // dish only
+    bool wvtTcp = false;   // the built-in format on TCP (net/stream_tcp), not libzmq
+    TcpEndpoint tcp;       // wvtTcp only
 };
 bool formatEndpoint(const StreamFormat& f, const std::string& typed, FormatEndpoint& out, std::string& err);
 

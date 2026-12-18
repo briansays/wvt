@@ -535,7 +535,13 @@ void App::drawDeviceToolbar() {
         if (ImGui::InputTextWithHint("##zaddr", hint.c_str(), devArgs_, sizeof devArgs_, ImGuiInputTextFlags_EnterReturnsTrue) &&
             running)
             restartDevice();
-        if (dish)
+        if (fe && fe->format.builtin)
+            tooltipAlways("The publisher to connect to (Enter applies): host:port of the other wvt,\n"
+                          "  e.g. 192.168.1.20:5600 or sdr-host.local (TCP; the port is 5600 when not given)\n"
+                          "For the UDP stream: udp:// and an address of this computer, e.g. udp://192.168.1.30:5600,\n"
+                          "  or a multicast group, e.g. 239.10.0.1:5600 (on one interface: en0;239.10.0.1:5600)\n"
+                          "Start waits up to 3 s for the stream; a lost connection is tried again.");
+        else if (dish)
             tooltipAlways("Where this wvt receives the stream (Enter applies):\n"
                           "  an address of this computer, e.g. 192.168.1.20:5600 or 127.0.0.1:5600\n"
                           "    (send to it from the source)\n"
@@ -838,8 +844,8 @@ void App::drawPublishBar() {
     if (pubWasActive_ && !ps.active && !ps.error.empty()) pubErr_ = ps.error;
     pubWasActive_ = ps.active;
     const bool builtin = isBuiltinFormatId(pubFormat_);
-    // The built-in format sends to this computer's address by default; a format file has its own address.
-    if (!pubAddr_[0] && builtin) snprintf(pubAddr_, sizeof pubAddr_, "%s", defaultStreamAddress().c_str());
+    // The built-in format listens on *:5600 by default; a format file has its own address.
+    if (!pubAddr_[0] && builtin) snprintf(pubAddr_, sizeof pubAddr_, "%s", defaultPublishAddress(cfg_.zmqAddress).c_str());
     const bool loop = running && publishLoops(pubAddr_);
 
     flow(ImGui::CalcTextSize("Stop publishing").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetFrameHeight() * 1.5f);
@@ -850,8 +856,9 @@ void App::drawPublishBar() {
         tooltipAlways(!running ? "Start a device first"
                       : loop   ? "This wvt receives the stream on that address: publishing there would send it back.\n"
                                  "Choose another address in the options."
-                      : builtin ? "Send the stream over the network (ZMQ on UDP) to the address in the options.\n"
-                                  "Another wvt receives it with the device ZMQ stream. Recording still works."
+                      : builtin ? "Send the stream over the network: this wvt listens on the address in the options\n"
+                                  "(TCP), and any number of other wvts connect with the device ZMQ stream.\n"
+                                  "udp://ADDR or a multicast group sends on UDP instead. Recording still works."
                                 : "Send the stream over ZMQ in the format of the options (a zmq_*.ini file).\n"
                                   "Recording still works.");
     } else if (ImGui::Button("Stop publishing")) {
@@ -859,7 +866,7 @@ void App::drawPublishBar() {
         status_ = "Stopped publishing";
     }
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-    settingsButton("##pubopts", "Where and how to publish: the format, the subscriber's address or a multicast group");
+    settingsButton("##pubopts", "Where and how to publish: the format, and where to listen or send");
     if (ImGui::BeginPopup("##pubopts")) {
         ImGui::BeginDisabled(ps.active);
         if (beginForm("##pubform", 5.5f, 18)) {
@@ -867,13 +874,19 @@ void App::drawPublishBar() {
                           "in the config folder for another program (issue #101).");
             if (zmqFormatCombo("##pubfmt", pubFormat_, true, pubFormatOpen_)) {
                 // As for the device: the built-in format starts on zmq.address, a file on its own address.
-                snprintf(pubAddr_, sizeof pubAddr_, "%s", isBuiltinFormatId(pubFormat_) ? cfg_.zmqAddress.c_str() : "");
+                snprintf(pubAddr_, sizeof pubAddr_, "%s",
+                         isBuiltinFormatId(pubFormat_) ? defaultPublishAddress(cfg_.zmqAddress).c_str() : "");
                 LOG_INFO("app", "publish format %s", pubFormat_.c_str());
             }
             const StreamFormatEntry* fe = findStreamFormat(zmqFormats_, isBuiltinFormatId(pubFormat_) ? "wvt" : pubFormat_);
             const bool dish = !fe || fe->format.socket == FormatSocket::Dish;
             const bool listens = fe && !dish && !fe->format.bind;  // the subscriber connects: wvt listens
-            row("Address", dish      ? "The address of the subscriber (the computer that runs the other wvt),\n"
+            row("Address", fe && fe->format.builtin
+                               ? "Where this wvt listens for subscribers (TCP): *:5600 for all interfaces,\n"
+                                 "or one interface, e.g. 192.168.1.20:5600. Any number of wvts connect to it.\n"
+                                 "For UDP: udp:// and the subscriber's address, e.g. udp://192.168.1.50:5600,\n"
+                                 "or a multicast group, e.g. 239.10.0.1:5600 (on one interface: en0;239.10.0.1)."
+                           : dish    ? "The address of the subscriber (the computer that runs the other wvt),\n"
                                        "e.g. 192.168.1.50:5600, or a multicast group, e.g. 239.10.0.1:5600,\n"
                                        "optionally on one interface: en0;239.10.0.1:5600. The port is 5600 when not given."
                            : listens ? "Where this wvt listens for subscribers: host:port, e.g. 127.0.0.1:5555,\n"
@@ -903,6 +916,8 @@ void App::drawPublishBar() {
     ImVec4 col = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
     if (ps.active) {
         text = "PUB " + (ps.format == "wvt" ? "" : ps.format + " ") + ps.address + "  " + fmtSI(ps.bytesPerSec, "B", 3) + "/s";
+        if (ps.tcp)
+            text += "  " + std::to_string(ps.subscribers.size()) + (ps.subscribers.size() == 1 ? " subscriber" : " subscribers");
         if (ps.skipped > 0) text += "  skipped " + fmtSI((double)ps.skipped, "S", 3);
         col = ImVec4(0.45f, 0.8f, 1.f, 1.f);
     } else if (!pubErr_.empty()) {

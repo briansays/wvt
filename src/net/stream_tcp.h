@@ -70,6 +70,14 @@ struct TcpEndpoint {
 };
 bool parseTcpEndpoint(const std::string& s, bool listen, TcpEndpoint& e, std::string& err);
 
+// zmq.address, the address of the built-in format: the publisher's
+// "host[:port]" (TCP), or "udp://a.b.c.d[:port]" / "[iface;]group[:port]"
+// (UDP). False (why set) when it is neither.
+bool checkBuiltinAddress(const std::string& s, std::string& why);
+// Where the publisher of the built-in format listens by default, from
+// zmq.address: "*:PORT" with its port (5600 when empty); a UDP address as it is.
+std::string defaultPublishAddress(const std::string& zmqAddress);
+
 // The server side. One thread drives it: listen, then broadcast() and
 // poll() in turns; clients() may be called from any thread.
 class StreamTcpServer {

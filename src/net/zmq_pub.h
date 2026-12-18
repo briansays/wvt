@@ -13,18 +13,27 @@
 // send), it skips to new samples; the sample index in the messages tells the
 // subscriber how many it lost.
 //
+// The built-in format goes over TCP by default (issue #157, net/stream_tcp):
+// the publisher listens, and any number of subscribers connect; each one has
+// its own queue, so a slow one loses messages without slowing the others.
+// "udp://ADDR" or a multicast group keeps RADIO on UDP.
+//
 // The class has the same layout in every build. Without ZMQ (WVT_HAVE_ZMQ),
-// start() fails with "built without ZMQ".
+// only the built-in format on TCP works; the others fail with "built without
+// ZMQ".
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "common/sample_ring.h"
 #include "io/iq_file.h"
+#include "net/stream_tcp.h"
 
 struct PublishConfig {
-    std::string address;  // "a.b.c.d[:port]" or "iface;group[:port]" (parseStreamAddress); with a
-                          // tcp format "host:port" (empty = the format file's address)
+    std::string address;  // the built-in format: where to listen, "[host|*]:port" (empty = *:5600), or
+                          // "udp://a.b.c.d[:port]" / "iface;group[:port]" (parseStreamAddress); a
+                          // format file: "host:port" (empty = the format file's address)
     int ttl = 1;          // multicast hops; 1 = the local network only
     std::string format;   // "wvt" or empty = the built-in format, else the id of a zmq_<id>.ini file
 };
@@ -50,6 +59,8 @@ public:
         int64_t skipped = 0;     // samples not sent: the publisher fell behind, or the socket dropped them
         std::string format;      // the format's name ("wvt" for the built-in format)
         double messagesPerSec = 0, bytesPerSec = 0;  // over the last second
+        bool tcp = false;                            // the built-in format on TCP: the subscribers below
+        std::vector<StreamTcpServer::Client> subscribers;
     };
 
     StreamPublisher();

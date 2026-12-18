@@ -55,7 +55,8 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     recCfg_.cf32 = cfg.recordingCf32;
     recCfg_.maxSeconds = cfg.recordingMaxSeconds;
     snprintf(recPrefix_, sizeof recPrefix_, "%s", recCfg_.prefix.c_str());
-    snprintf(pubAddr_, sizeof pubAddr_, "%s", cfg.zmqAddress.c_str());  // empty: this computer's address
+    // The publisher listens on *: the port of zmq.address (issue #157); a UDP zmq.address as it is.
+    snprintf(pubAddr_, sizeof pubAddr_, "%s", defaultPublishAddress(cfg.zmqAddress).c_str());
     pubTtl_ = cfg.zmqTtl;
     devCfg_.format = cfg.zmqFormat;
     pubFormat_ = cfg.publishFormat;  // the ZMQ stream device's message format (issue #101)

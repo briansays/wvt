@@ -73,9 +73,11 @@ struct WvtConfig {
     int uiWidth = 1600, uiHeight = 950;
     std::string logFolder;  // empty: $WVT_LOG_DIR, then the temp folder ($TMPDIR or /tmp; Windows %TEMP%)
 
-    // Network stream (issue #96): the default address of both sides, the
-    // publisher's (to the subscriber) and the subscriber's (where it
-    // receives); empty = this computer's address (defaultStreamAddress).
+    // Network stream (issue #96, #157): the default address of the built-in
+    // format. TCP: the publisher's host:port, where subscribers connect (the
+    // publisher listens on *: its port, defaultPublishAddress). UDP
+    // (udp://..., a multicast group): where the subscriber receives. Empty =
+    // this computer's address (defaultStreamAddress).
     std::string zmqAddress;
     int zmqTtl = 1;  // multicast hops
     // The message format of the ZMQ stream device (issue #101): "wvt" or

@@ -245,6 +245,23 @@ bool parseTcpEndpoint(const std::string& in, bool listen, TcpEndpoint& e, std::s
         }
     }
     if (host == "*") host.clear();
+    // All digits and dots: an IPv4 address, not a host name (10.0.0.300).
+    if (!host.empty() && host.find_first_not_of("0123456789.") == std::string::npos) {
+        int parts = 0;
+        bool ok = true;
+        size_t i = 0;
+        while (ok && i <= host.size()) {
+            const size_t j = std::min(host.find('.', i), host.size());
+            const std::string part = host.substr(i, j - i);
+            ok = !part.empty() && part.size() <= 3 && std::stoi(part) <= 255;
+            ++parts;
+            i = j + 1;
+        }
+        if (!ok || parts != 4) {
+            err = "'" + s + "': " + host + " is not an IPv4 address";
+            return false;
+        }
+    }
     for (char c : host)
         if ((unsigned char)c <= ' ' || c == '/' || c == ';' || c == '[' || c == ']') {
             err = "'" + s + "': not a host name or address";
@@ -264,6 +281,40 @@ bool parseTcpEndpoint(const std::string& in, bool listen, TcpEndpoint& e, std::s
     }
     e.host = host;
     return true;
+}
+
+namespace {
+// A UDP address of the built-in format: "udp://...", "iface;group", or a
+// multicast group. `rest` is the address without the scheme.
+bool isUdpAddress(const std::string& s, std::string& rest) {
+    rest = s;
+    if (s.rfind("udp://", 0) == 0) {
+        rest = s.substr(6);
+        return true;
+    }
+    StreamAddress a;
+    std::string why;
+    return s.find(';') != std::string::npos || (parseStreamAddress(s, a, why) && a.multicast);
+}
+}  // namespace
+
+bool checkBuiltinAddress(const std::string& in, std::string& why) {
+    std::string rest;
+    if (isUdpAddress(in, rest)) {
+        StreamAddress a;
+        return parseStreamAddress(rest, a, why);
+    }
+    TcpEndpoint e;
+    return parseTcpEndpoint(in.rfind("tcp://", 0) == 0 ? in.substr(6) : in, false, e, why);
+}
+
+std::string defaultPublishAddress(const std::string& zmqAddress) {
+    std::string rest, why;
+    if (!zmqAddress.empty() && isUdpAddress(zmqAddress, rest)) return zmqAddress;
+    TcpEndpoint e;
+    const std::string t = zmqAddress.rfind("tcp://", 0) == 0 ? zmqAddress.substr(6) : zmqAddress;
+    if (t.empty() || !parseTcpEndpoint(t, true, e, why)) return "*:" + std::to_string(kStreamDefaultPort);
+    return "*:" + std::to_string(e.port);
 }
 
 // ---------------------------------------------------------------------------

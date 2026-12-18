@@ -168,6 +168,9 @@ void checkEndpoint() {
         {"[::1]x", false, false, ""},
         {"eth0;239.1.1.1", false, false, ""},
         {"a b:5600", false, false, ""},
+        {"10.0.0.300", false, false, ""},
+        {"10.0.1:5600", false, false, ""},
+        {"1.2.3.4.5", false, false, ""},
     };
     for (const auto& c : cases) {
         TcpEndpoint e;
