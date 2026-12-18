@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <functional>
 #include <random>
+#include <memory>
+#include <cstring>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -846,6 +849,42 @@ void testRangeDoppler() {
     check(recordingGaps({a, b2}) == std::vector<int64_t>{1234}, "the gaps of the annotations");
 }
 
+// The FFT gives the same bits on each thread (issue #140). On macOS, vDSP gives
+// other low bits when its scratch is not 64-byte aligned, and each thread has its
+// own scratch: a row of a waterfall then changed with the thread that made it.
+// The alignment that malloc gave depended on the state of the heap, which a test
+// cannot set; this test checks the result on threads with different histories.
+void testFftSameOnEachThread() {
+    printf("FFT on each thread\n");
+    for (int n : {256, 512, 2048, 65536}) {
+        std::mt19937 rng((unsigned)n);
+        std::normal_distribution<float> g;
+        std::vector<cf> in((size_t)n);
+        for (auto& v : in) v = {g(rng), g(rng)};
+        auto fft = getFFT(n);
+        std::vector<cf> ref = in;
+        fft->forward(ref.data());
+        int differ = 0;
+        std::vector<std::thread> th;
+        std::vector<int> bad(16, 0);
+        for (int t = 0; t < 16; ++t)
+            th.emplace_back([&, t] {
+                // other heap states before the thread's first FFT (its scratch is made then)
+                std::vector<std::unique_ptr<char[]>> hold;
+                for (int k = 0; k <= t; ++k) hold.emplace_back(new char[(size_t)(16 * k + 8)]);
+                // a small FFT first: the scratch starts as a small block, and grows
+                std::vector<cf> s8(8 << (t % 6));
+                getFFT((int)s8.size())->forward(s8.data());
+                std::vector<cf> x = in;
+                fft->forward(x.data());
+                bad[(size_t)t] = memcmp(x.data(), ref.data(), x.size() * sizeof(cf)) != 0;
+            });
+        for (auto& t : th) t.join();
+        for (int b : bad) differ += b;
+        check(differ == 0, fmt("an FFT of %.0f points: the same bits on 16 threads (%.0f differ)", n, differ));
+    }
+}
+
 void testPhaseNoise() {
     printf("phase noise\n");
     const double fs = 1e6, fc = 100e6;
@@ -1355,6 +1394,7 @@ int main() {
     testBitRaster();
     testPhaseNoise();
     testRangeDoppler();
+    testFftSameOnEachThread();
     testDetect();
     testDetectThen();
     testDetectStages();
