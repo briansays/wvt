@@ -31,8 +31,8 @@ std::vector<std::string> sdrDrivers() {
 #ifdef WVT_HAVE_SKIQ
     d.push_back("skiq");
 #endif
-#ifdef WVT_HAVE_ZMQ
-    d.push_back("zmq");
+#ifdef WVT_HAVE_STREAM_DEVICE
+    d.push_back("zmq");  // TCP without libzmq (issue #157)
 #endif
     return d;
 }
@@ -110,7 +110,7 @@ std::vector<DeviceInfo> enumerateDevices(const std::string& only) {
         if (out.size() == before) out.push_back({"skiq", "", "Sidekiq (none detected)", "", ""});
     }
 #endif
-#ifdef WVT_HAVE_ZMQ
+#ifdef WVT_HAVE_STREAM_DEVICE
     if (want("zmq")) enumerateZmq(out);
 #endif
     if (want("sim")) out.push_back({"sim", "", "Simulator (synthetic test signals)", "sim", ""});
@@ -133,7 +133,7 @@ static std::unique_ptr<SdrDevice> openBackend(const StreamConfig& cfg, std::stri
 #ifdef WVT_HAVE_SKIQ
     if (cfg.driver == "skiq") return openSkiqDevice(cfg, err);
 #endif
-#ifdef WVT_HAVE_ZMQ
+#ifdef WVT_HAVE_STREAM_DEVICE
     if (cfg.driver == "zmq") return openZmqDevice(cfg, err);
 #endif
     if (cfg.driver == "rtlsdr" || cfg.driver == "uhd" || cfg.driver == "bb" || cfg.driver == "skiq" || cfg.driver == "zmq")

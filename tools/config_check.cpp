@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app/config.h"
+#include "net/stream_tcp.h"
 #include "common/paths.h"
 #include "common/os.h"
 
@@ -261,7 +262,15 @@ int main() {
               "zmq.address and zmq.ttl" + list(p));
         const Parsed m = parse("zmq.address = \"en0;239.10.0.1\"\n");
         check(m.warnings.empty() && m.cfg.zmqAddress == "en0;239.10.0.1", "a multicast group on an interface" + list(m));
-        const Parsed b = parse("zmq.address = localhost:5600\nzmq.ttl = 0\nzmq.address = 10.0.0.1:99999\n");
+        const Parsed t = parse("zmq.address = sdr-host.local:5601\n");
+        check(t.warnings.empty() && t.cfg.zmqAddress == "sdr-host.local:5601", "a host name: the TCP publisher" + list(t));
+        const Parsed u = parse("zmq.address = udp://192.168.1.20\n");
+        check(u.warnings.empty() && u.cfg.zmqAddress == "udp://192.168.1.20", "udp://: the UDP stream" + list(u));
+        check(defaultPublishAddress("sdr-host.local:5601") == "*:5601" && defaultPublishAddress("") == "*:5600" &&
+                  defaultPublishAddress("udp://10.0.0.2:7000") == "udp://10.0.0.2:7000" &&
+                  defaultPublishAddress("239.1.1.1") == "239.1.1.1",
+              "the publisher listens on the port of zmq.address; a UDP address stays");
+        const Parsed b = parse("zmq.address = \"a b:5600\"\nzmq.ttl = 0\nzmq.address = 10.0.0.1:99999\n");
         check(warned(b, {"t.conf:1:", "stream address"}) && warned(b, {"t.conf:3:", "stream address"}) &&
                   b.cfg.zmqAddress.empty(),
               "bad addresses: warnings, default kept" + list(b));

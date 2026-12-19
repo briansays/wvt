@@ -1,11 +1,12 @@
 # Two wvt programs on the loopback (issue #96): one publishes the simulator
 # with --publish, the other receives it with --device zmq and records 1 s.
 # The recording must have all the samples of that second, with no gap.
-# -DWVT=<wvt> -DDIR=<scratch folder>
+# -DWVT=<wvt> -DDIR=<scratch folder> [-DSCHEME=udp://]: TCP by default (issue
+# #157), the publisher listens and the subscriber connects; udp:// for UDP.
 file(REMOVE_RECURSE ${DIR})
 file(MAKE_DIRECTORY ${DIR})
 string(RANDOM LENGTH 2 ALPHABET 0123456789 r)
-set(addr 127.0.0.1:159${r})
+set(addr ${SCHEME}127.0.0.1:159${r})
 # execute_process runs its commands at the same time (as a pipeline). The
 # publisher records 4 s, so it stops by itself; the subscriber waits up to 3 s
 # for the stream.

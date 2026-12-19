@@ -1,5 +1,6 @@
 // Network stream receiver (issue #96): a ZMQ socket receives a stream of
-// samples and delivers it like a device. The message format (issue #101) is
+// samples and delivers it like a device. The built-in format on TCP (issue
+// #157) uses net/stream_tcp instead, and works without libzmq. The message format (issue #101) is
 // the built-in wvt stream (a DISH on UDP that receives another wvt's
 // net/zmq_pub), or a zmq_*.ini file of the config folder (net/zmq_format):
 // a DISH, SUB or PULL socket, and the header layout of another tool.
@@ -33,24 +34,32 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef WVT_HAVE_ZMQ
 #include <zmq.h>
+#endif
 
 #include "common/log.h"
 #include "common/ui_util.h"
 #include "device/sdr_device.h"
+#include "net/stream_tcp.h"
 #include "net/zmq_format.h"
 #include "net/zmq_wire.h"
 
 namespace {
 
+#ifdef WVT_HAVE_ZMQ
 constexpr int kRecvHwm = 20000;            // messages queued in libzmq, at most
 constexpr size_t kRecvMemory = 160 << 20;  // ... and at most about this many bytes of them
 constexpr int kRecvBuffer = 8 << 20;       // the socket buffer, if the system allows it
+#endif
 constexpr int kRecvTimeoutMs = 100;
 constexpr double kOpenWaitSec = 3;  // for the first data message
 constexpr double kQuietSec = 2;     // no message for this long: "waiting for the source"
 constexpr auto kBadLogPeriod = std::chrono::seconds(5);
+constexpr int kConnectMs = 2000;                  // TCP: the publisher must answer in this time
+constexpr double kReconnectMinSec = 0.25, kReconnectMaxSec = 5;  // TCP: the wait between tries
 
+#ifdef WVT_HAVE_ZMQ
 // libzmq binds a udp:// endpoint later, on its I/O thread: zmq_bind returns 0
 // and a bind error is never reported. It also allows a second socket on the
 // port. So bind a plain UDP socket (without SO_REUSEADDR) first, and close it:
@@ -116,23 +125,54 @@ const char* socketName(FormatSocket s) {
     }
     return "DISH";
 }
+#endif  // WVT_HAVE_ZMQ
 
 class ZmqDevice : public SdrDevice {
 public:
     ~ZmqDevice() override {
         stop();
+        tcpc_.close();
+#ifdef WVT_HAVE_ZMQ
         if (sock_) {
             const int linger = 0;
             zmq_setsockopt(sock_, ZMQ_LINGER, &linger, sizeof linger);
             zmq_close(sock_);
         }
         if (ctx_) zmq_ctx_term(ctx_);
+#endif
     }
 
     // Makes the socket and waits for the first data message.
     bool open(const StreamConfig& cfg, std::string& err) {
         if (!resolveStreamFormat(cfg.format, fmt_, err)) return false;
         if (!formatEndpoint(fmt_, cfg.args, ep_, err)) return false;
+        tcp_ = ep_.wvtTcp;
+        if (tcp_) {
+            // The built-in format on TCP (issue #157): connect to the
+            // publisher. It may start at the same time: try for the time
+            // that a stream has to start.
+            const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(kOpenWaitSec);
+            while (!tcpc_.connect(ep_.tcp, kConnectMs, err)) {
+                if (std::chrono::steady_clock::now() >= until || err.find("refused") == std::string::npos) {
+                    err += " (is the source publishing on this address?)";
+                    return false;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            LOG_INFO("zmq", "connected to %s (TCP), waiting for the source", ep_.text.c_str());
+        } else if (!openZmq(err)) {
+            return false;
+        }
+        return waitFirst(err);
+    }
+
+    // The libzmq socket of a format file, or of the built-in format on UDP.
+    bool openZmq(std::string& err) {
+#ifndef WVT_HAVE_ZMQ
+        err = "this wvt was built without ZMQ (WVT_WITH_ZMQ): it receives only the built-in format on TCP "
+              "(the publisher's host:port)";
+        return false;
+#else
         const bool dish = fmt_.socket == FormatSocket::Dish;
         ctx_ = zmq_ctx_new();
         sock_ = ctx_ ? zmq_socket(ctx_, socketType(fmt_.socket)) : nullptr;
@@ -177,13 +217,22 @@ public:
         LOG_INFO("zmq", "%s %s%s with %s, format %s, waiting for the source", fmt_.bind ? "receiving on" : "connected to",
                  ep_.endpoint.c_str(), dish && ep_.udp.multicast ? " (multicast)" : "", socketName(fmt_.socket),
                  fmt_.id.c_str());
+        return true;
+#endif
+    }
 
+    // Waits for the first data message: it has the rate and the format.
+    bool waitFirst(std::string& err) {
         int64_t bad = 0;
         std::string lastWhy;
         const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(kOpenWaitSec);
         while (std::chrono::steady_clock::now() < end) {
             std::string why;
-            const int r = receive(rx_, why);
+            const int r = receive(rx_, why, false);
+            if (tcp_ && !tcpc_.connected()) {
+                err = "the connection to " + ep_.text + " ended: " + why;
+                return false;
+            }
             if (r == 0) continue;
             StreamMessage m;
             FormatExtra extra;
@@ -211,6 +260,9 @@ public:
         if (bad) {
             err = std::to_string(bad) + " messages arrived on " + ep_.text + ", but none is of the format " + fmt_.name +
                   " (last: " + lastWhy + ")";
+        } else if (tcp_) {
+            err = "connected to " + ep_.text + ", but no data in " + std::to_string((int)kOpenWaitSec) +
+                  " s (is the source running?)";
         } else if (fmt_.builtin) {
             err = "no stream on " + ep_.text + " in " + std::to_string((int)kOpenWaitSec) +
                   " s (is the source publishing to this address?" +
@@ -258,10 +310,12 @@ public:
     std::string description() const override {
         if (!fmt_.builtin) return "ZMQ " + ep_.text + " (" + fmt_.name + ")";
         std::lock_guard<std::mutex> lk(m_);
-        return "ZMQ " + ep_.text + (info_.description.empty() ? "" : ": " + info_.description);
+        return (tcp_ ? "TCP " : "ZMQ ") + ep_.text + (info_.description.empty() ? "" : ": " + info_.description);
     }
     std::string notes() const override {
         const double quiet = std::chrono::duration<double>(std::chrono::steady_clock::now() - lastMsg()).count();
+        if (fatal().empty() && th_.joinable() && tcp_ && reconnecting_)
+            return "connection lost: reconnecting to " + ep_.text;
         if (fatal().empty() && th_.joinable() && quiet >= kQuietSec)
             return "waiting for the source: no message for " + std::to_string((int)quiet) + " s";
         return {};
@@ -278,8 +332,15 @@ public:
 private:
     // One message: all its frames are read, and the frame of the format is
     // copied to `out`. 1: a message; 0: none (timeout); -1: the message has
-    // no such frame (why set).
-    int receive(std::vector<uint8_t>& out, std::string& why) {
+    // no such frame (why set). TCP: a lost connection is tried again
+    // (`reconnect`) and gives 0, or ends the connection (why set).
+    int receive(std::vector<uint8_t>& out, std::string& why, bool reconnect = true) {
+        if (tcp_) return receiveTcp(out, why, reconnect);
+#ifndef WVT_HAVE_ZMQ
+        (void)out;
+        why = "built without ZMQ";
+        return -1;
+#else
         int frames = 0;
         bool got = false;
         for (;;) {
@@ -305,6 +366,38 @@ private:
             return -1;
         }
         return 1;
+#endif
+    }
+
+    int receiveTcp(std::vector<uint8_t>& out, std::string& why, bool reconnect) {
+        using clk = std::chrono::steady_clock;
+        if (!tcpc_.connected()) {
+            if (!reconnect) return -1;
+            const auto now = clk::now();
+            if (now < nextTry_) {
+                std::this_thread::sleep_for(std::min<clk::duration>(nextTry_ - now, std::chrono::milliseconds(kRecvTimeoutMs)));
+                return 0;
+            }
+            std::string err;
+            if (!tcpc_.connect(ep_.tcp, kConnectMs, err)) {
+                backoff_ = std::min(backoff_ * 2, kReconnectMaxSec);
+                nextTry_ = clk::now() + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(backoff_));
+                LOG_DEBUG("zmq", "%s; trying again in %.2g s", err.c_str(), backoff_);
+                return 0;
+            }
+            LOG_INFO("zmq", "connected to %s again", ep_.text.c_str());
+            backoff_ = kReconnectMinSec;
+            reconnecting_ = false;
+        }
+        const int r = tcpc_.receive(out, kRecvTimeoutMs, why);
+        if (r >= 0) return r;
+        tcpc_.close();
+        if (!reconnect) return -1;
+        LOG_WARN("zmq", "the connection to %s ended (%s): reconnecting", ep_.text.c_str(), why.c_str());
+        reconnecting_ = true;
+        backoff_ = kReconnectMinSec;
+        nextTry_ = clk::now() + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(backoff_));
+        return 0;
     }
 
     void run() {
@@ -465,8 +558,15 @@ private:
 
     StreamFormat fmt_;
     FormatEndpoint ep_;
+    bool tcp_ = false;  // the built-in format on TCP: tcpc_, not sock_
+    StreamTcpClient tcpc_;
+    std::chrono::steady_clock::time_point nextTry_{};
+    double backoff_ = kReconnectMinSec;
+    std::atomic<bool> reconnecting_{false};
+#ifdef WVT_HAVE_ZMQ
     void* ctx_ = nullptr;
     void* sock_ = nullptr;
+#endif
     std::vector<uint8_t> first_, rx_, scratch_;
     SampleFormat fmt0_ = SampleFormat::CI16;  // of the samples that the device delivers
     double rate_ = 0;
