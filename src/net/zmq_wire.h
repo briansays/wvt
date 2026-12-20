@@ -3,8 +3,10 @@
 // message header, the stream address, and the sample index tracker. The
 // publisher and the subscriber use it; zmq_check and fuzz_zmq_wire test it.
 //
-// One ZMQ message is one UDP datagram (RADIO / DISH, group "wvt"). Each
-// message starts with a 64-byte header, all values little-endian:
+// On TCP (the default, issue #157, net/stream_tcp.h) each message is one
+// length-prefixed frame. On UDP one ZMQ message is one datagram (RADIO /
+// DISH, group "wvt"). Each message starts with a 64-byte header, all values
+// little-endian:
 //
 //   0  char[4]  magic "WVTZ"
 //   4  u8       version (1)

@@ -13,6 +13,7 @@
 #include "common/log.h"
 #include "common/os.h"
 #include "common/paths.h"
+#include "net/stream_tcp.h"
 #include "net/zmq_wire.h"
 
 namespace {
@@ -191,9 +192,8 @@ bool parseValue(const Spec& spec, const std::string& text, Value& v, std::string
         case Kind::Text:
             return true;
         case Kind::Address: {
-            StreamAddress a;
             std::string why;
-            if (parseStreamAddress(text, a, why)) return true;
+            if (checkBuiltinAddress(text, why)) return true;
             err = "wants a stream address: " + why;
             return false;
         }
@@ -364,9 +364,9 @@ const std::vector<Key>& keys() {
         {"log.folder", {Kind::Folder}, "(env WVT_LOG_DIR)", [](WvtConfig& c, const Value& v) { c.logFolder = v.text; },
          [](const WvtConfig& c) { return c.logFolder; }, "~/wvt/logs/", "$WVT_LOG_DIR, then " WVT_TEMP_TEXT},
         // network stream
-        {"zmq.address", {Kind::Address}, "a.b.c.d[:port] or [iface;]group[:port]",
+        {"zmq.address", {Kind::Address}, "host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]",
          [](WvtConfig& c, const Value& v) { c.zmqAddress = v.text; }, [](const WvtConfig& c) { return c.zmqAddress; },
-         "192.168.1.20:5600", "this computer's address, port 5600 (else 127.0.0.1:5600)",
+         "192.168.1.20:5600", "this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600",
          "network stream (--publish, Publish, the ZMQ stream device)"},
         {"zmq.ttl", {Kind::Whole, 1, 255}, "multicast hops: 1 = the local network",
          [](WvtConfig& c, const Value& v) { c.zmqTtl = (int)v.whole; }, [](const WvtConfig& c) { return std::to_string(c.zmqTtl); }},

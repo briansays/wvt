@@ -924,7 +924,7 @@ StreamFormat builtinStreamFormat() {
     StreamFormat f;
     f.id = "wvt";
     f.name = "wvt";
-    f.description = "The wvt stream: RADIO/DISH on UDP, a 64-byte header with the frequency, rate, format and gain";
+    f.description = "The wvt stream: TCP (or RADIO/DISH on UDP), a 64-byte header with the frequency, rate, format and gain";
     f.builtin = true;
     f.socket = FormatSocket::Dish;
     f.tcp = false;
@@ -1222,9 +1222,47 @@ bool resolveStreamFormat(const std::string& id, StreamFormat& f, std::string& er
     return true;
 }
 
+namespace {
+// The built-in format (issue #157): TCP, unless the address is "udp://..."
+// or a multicast group. True when it is TCP (out set, or err on a bad
+// address); false to go on with UDP (`t` without the scheme).
+bool builtinTcpEndpoint(std::string& t, bool listen, FormatEndpoint& out, std::string& err, bool& bad) {
+    bad = false;
+    if (t.rfind("udp://", 0) == 0) {
+        t = t.substr(6);
+        return false;
+    }
+    if (t.rfind("tcp://", 0) == 0) t = t.substr(6);
+    else if (StreamAddress a; t.find(';') != std::string::npos || (parseStreamAddress(t, a, err) && a.multicast)) {
+        err.clear();
+        return false;
+    }
+    err.clear();
+    if (t.empty() && !listen) t = defaultStreamAddress();  // a publisher on this computer
+    if (!parseTcpEndpoint(t, listen, out.tcp, err)) {
+        bad = true;
+        return true;
+    }
+    out.wvtTcp = true;
+    out.port = out.tcp.port;
+    out.text = out.tcp.text();
+    out.endpoint = "tcp://" + out.text;
+    return true;
+}
+}  // namespace
+
 bool formatEndpoint(const StreamFormat& f, const std::string& typed, FormatEndpoint& out, std::string& err) {
     out = FormatEndpoint{};
     std::string t = trim(typed.empty() ? f.address : typed);
+    if (f.builtin) {
+        bool bad = false;
+        if (builtinTcpEndpoint(t, false, out, err, bad)) return !bad;
+        if (!parseStreamAddress(t.empty() ? defaultStreamAddress() : t, out.udp, err)) return false;
+        out.endpoint = out.udp.endpoint();
+        out.text = out.udp.text();
+        out.port = out.udp.port;
+        return true;
+    }
     const bool dish = f.socket == FormatSocket::Dish;
     for (const char* scheme : {"udp://", "tcp://"}) {
         if (t.rfind(scheme, 0) == 0) {
@@ -1368,6 +1406,14 @@ size_t publishMaxSamples(const StreamFormat& f) {
 }
 
 bool publishEndpoint(const StreamFormat& f, const std::string& typed, FormatEndpoint& out, std::string& err) {
+    if (f.builtin) {
+        // TCP: where this wvt listens; UDP: where the subscriber receives.
+        out = FormatEndpoint{};
+        std::string t = trim(typed);
+        bool bad = false;
+        if (builtinTcpEndpoint(t, true, out, err, bad)) return !bad;
+        return formatEndpoint(f, "udp://" + t, out, err);
+    }
     StreamFormat p = f;
     if (f.socket != FormatSocket::Dish) p.bind = !f.bind;  // a dish binds; its RADIO sends to the address
     return formatEndpoint(p, typed, out, err);
@@ -1403,6 +1449,12 @@ bool publishReachesSubscriber(const StreamFormat& rx, const std::string& rxAddre
     FormatEndpoint a, b;
     std::string err;
     if (!formatEndpoint(rx, rxAddress, a, err) || !publishEndpoint(tx, txAddress, b, err)) return false;
+    if (a.wvtTcp || b.wvtTcp) {
+        // The subscriber connects to the port that this wvt listens on.
+        if (a.wvtTcp != b.wvtTcp || a.port != b.port) return false;
+        const std::string& h = a.tcp.host;
+        return h == b.tcp.host || isLoopback(h) || h == "::1" || (b.tcp.any() && isAnyHost(h));
+    }
     if (rx.socket == FormatSocket::Dish) return rx.group == tx.group && a.udp.ip == b.udp.ip && a.udp.port == b.udp.port;
     // The publisher has the other mode than its file: it meets a subscriber of the same mode.
     if (rx.bind != tx.bind || a.port != b.port) return false;

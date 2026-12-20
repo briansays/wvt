@@ -74,8 +74,12 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
     os::catchInterrupt(g_interrupted, true);
     if (pub) {
         const auto ps = live.publisher().status();
-        logStatus("stream", "publishing to %s, format %s, stream ID %08x, TTL %d (Ctrl+C to stop)", ps.address.c_str(),
-                  ps.format.c_str(), ps.streamId, pub->ttl);
+        if (ps.tcp)
+            logStatus("stream", "publishing on %s (TCP: subscribers connect here), format %s, stream ID %08x (Ctrl+C to stop)",
+                      ps.address.c_str(), ps.format.c_str(), ps.streamId);
+        else
+            logStatus("stream", "publishing to %s, format %s, stream ID %08x, TTL %d (Ctrl+C to stop)", ps.address.c_str(),
+                      ps.format.c_str(), ps.streamId, pub->ttl);
     }
     if (sig) {
         sig->arm();
@@ -126,6 +130,7 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
                 snprintf(b, sizeof b, "%ssent %s  %s/s  skipped %s", rc ? "  |  " : "",
                         fmtSI((double)ps.samples, "S", 4).c_str(), fmtSI(ps.bytesPerSec, "B", 3).c_str(),
                         fmtSI((double)ps.skipped, "S", 3).c_str());
+                if (ps.tcp) snprintf(b + strlen(b), sizeof b - strlen(b), "  subscribers %zu", ps.subscribers.size());
                 line += b;
             }
             logProgress(tag, "%s   ", line.c_str());
@@ -151,8 +156,8 @@ static int runHeadless(const StreamConfig& dev, const RecordConfig* rc, const Pu
     }
     if (pub) {
         auto ps = live.publisher().status();
-        logStatus("stream", "sent %lld samples in %lld messages to %s%s", (long long)ps.samples,
-                (long long)ps.messages, ps.address.c_str(),
+        logStatus("stream", "sent %lld samples in %lld messages %s %s%s", (long long)ps.samples,
+                (long long)ps.messages, ps.tcp ? "on" : "to", ps.address.c_str(),
                 ps.skipped ? (", skipped " + std::to_string(ps.skipped) + " (the network was too slow, or no subscriber was connected)").c_str() : "");
         if (!ps.error.empty()) failed = 1;  // the publisher logged why
     }
@@ -909,8 +914,9 @@ int main(int argc, char** argv) {
     cli.add(nullptr, "--device", "DEV",
             "rtlsdr[:INDEX|SERIAL] | uhd[:ARGS] | bb[:SERIAL] | skiq[:SERIAL|#N] | zmq[:ADDR] | sim\n"
             "e.g. --device uhd  --device uhd:addr=192.168.10.2  --device rtlsdr:0  --device bb  --device skiq:#0\n"
-            "zmq receives the stream of another wvt (--publish) on ADDR, an address of this computer\n"
-            "or a multicast group (default: zmq.address, else this computer's address, port 5600);\n"
+            "zmq receives the stream of another wvt (--publish): ADDR is HOST[:PORT] of the publisher (TCP),\n"
+            "or udp:// and an address of this computer, or a multicast group (UDP)\n"
+            "(default: zmq.address, else this computer's address, port 5600);\n"
             "with --zmq-format, ADDR is where the format receives (default: the format file's address)",
             [&](const char* v) {
                 const std::string s = v;
@@ -1074,8 +1080,9 @@ int main(int argc, char** argv) {
 
     cli.section("network stream (needs --device):");
     cli.add(nullptr, "--publish", "ADDR",
-            "send the live stream over ZMQ on UDP to ADDR: the subscriber's address a.b.c.d[:PORT],\n"
-            "or a multicast group [IFACE;]GROUP[:PORT] (default port 5600); receive it with --device zmq.\n"
+            "publish the live stream: listen on ADDR, [HOST|*]:PORT (\"\" = *:5600), for any number of\n"
+            "subscribers over TCP (--device zmq:THIS_HOST:PORT); or udp://a.b.c.d[:PORT] (the subscriber)\n"
+            "or a multicast group [IFACE;]GROUP[:PORT] to send on UDP (default port 5600).\n"
             "With a tcp --publish-format: HOST:PORT (*:PORT listens on all interfaces), or \"\" for the file's address",
             [&](const char* v) {
                 pubCfg.address = v;

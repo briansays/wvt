@@ -208,6 +208,7 @@ add_executable(wvt
   src/device/live.cpp
   src/device/live_signals.cpp
   src/net/zmq_wire.cpp
+  src/net/stream_tcp.cpp
   src/net/zmq_pub.cpp
   src/net/zmq_format.cpp
   src/net/zmq_format_proto.cpp
@@ -888,8 +889,10 @@ if(NOT WVT_WITH_ZMQ STREQUAL "OFF")
     endif()
   endif()
 endif()
+# The stream device: the built-in format on TCP in every build (issue #157).
+target_sources(wvt PRIVATE src/device/sdr_zmq.cpp)
+target_compile_definitions(wvt PRIVATE WVT_HAVE_STREAM_DEVICE)
 if(WVT_ZMQ_OK)
-  target_sources(wvt PRIVATE src/device/sdr_zmq.cpp)
   target_link_libraries(wvt PRIVATE wvt_zmq)
   target_compile_definitions(wvt PRIVATE WVT_HAVE_ZMQ)
   message(STATUS "wvt: ZMQ streaming enabled (${WVT_ZMQ_WHAT})")
@@ -1189,13 +1192,18 @@ add_executable(measure_check tools/measure_check.cpp src/dsp/measure.cpp)
 target_include_directories(measure_check PRIVATE src)
 target_compile_options(measure_check PRIVATE ${WVT_WARNINGS})
 
+# The publisher and what it needs: the formats (it publishes the built-in
+# format on TCP without libzmq, issue #157), for the checks that link it.
+set(WVT_PUB_SOURCES src/net/zmq_wire.cpp src/net/stream_tcp.cpp src/net/zmq_pub.cpp src/net/zmq_format.cpp
+  src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/common/paths.cpp)
+
 # Live signal detection self-test (issue #121)
 add_executable(live_check tools/live_check.cpp src/dsp/live_detect.cpp src/dsp/detect.cpp src/dsp/dsp.cpp src/dsp/engine.cpp src/io/recorder.cpp
   src/device/live.cpp src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp
-  src/siggen/siggen_out.cpp src/net/zmq_wire.cpp src/net/zmq_pub.cpp
+  src/siggen/siggen_out.cpp ${WVT_PUB_SOURCES}
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(live_check PRIVATE src)
-target_link_libraries(live_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
+target_link_libraries(live_check PRIVATE wvt_gpu imgui_implot Threads::Threads wvt_protobuf)
 target_compile_options(live_check PRIVATE ${WVT_WARNINGS})
 
 # Analysis self-test (issue #111): each kind of the Analysis window on known signals
@@ -1207,7 +1215,7 @@ target_link_libraries(analysis_check PRIVATE wvt_gpu imgui_implot Threads::Threa
 target_compile_options(analysis_check PRIVATE ${WVT_WARNINGS})
 
 # Configuration file self-test (issue #88)
-add_executable(config_check tools/config_check.cpp src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp)
+add_executable(config_check tools/config_check.cpp src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp src/net/stream_tcp.cpp)
 target_include_directories(config_check PRIVATE src)
 target_compile_options(config_check PRIVATE ${WVT_WARNINGS})
 
@@ -1236,12 +1244,12 @@ target_compile_options(device_check PRIVATE ${WVT_WARNINGS})
 
 # BB60 backend self-test against the simulated device (only with WVT_BB_SIM)
 if(WVT_BB_SIM)
-  add_executable(bb_check tools/bb_check.cpp src/device/sdr_bb60.cpp src/device/live.cpp src/net/zmq_wire.cpp src/net/zmq_pub.cpp src/io/recorder.cpp src/device/sdr_device.cpp
+  add_executable(bb_check tools/bb_check.cpp src/device/sdr_bb60.cpp src/device/live.cpp ${WVT_PUB_SOURCES} src/io/recorder.cpp src/device/sdr_device.cpp
     src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/common/json.cpp src/dsp/engine.cpp src/io/iq_file.cpp src/io/bluefile.cpp
     src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
   target_include_directories(bb_check PRIVATE src)
   target_compile_definitions(bb_check PRIVATE WVT_HAVE_BB)
-  target_link_libraries(bb_check PRIVATE bb_api_sim wvt_gpu imgui_implot Threads::Threads)
+  target_link_libraries(bb_check PRIVATE bb_api_sim wvt_gpu imgui_implot Threads::Threads wvt_protobuf)
   target_compile_options(bb_check PRIVATE ${WVT_WARNINGS})
 endif()
 
@@ -1261,7 +1269,7 @@ endif()
 
 # ZMQ streaming self-test (issue #96): the wire format in every build; with
 # ZMQ also the sockets, the publisher, and a zmq device in a live engine
-add_executable(zmq_check tools/zmq_check.cpp src/net/zmq_wire.cpp src/net/zmq_pub.cpp src/net/zmq_format.cpp
+add_executable(zmq_check tools/zmq_check.cpp src/net/zmq_wire.cpp src/net/stream_tcp.cpp src/net/zmq_pub.cpp src/net/zmq_format.cpp
   src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp
   src/common/paths.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
 target_include_directories(zmq_check PRIVATE src)
@@ -1273,8 +1281,16 @@ if(WVT_ZMQ_OK)
     src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp
     src/dsp/engine.cpp src/dsp/dsp.cpp src/common/ui_util.cpp)
   target_link_libraries(zmq_check PRIVATE wvt_zmq wvt_gpu imgui_implot)
-  target_compile_definitions(zmq_check PRIVATE WVT_HAVE_ZMQ)
+  target_compile_definitions(zmq_check PRIVATE WVT_HAVE_ZMQ WVT_HAVE_STREAM_DEVICE)
 endif()
+
+# TCP stream transport self-test (issue #157): the frames, the address, and a
+# server with several subscribers on the loopback. No libzmq.
+add_executable(stream_check tools/stream_check.cpp src/net/stream_tcp.cpp src/net/zmq_wire.cpp src/io/iq_file.cpp
+  src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
+target_include_directories(stream_check PRIVATE src)
+target_link_libraries(stream_check PRIVATE Threads::Threads)
+target_compile_options(stream_check PRIVATE ${WVT_WARNINGS})
 
 # ---------------------------------------------------------------------------
 # CTest (issue #53): "ctest --test-dir build --output-on-failure" runs every
@@ -1282,7 +1298,7 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
-  session_check measure_check config_check skiq_check zmq_check analysis_check live_check os_check blue_check)
+  session_check measure_check config_check skiq_check zmq_check stream_check analysis_check live_check os_check blue_check)
 if(NOT WIN32 AND NOT WVT_COCOA)
   list(APPEND WVT_CHECKS clipboard_check)
 endif()
@@ -1324,8 +1340,8 @@ add_test(NAME tx_dry_run COMMAND wvt --no-log-file --gen cw -c 915M -r 1M --tx-g
   --tx-allow 902M:928M --tx-dry-run)
 add_test(NAME tx_dry_run_refused COMMAND wvt --no-log-file --gen cw -c 927.8M -r 1M --tx-allow 902M:928M --tx-dry-run)
 set_tests_properties(tx_dry_run_refused PROPERTIES WILL_FAIL TRUE)
-# The network stream options (issue #96): the refusals need no ZMQ; the
-# two-program test on the loopback does.
+# The network stream options (issue #96): the refusals need no ZMQ, nor the
+# two-program test on the loopback over TCP; over UDP it does.
 add_test(NAME zmq_cli_no_tuning COMMAND wvt --no-log-file --no-config --device zmq -c 915M --no-gui --record x)
 add_test(NAME zmq_cli_no_loop COMMAND wvt --no-log-file --no-config --device zmq:127.0.0.1:15999
   --publish 127.0.0.1:15999 --no-gui)
@@ -1333,9 +1349,12 @@ add_test(NAME zmq_cli_bad_address COMMAND wvt --no-log-file --no-config --device
 set_tests_properties(zmq_cli_no_tuning PROPERTIES PASS_REGULAR_EXPRESSION "takes the frequency, rate and gain")
 set_tests_properties(zmq_cli_no_loop PROPERTIES PASS_REGULAR_EXPRESSION "back to this wvt")
 set_tests_properties(zmq_cli_bad_address PROPERTIES PASS_REGULAR_EXPRESSION "--publish: ")
+# On TCP (issue #157) in every build; on UDP with ZMQ.
+add_test(NAME zmq_cli_loopback COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt>
+  -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
 if(WVT_ZMQ_OK)
-  add_test(NAME zmq_cli_loopback COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt>
-    -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
+  add_test(NAME zmq_cli_loopback_udp COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DSCHEME=udp://
+    -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback_udp -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -1355,11 +1374,12 @@ if(WVT_FUZZ)
     src/device/sdr_siggen.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/dsp/dsp.cpp src/common/ui_util.cpp src/common/log.cpp)
   set(_fuzz_meta src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/log.cpp)
   set(_fuzz_parse_si src/common/ui_util.cpp src/common/log.cpp)
-  set(_fuzz_config src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp)
+  set(_fuzz_config src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp src/net/stream_tcp.cpp)
   set(_fuzz_zmq_wire src/net/zmq_wire.cpp)
-  set(_fuzz_zmq_format src/net/zmq_format.cpp src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/net/zmq_wire.cpp src/common/paths.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
+  set(_fuzz_stream_tcp src/net/stream_tcp.cpp src/net/zmq_wire.cpp)
+  set(_fuzz_zmq_format src/net/zmq_format.cpp src/net/stream_tcp.cpp src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/net/zmq_wire.cpp src/common/paths.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
     src/common/log.cpp)
-  foreach(_f json chain meta parse_si config zmq_wire zmq_format)
+  foreach(_f json chain meta parse_si config zmq_wire zmq_format stream_tcp)
     add_executable(fuzz_${_f} tools/fuzz/fuzz_${_f}.cpp ${_fuzz_${_f}})
     target_include_directories(fuzz_${_f} PRIVATE src tools/fuzz)
     target_compile_options(fuzz_${_f} PRIVATE ${_fuzz_flags} ${WVT_WARNINGS})
@@ -1371,13 +1391,13 @@ if(WVT_FUZZ)
     file(GLOB _seeds "${CMAKE_SOURCE_DIR}/tools/fuzz/corpus/${_f}/*")
     add_test(NAME fuzz_${_f}_seeds COMMAND fuzz_${_f} ${_seeds})
   endforeach()
-  message(STATUS "wvt: libFuzzer targets enabled (fuzz_json, fuzz_chain, fuzz_meta, fuzz_parse_si, fuzz_config, fuzz_zmq_wire, fuzz_zmq_format)")
+  message(STATUS "wvt: libFuzzer targets enabled (fuzz_json, fuzz_chain, fuzz_meta, fuzz_parse_si, fuzz_config, fuzz_zmq_wire, fuzz_zmq_format, fuzz_stream_tcp)")
 endif()
 
 # Every program of this project links the operating system layer.
 foreach(_t wvt iqgen siggen_check audio_check log_check segment_check extract_check gpu_check clipboard_check
-    session_check measure_check analysis_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check
-    os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format)
+    session_check measure_check analysis_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check stream_check
+    os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format fuzz_stream_tcp)
   if(TARGET ${_t})
     target_link_libraries(${_t} PRIVATE wvt_os)
     # Windows has no rpath: copy the DLLs of the imported libraries (vcpkg:

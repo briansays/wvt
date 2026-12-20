@@ -639,14 +639,32 @@ void checkFormats() {
     // Where the subscriber receives.
     {
         FormatEndpoint ep;
-        check(formatEndpoint(builtinStreamFormat(), "", ep, err) && ep.endpoint.rfind("udp://", 0) == 0 &&
+        const StreamFormat b = builtinStreamFormat();
+        check(formatEndpoint(b, "", ep, err) && ep.wvtTcp && ep.port == kStreamDefaultPort,
+              "built-in, no address: a TCP publisher on this computer (" + ep.text + ")");
+        check(formatEndpoint(b, "udp://", ep, err) && !ep.wvtTcp && ep.endpoint.rfind("udp://", 0) == 0 &&
                   ep.udp.port == kStreamDefaultPort,
-              "built-in, no address: the default address on udp (" + ep.endpoint + ")");
-        check(formatEndpoint(builtinStreamFormat(), "udp://239.1.2.3:7000", ep, err) && ep.udp.multicast &&
-                  ep.endpoint == "udp://239.1.2.3:7000",
+              "built-in, udp:// alone: the default address on udp (" + ep.endpoint + ")");
+        check(formatEndpoint(b, "udp://239.1.2.3:7000", ep, err) && ep.udp.multicast && ep.endpoint == "udp://239.1.2.3:7000",
               "built-in: udp:// before a multicast group");
-        check(!formatEndpoint(builtinStreamFormat(), "tcp://1.2.3.4:5", ep, err) && err.find("not tcp") != std::string::npos,
-              "built-in: tcp:// is refused: " + err);
+        check(formatEndpoint(b, "239.1.2.3:7000", ep, err) && !ep.wvtTcp && ep.udp.multicast,
+              "built-in: a multicast group is UDP without udp://");
+        check(formatEndpoint(b, "eth0;239.1.2.3", ep, err) && !ep.wvtTcp && ep.udp.iface == "eth0",
+              "built-in: iface;group is UDP");
+        check(formatEndpoint(b, "10.0.0.5:5601", ep, err) && ep.wvtTcp && ep.tcp.host == "10.0.0.5" && ep.port == 5601 &&
+                  ep.text == "10.0.0.5:5601",
+              "built-in: a unicast address is the TCP publisher");
+        check(formatEndpoint(b, "tcp://sdr.local", ep, err) && ep.wvtTcp && ep.port == kStreamDefaultPort,
+              "built-in: tcp://host, the default port");
+        check(!formatEndpoint(b, "*:5600", ep, err), "built-in: a subscriber cannot connect to *: " + err);
+        check(publishEndpoint(b, "", ep, err) && ep.wvtTcp && ep.tcp.any() && ep.text == "*:5600",
+              "built-in publisher, no address: it listens on *:5600");
+        check(publishEndpoint(b, "127.0.0.1:7001", ep, err) && ep.wvtTcp && ep.text == "127.0.0.1:7001",
+              "built-in publisher: it listens on one interface");
+        check(publishEndpoint(b, "udp://127.0.0.1:7001", ep, err) && !ep.wvtTcp && ep.endpoint == "udp://127.0.0.1:7001",
+              "built-in publisher: udp:// sends to the subscriber on UDP");
+        check(publishEndpoint(b, "239.1.2.3", ep, err) && !ep.wvtTcp && ep.udp.multicast,
+              "built-in publisher: a multicast group is UDP");
         StreamFormat sub;
         formatFrom("[socket]\ntype = sub\naddress = 10.0.0.5:5555\n[samples]\nformat = cf32\n[stream]\nrate = 1e6\n", sub,
                    err);
@@ -840,10 +858,17 @@ void checkEncode() {
         resolveStreamFormat("raw_pull_ci16", pull, err);
         resolveStreamFormat("wvt", wvt, err);
         resolveStreamFormat("wvt_ci16", wvtFile, err);
-        check(publishReachesSubscriber(wvt, "127.0.0.1:5600", wvt, "127.0.0.1:5600"), "built-in to built-in, same address: a loop");
-        check(!publishReachesSubscriber(wvt, "127.0.0.1:5600", wvt, "127.0.0.1:5601"), "another port: no loop");
-        check(publishReachesSubscriber(wvtFile, "127.0.0.1:5600", wvt, "127.0.0.1:5600"),
-              "the built-in format to the wvt file (a dish in group wvt): a loop");
+        check(publishReachesSubscriber(wvt, "udp://127.0.0.1:5600", wvt, "udp://127.0.0.1:5600"),
+              "built-in to built-in on UDP, same address: a loop");
+        check(!publishReachesSubscriber(wvt, "udp://127.0.0.1:5600", wvt, "udp://127.0.0.1:5601"), "another port: no loop");
+        check(publishReachesSubscriber(wvtFile, "127.0.0.1:5600", wvt, "udp://127.0.0.1:5600"),
+              "the built-in format on UDP to the wvt file (a dish in group wvt): a loop");
+        check(!publishReachesSubscriber(wvtFile, "127.0.0.1:5600", wvt, "*:5600"), "TCP does not reach the wvt file");
+        check(publishReachesSubscriber(wvt, "127.0.0.1:5600", wvt, "*:5600"), "TCP: listen on *, connect to 127.0.0.1: a loop");
+        check(publishReachesSubscriber(wvt, "localhost:5600", wvt, ""), "TCP: the default listen, localhost: a loop");
+        check(!publishReachesSubscriber(wvt, "10.0.0.9:5600", wvt, "*:5600"), "TCP: another host: no loop");
+        check(!publishReachesSubscriber(wvt, "127.0.0.1:5601", wvt, "*:5600"), "TCP: another port: no loop");
+        check(!publishReachesSubscriber(wvt, "127.0.0.1:5600", wvt, "udp://127.0.0.1:5600"), "TCP does not reach UDP");
         check(publishReachesSubscriber(gr, "127.0.0.1:5555", gr, "*:5555"), "PUB binds on * where SUB connects: a loop");
         check(publishReachesSubscriber(gr, "localhost:5555", gr, "127.0.0.1:5555"), "localhost and 127.0.0.1: a loop");
         check(!publishReachesSubscriber(gr, "127.0.0.1:5555", pull, "127.0.0.1:5555"), "PUSH does not reach SUB");
@@ -1938,7 +1963,8 @@ void checkPublisher() {
     src.description = "zmq_check source";
     StreamPublisher pub;
     std::string err;
-    check(pub.start(ring, src, {rx.address, 1, ""}, err), "the publisher starts (" + (err.empty() ? rx.address : err) + ")");
+    check(pub.start(ring, src, {"udp://" + rx.address, 1, ""}, err),
+          "the publisher starts (" + (err.empty() ? rx.address : err) + ")");
     std::vector<int16_t> buf;
     for (int64_t at = 0; at < total; at += chunk) {
         if (at == half) {
@@ -1960,7 +1986,7 @@ void checkPublisher() {
     //    falls behind and skips.
     const int64_t total2 = 200000;
     auto small = std::make_shared<SampleRing>(4096, 4);
-    check(pub.start(small, src, {rx.address, 1, ""}, err), "the publisher starts again on a small ring");
+    check(pub.start(small, src, {"udp://" + rx.address, 1, ""}, err), "the publisher starts again on a small ring");
     const uint32_t id2 = pub.status().streamId;
     fillPattern(buf, 0, total2);
     small->push((const uint8_t*)buf.data(), total2);
@@ -2039,8 +2065,9 @@ void checkPublisher() {
 
 bool contains(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
 
-void checkSubscriber() {
-    printf("subscriber (the zmq device in a live engine)\n");
+// The built-in format on TCP (issue #157, the default) or on UDP (udp://).
+void checkSubscriber(bool tcp) {
+    printf("subscriber (the zmq device in a live engine), %s\n", tcp ? "TCP" : "UDP");
     std::string err;
     LiveEngine src({}), sub({});
     StreamConfig sc;
@@ -2050,17 +2077,26 @@ void checkSubscriber() {
     sc.gain = 30;
     check(src.start(sc, err), "the source (simulator, 1 MS/s, 100 MHz) starts" + (err.empty() ? "" : ": " + err));
 
-    // A free port: the subscriber binds, so try a few.
     StreamConfig rc;
     rc.driver = "zmq";
-    std::string addr;
-    for (int port = 15800; port < 15820; ++port) {
-        addr = "127.0.0.1:" + std::to_string(port);
-        if (!src.startPublishing({addr, 1, ""}, err)) break;
-        rc.args = addr;
-        if (sub.start(rc, err)) break;
-        src.stopPublishing();
-        if (!contains(err, "in use")) break;
+    std::string addr;  // as --publish takes it
+    if (tcp) {
+        // The publisher listens on a free port; the subscriber connects to it.
+        if (src.startPublishing({"127.0.0.1:0", 1, ""}, err)) {
+            addr = src.publisher().status().address;
+            rc.args = addr;
+            sub.start(rc, err);
+        }
+    } else {
+        // A free port: the subscriber binds, so try a few.
+        for (int port = 15800; port < 15820; ++port) {
+            addr = "udp://127.0.0.1:" + std::to_string(port);
+            if (!src.startPublishing({addr, 1, ""}, err)) break;
+            rc.args = addr;
+            if (sub.start(rc, err)) break;
+            src.stopPublishing();
+            if (!contains(err, "in use")) break;
+        }
     }
     check(sub.running(), "the subscriber opens on " + addr + (err.empty() ? "" : " (" + err + ")"));
     if (!sub.running()) return;
@@ -2112,10 +2148,27 @@ void checkSubscriber() {
 
     // A second subscriber on the same port.
     LiveEngine sub2({});
-    check(!sub2.start(rc, err) && contains(err, "in use"), "a second subscriber on the port: " + err);
+    if (tcp) {
+        check(sub2.start(rc, err), "TCP: a second subscriber connects" + (err.empty() ? "" : ": " + err));
+        check(waitFor([&] { return src.publisher().status().subscribers.size() == 2; }, 2.5),
+              "the publisher lists 2 subscribers");
+        const int64_t r1 = sub.stats().received, r2 = sub2.stats().received;
+        check(waitFor([&] { return sub.stats().received > r1 + 200000 && sub2.stats().received > r2 + 200000; }, 2),
+              "both receive the stream");
+        check(sub2.stats().dropped == 0 && sub2.stats().gapEvents == 0 && sub.stats().gapEvents == 0,
+              "neither loses samples");
+        sub2.stop();
+        check(waitFor([&] { return src.publisher().status().subscribers.size() == 1; }, 2.5),
+              "the publisher sees the second one leave");
+        sub.stop();
+    } else {
+        check(!sub2.start(rc, err) && contains(err, "in use"), "a second subscriber on the port: " + err);
+    }
 
-    // Another stream with another rate to the same address.
+    // Another stream with another rate to the same address (UDP: TCP has
+    // one publisher on a port).
     StreamPublisher other;
+    if (!tcp) {
     auto ring = std::make_shared<SampleRing>(1 << 16, 4);
     PublishSource os;
     os.rate = 2e6;
@@ -2130,6 +2183,7 @@ void checkSubscriber() {
           "the subscriber stops: " + sub.stats().error);
     other.stop();
     sub.stop();
+    }
 
     // The source stops publishing.
     check(sub.start(rc, err), "the subscriber starts again");
@@ -2150,6 +2204,20 @@ void checkSubscriber() {
     // Multicast: both sides use the group. Skipped where the computer has no
     // multicast route (some CI containers).
     src.stopPublishing();
+    if (tcp) {
+        // The end message stops a subscriber on TCP too.
+        check(src.startPublishing({addr, 1, ""}, err), "TCP: the source publishes again");
+        check(sub.start(rc, err), "the subscriber connects");
+        src.stopPublishing();  // sends the end message
+        check(waitFor([&] { return contains(sub.stats().error, "stopped publishing"); }, 2), "the end message stops it");
+        sub.stop();
+        src.stop();
+        rc.args = "127.0.0.1:" + std::to_string(freeTcpPort());  // nobody listens
+        check(!sub.start(rc, err) && contains(err, "cannot connect"), "no publisher: " + err);
+        rc.args = "*:5600";
+        check(!sub.start(rc, err) && contains(err, "no host"), "*: " + err);
+        return;
+    }
     StreamConfig mc = rc;
     mc.args = "239.10.0.1:" + std::to_string(15830 + os::processId() % 100);
     if (src.startPublishing({mc.args, 1, ""}, err) && sub.start(mc, err)) {
@@ -2162,9 +2230,9 @@ void checkSubscriber() {
     src.stop();
 
     // Errors at open.
-    rc.args = "192.0.2.1:5600";  // TEST-NET-1: not on this computer
+    rc.args = "udp://192.0.2.1:5600";  // TEST-NET-1: not on this computer
     check(!sub.start(rc, err) && contains(err, "not an address of this computer"), "192.0.2.1: " + err);
-    rc.args = "localhost:5600";
+    rc.args = "udp://localhost:5600";
     check(!sub.start(rc, err) && contains(err, "not an IPv4"), "localhost: " + err);
     rc.args = addr;  // nobody publishes now
     const auto t0 = std::chrono::steady_clock::now();
@@ -2179,6 +2247,109 @@ void checkSubscriber() {
     check(listed, "the device list has a ZMQ stream on the default address");
 }
 #endif
+// The built-in format on TCP (issue #157), in every build: one publisher,
+// three subscribers that connect at different times. Each gets the hello,
+// the info message first, then every sample from its start on, in order,
+// and the end message.
+void checkTcpPublisher() {
+    printf("publisher on TCP\n");
+    auto ring = std::make_shared<SampleRing>(1 << 20, 4);
+    PublishSource src;
+    src.fmt = SampleFormat::CI16;
+    src.rate = 1e6;
+    src.fc = 100e6;
+    src.gain = 30;
+    src.driver = "sim";
+    src.description = "zmq_check source";
+    StreamPublisher pub;
+    std::string err;
+    check(pub.start(ring, src, {"127.0.0.1:0", 1, ""}, err), "the publisher listens" + (err.empty() ? "" : ": " + err));
+    const StreamPublisher::Status s0 = pub.status();
+    check(s0.tcp && s0.address.rfind("127.0.0.1:", 0) == 0 && s0.address != "127.0.0.1:0",
+          "its address has the port it took: " + s0.address);
+    TcpEndpoint to;
+    parseTcpEndpoint(s0.address, false, to, err);
+
+    struct Sub {
+        StreamTcpClient c;
+        std::vector<StreamMessage> msgs;
+        std::vector<std::vector<uint8_t>> raw;
+        std::string first;
+        bool end = false, inOrder = true, samplesOk = true;
+        int64_t samples = 0;
+        uint64_t next = 0;
+        bool started = false;
+        void drain(int ms) {
+            std::vector<uint8_t> m;
+            std::string why;
+            while (!end && c.receive(m, ms, why) == 1) {
+                StreamMessage sm;
+                if (!parseStreamMessage(m.data(), m.size(), sm, why)) continue;
+                if (first.empty()) first = sm.h.kind == StreamKind::Info ? "info" : "data";
+                if (sm.h.kind != StreamKind::Data) continue;
+                if (sm.h.flags & kStreamFlagEnd) {
+                    end = true;
+                    break;
+                }
+                if (started && sm.h.index != next) inOrder = false;
+                const auto* p = (const int16_t*)sm.samples;
+                for (uint32_t i = 0; i < sm.h.count; ++i)
+                    if (p[2 * i] != (int16_t)(sm.h.index + i)) samplesOk = false;
+                started = true;
+                next = sm.h.index + sm.h.count;
+                samples += sm.h.count;
+                ms = 0;
+            }
+        }
+    };
+    Sub subs[3];
+    // The samples are their index since the start of the stream (the
+    // publisher starts at the ring's newest sample, here 0).
+    auto push = [&](int64_t from, int64_t n) {
+        std::vector<int16_t> b((size_t)n * 2);
+        for (int64_t i = 0; i < n; ++i) {
+            b[(size_t)(2 * i)] = (int16_t)(from + i);
+            b[(size_t)(2 * i + 1)] = 0;
+        }
+        ring->push((const uint8_t*)b.data(), n);
+    };
+    int64_t at = 0;
+    const int64_t chunk = 20000;
+    for (int k = 0; k < 3; ++k) {
+        check(subs[k].c.connect(to, 2000, err), "subscriber " + std::to_string(k + 1) + " connects");
+        // Wait until the publisher has it, so that it gets all that follows.
+        for (int i = 0; i < 200 && (int)pub.status().subscribers.size() <= k; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        for (int i = 0; i < 10; ++i, at += chunk) {
+            push(at, chunk);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            for (int j = 0; j <= k; ++j) subs[j].drain(0);
+        }
+    }
+    check(pub.status().subscribers.size() == 3, "the publisher lists 3 subscribers");
+    pub.stop();
+    for (auto& sb : subs) sb.drain(500);
+    const StreamPublisher::Status st = pub.status();
+    check(st.samples == at && st.skipped == 0, "it sent all " + std::to_string(at) + " samples");
+    for (int k = 0; k < 3; ++k) {
+        const Sub& sb = subs[k];
+        const std::string n = "subscriber " + std::to_string(k + 1);
+        check(sb.first == "info", n + ": the info message first");
+        check(sb.inOrder && sb.samplesOk && sb.end, n + ": the samples in order, then the end message");
+        check(sb.samples >= at - (int64_t)k * 10 * chunk && sb.started && sb.next == (uint64_t)at,
+              n + ": every sample from its start on (" + std::to_string(sb.samples) + ")");
+    }
+    check(subs[0].samples == at, "the first subscriber has all of them");
+
+    // A port in use, a listen address that is not on this computer.
+    StreamPublisher a, b;
+    check(a.start(ring, src, {"127.0.0.1:0", 1, ""}, err), "a publisher listens");
+    check(!b.start(ring, src, {a.status().address, 1, ""}, err) && err.find("in use") != std::string::npos,
+          "a second one on its port: " + err);
+    a.stop();
+    check(!b.start(ring, src, {"192.0.2.1:5600", 1, ""}, err) && err.find("udp://") != std::string::npos,
+          "an address of another computer tells how to use UDP: " + err);
+}
 }  // namespace
 
 int main() {
@@ -2193,17 +2364,21 @@ int main() {
     checkProtobufWire();
     checkProtobufFormats();
     checkProtoSchema();
+    checkTcpPublisher();
 #ifdef WVT_HAVE_ZMQ
     checkSockets();
     checkPublisher();
-    checkSubscriber();
+    checkSubscriber(false);
+    checkSubscriber(true);
     checkFormatDevice();
     checkFormatPublisher();
 #else
     printf("libzmq: not in this build (WVT_WITH_ZMQ), the socket tests are skipped\n");
     StreamPublisher pub;
     std::string err;
-    check(!pub.start(std::make_shared<SampleRing>(4096, 4), {}, {"127.0.0.1:5600", 1, ""}, err) &&
+    PublishSource ps;
+    ps.rate = 1e6;
+    check(!pub.start(std::make_shared<SampleRing>(4096, 4), ps, {"udp://127.0.0.1:5600", 1, ""}, err) &&
               err.find("without ZMQ") != std::string::npos,
           "the publisher reports that this build has no ZMQ");
 #endif
