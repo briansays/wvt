@@ -171,6 +171,9 @@ void App::drawMenuBar() {
         ImGui::MenuItem("Signal generator", "Ctrl+G", &sgOpen_);
         ImGui::MenuItem("Audio", "Ctrl+D", &auOpen_);
         ImGui::MenuItem("Analysis", "Ctrl+Y", &anOpen_, !liveMode_);
+        ImGui::MenuItem("Suppression", "Ctrl+U", &supOpen_, !liveMode_);
+        ImGui::SetItemTooltip("Find the signals that match RF parameters, highlight them,\n"
+                              "and suppress them in an exported copy of the recording.");
         if (gpuInfo().available) {
             ImGui::Separator();
             bool on = gpuEnabled();

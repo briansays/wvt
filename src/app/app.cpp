@@ -46,6 +46,8 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     dmWorker_ = std::make_unique<Worker<DemodReq, DemodRes>>(computeDemod, wake, "demod");
     ovWorker_ = std::make_unique<Worker<OverviewReq, OverviewRes>>(computeOverview, wake, "overview");
     anWorker_ = std::make_unique<Worker<AnaReq, AnaRes>>(computeAnalysis, wake, "analysis");
+    supScanWorker_ = std::make_unique<Worker<SuppressScanReq, SuppressScanRes>>(suppressScan, wake, "suppress scan");
+    supRenderWorker_ = std::make_unique<Worker<SuppressRenderReq, SuppressRenderRes>>(suppressRender, wake, "suppress render");
     cmap_ = ImPlotColormap_Viridis;
     demod_.chanBw = 50e3;
     status_ = "No file loaded - type a path in the File box and press Enter (or run: wvt <file>)";
@@ -123,6 +125,8 @@ App::~App() {
     dmWorker_.reset();
     ovWorker_.reset();
     anWorker_.reset();
+    supScanWorker_.reset();
+    supRenderWorker_.reset();
     for (AnTex& t : anTex_) win_.destroyTexture(t.id);
     win_.destroyTexture(wfTex_);
     win_.destroyTexture(avatarTex_);
@@ -150,6 +154,7 @@ std::string App::computingText() const {
 // While a device streams, the main loop keeps running at frame rate.
 bool App::busy() const {
     return workersBusy() || (live_ && live_->running()) || sigGenBusy() || exportBusy() || analysisBusy() ||
+           suppressionBusy() ||
            snapCountdown_ > 0;
 }
 
@@ -234,6 +239,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
 
 std::string App::onSourceChanged(bool resetView) {
     clearAnalysis();
+    clearSuppression();
     nSamples_ = file_ ? file_->numSamples(fp_) : 0;
     dur_ = fs_ > 0 ? nSamples_ / fs_ : 0;
     // The rate, format or header moves the samples, so map the segment again.
@@ -570,10 +576,12 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) auOpen_ = !auOpen_;
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E) && !liveMode_ && file_) toggleExport();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) && !liveMode_) anOpen_ = !anOpen_;
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_U) && !liveMode_) supOpen_ = !supOpen_;
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) quit_ = true;
     handleShortcuts();
     ImGui::End();
     drawAnalysisWindow();
+    drawSuppressWindow();
     drawSnapshotWindow();
     drawHelpWindows();
     drawSessionWindow();
@@ -1164,6 +1172,7 @@ void App::drawLeft() {
             ImPlot::PlotImage("##wf", wfTex_, ImPlotPoint(wf_->f0, wf_->t0), ImPlotPoint(wf_->f1, wf_->t1),
                               ImVec2(0, 1), ImVec2(1, 0));
         drawAnnotations();
+        drawSuppressHighlights();
         drawChannelOverlay(true);
         drawAudioOverlay();
         drawFreqMarkers();

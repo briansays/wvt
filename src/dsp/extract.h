@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "dsp/engine.h"
+#include "dsp/suppress.h"
 #include "io/recorder.h"
 
 struct ExtractConfig {
@@ -30,6 +31,11 @@ struct ExtractConfig {
     std::string path;        // output path; a known extension is removed
     bool overwrite = false;  // replace existing output files
     double sourceStart = 0;  // time of the file's sample 0 (s since 1970), 0 = unknown
+    // Issue #161: these boxes are suppressed in the copy (full band only). The
+    // samples that no changed STFT frame covers are copied as bytes; SigMF
+    // output gets an annotation for each box (generator kSuppressGenerator).
+    std::vector<SuppressBox> suppress;
+    SuppressParams suppressParams;
     bool operator==(const ExtractConfig&) const = default;
 };
 
@@ -65,7 +71,8 @@ public:
         std::string error, dataPath, metaPath;
         int64_t samples = 0;
         uint64_t bytes = 0;
-        int64_t clipped = 0;  // ci16 values that were clipped
+        int64_t clipped = 0;  // integer values that were clipped (ci16 band output, or a suppressed copy)
+        int suppressed = 0;   // the boxes in the range (with suppress)
         double seconds = 0;   // time taken
         bool gpu = false;     // the filter ran on the GPU
     };
@@ -92,6 +99,7 @@ private:
     std::atomic<double> progress_{0};
     std::atomic<int64_t> clipped_{0};
     std::atomic<bool> gpu_{false};
+    std::atomic<int> suppressed_{0};
     mutable std::mutex m_;
     std::string error_;
     bool done_ = false, cancelled_ = false;

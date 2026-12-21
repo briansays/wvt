@@ -64,6 +64,9 @@ struct Session {
     // The Analysis window (issue #111): an object that the App writes and
     // reads (App::analysisToJson). Null when the file has none.
     JsonValue analysis;
+    // The Suppression window's state (issue #161), as App::suppressionToJson
+    // writes it. Null when the file has none.
+    JsonValue suppress;
 };
 
 // "rec.sigmf-meta" -> "rec.wvtsession.json", beside the recording.
