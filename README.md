@@ -1,7 +1,7 @@
 
-<center><img width=150 height=150 src="assets/wvt-icon.png"></center>
+<div align="center"><img width=150 height=150 src="assets/wvt-icon.png">
 
-# <center>wvt — IQ waveform visualization tool</center>
+# wvt — IQ waveform visualization tool</div>
 
 A desktop tool to examine raw IQ recordings from software-defined radios, for Linux (X11), macOS and Windows.
 
