@@ -47,6 +47,10 @@ ExtractConfig App::exportConfig() const {
     c.blue = exBlue_;
     c.path = exPathAuto_ ? "" : exPath_;
     c.sourceStart = fileStart_;
+    if (exSuppress_ && supSuppress_ && !supBoxes_.empty()) {  // issue #161
+        c.suppress = supBoxes_;
+        c.suppressParams = supParams_;
+    }
     return c;
 }
 
@@ -122,7 +126,8 @@ void App::pollExport() {
     } else {
         exMsg_ = "Wrote " + baseName(exSt_.dataPath) + " (" + fmtSI((double)exSt_.bytes, "B", 4) + ", " +
                  fmtSI(exSt_.seconds, "s", 3) + (exSt_.gpu ? ", filter on the GPU" : "") + ")";
-        if (exSt_.clipped > 0) exMsg_ += "; " + std::to_string(exSt_.clipped) + " ci16 values clipped";
+        if (exSt_.suppressed > 0) exMsg_ += "; " + std::to_string(exSt_.suppressed) + " signals suppressed";
+        if (exSt_.clipped > 0) exMsg_ += "; " + std::to_string(exSt_.clipped) + " values clipped";
         exMsgErr_ = exSt_.clipped > 0;
         status_ = exMsg_;
     }
@@ -217,6 +222,25 @@ void App::drawExportWindow() {
             }
         }
 
+        // --- suppression (issue #161) ---
+        if (supSuppress_ && !supBoxes_.empty()) {
+            row("Suppress", "The signals that the Suppression window matched (Tools > Suppression)");
+            char lab[96];
+            snprintf(lab, sizeof lab, "the %zu matched signals", supBoxes_.size());
+            ImGui::Checkbox(lab, &exSuppress_);
+            if (exSuppress_ && supScan_) {
+                const double a = (double)supScan_->req.s0 / fs_, b = (double)supScan_->req.s1 / fs_;
+                if (std::min(exT0_, exT1_) < a - 1e-9 || std::max(exT0_, exT1_) > b + 1e-9) {
+                    row("");
+                    ImGui::PushStyleColor(ImGuiCol_Text, kColErr);
+                    ImGui::TextWrapped("Only %s to %s was scanned: signals outside it stay. Scan the whole segment to "
+                                       "suppress them all.",
+                                       fmtSI(a, "s", 6).c_str(), fmtSI(b, "s", 6).c_str());
+                    ImGui::PopStyleColor();
+                }
+            }
+        }
+
         // --- output ---
         row("Format");
         if (exFullBand_) {
@@ -239,8 +263,9 @@ void App::drawExportWindow() {
             exPlanAt_ = nowSec();
             exPlan_ = planExtract(c);
             if (exPathAuto_ && exPlan_.rate > 0) {
-                snprintf(exPath_, sizeof exPath_, "%s",
-                         defaultExtractPath(file_->path(), std::min(exT0_, exT1_), exPlan_.center, exPlan_.rate).c_str());
+                snprintf(exPath_, sizeof exPath_, "%s%s",
+                         defaultExtractPath(file_->path(), std::min(exT0_, exT1_), exPlan_.center, exPlan_.rate).c_str(),
+                         c.suppress.empty() ? "" : "_suppressed");
                 c.path = exPath_;
                 exPlan_ = planExtract(c);
             }
@@ -284,7 +309,13 @@ void App::drawExportWindow() {
     } else {
         ImGui::TextDisabled("%s at %s, %s, %s samples, %s", fmtSI(p.rate, "S/s", 6).c_str(), fmtSI(p.center, "Hz", 9).c_str(),
                             formatName(p.fmt), fmtSI((double)p.samples, "", 6).c_str(), fmtSI(p.bytes, "B", 4).c_str());
-        if (exFullBand_) ImGui::TextDisabled("Copy of the samples, unchanged");
+        const ExtractConfig& pc = exPlanCfg_;
+        if (exFullBand_ && !pc.suppress.empty())
+            ImGui::TextDisabled("Copy of the samples, %zu signals suppressed (%s)", pc.suppress.size(),
+                                pc.suppressParams.attenuationDb >= kSuppressFullDb
+                                    ? "removed"
+                                    : (std::to_string((int)std::lround(pc.suppressParams.attenuationDb)) + " dB").c_str());
+        else if (exFullBand_) ImGui::TextDisabled("Copy of the samples, unchanged");
         else
             ImGui::TextDisabled("Mixed by %s, %d taps, decimation %d%s", fmtSI(-p.offset, "Hz", 6).c_str(), p.taps, p.decim,
                                 gpuChannelUsable() ? " (GPU)" : "");

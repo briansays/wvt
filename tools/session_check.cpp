@@ -85,6 +85,8 @@ Session sample(const std::string& file) {
     std::string err;
     parseJson(R"({"open": true, "tab": "pulses", "pulses": {"threshold_db": 9.5, "auto": false}, "x": [1, null, "a\"b"]})",
               s.analysis, err);
+    parseJson(R"({"open": true, "scope": "segment", "settings": {"rules": {"bw_hz": {"lo": 1000, "hi": 5000}}, "attenuation_db": "full"}})",
+              s.suppress, err);
     return s;
 }
 
@@ -107,7 +109,7 @@ bool same(const Session& a, const Session& b) {
     for (size_t k = 0; ok && k < a.bookmarks.size(); ++k)
         ok = a.bookmarks[k].name == b.bookmarks[k].name && a.bookmarks[k].t0 == b.bookmarks[k].t0 &&
              a.bookmarks[k].t1 == b.bookmarks[k].t1;
-    return ok && jsonWrite(a.analysis) == jsonWrite(b.analysis);
+    return ok && jsonWrite(a.analysis) == jsonWrite(b.analysis) && jsonWrite(a.suppress) == jsonWrite(b.suppress);
 }
 }  // namespace
 
@@ -140,6 +142,8 @@ int main() {
     check(jsonWrite(r.analysis) ==
               R"({"open": true, "tab": "pulses", "pulses": {"threshold_db": 9.5, "auto": false}, "x": [1, null, "a\"b"]})",
           "jsonWrite keeps the members in order");
+    check(r.suppress.type == JsonValue::Type::Object && r.suppress.string("scope") == "segment",
+          "the suppression object is read back: " + jsonWrite(r.suppress));
     check(sessionRecording(r) == rec, "the recording: " + sessionRecording(r));
     // The stream is closed after the read: Windows cannot replace a file
     // (or rename its folder) while a handle to it is open (below).

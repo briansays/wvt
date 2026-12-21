@@ -228,6 +228,8 @@ add_executable(wvt
   src/app/app_audio.cpp
   src/common/log.cpp
   src/dsp/extract.cpp
+  src/dsp/suppress.cpp
+  src/dsp/suppress_scan.cpp
   src/app/app_export.cpp
   src/app/app_menu.cpp
   src/app/app_snapshot.cpp
@@ -242,6 +244,7 @@ add_executable(wvt
   src/dsp/live_detect.cpp
   src/io/sigmf_annotate.cpp
   src/app/app_analysis.cpp
+  src/app/app_suppress.cpp
   src/app/file_dialog.cpp
   ${FONT_CPP}
   ${AVATAR_CPP} ${ICON_CPP})
@@ -1156,7 +1159,7 @@ target_link_libraries(segment_check PRIVATE wvt_gpu imgui_implot Threads::Thread
 target_compile_options(segment_check PRIVATE ${WVT_WARNINGS})
 
 # Region export self-test (copies, band filter, metadata, checks, cancel)
-add_executable(extract_check tools/extract_check.cpp src/dsp/extract.cpp src/io/recorder.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
+add_executable(extract_check tools/extract_check.cpp src/dsp/extract.cpp src/dsp/suppress.cpp src/io/sigmf_annotate.cpp src/io/recorder.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(extract_check PRIVATE src)
 target_link_libraries(extract_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
@@ -1213,6 +1216,15 @@ add_executable(analysis_check tools/analysis_check.cpp src/dsp/analysis.cpp src/
 target_include_directories(analysis_check PRIVATE src)
 target_link_libraries(analysis_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
 target_compile_options(analysis_check PRIVATE ${WVT_WARNINGS})
+
+# Suppression self-test (issue #161): rules, the gain mask, the STFT suppressor, the scan and the export
+add_executable(suppress_check tools/suppress_check.cpp src/dsp/suppress.cpp src/dsp/suppress_scan.cpp src/dsp/extract.cpp
+  src/dsp/analysis.cpp src/dsp/analysis_json.cpp src/dsp/detect.cpp src/dsp/engine.cpp src/dsp/dsp.cpp
+  src/io/iq_file.cpp src/io/bluefile.cpp src/io/sigmf_annotate.cpp src/siggen/siggen.cpp src/io/recorder.cpp src/common/json.cpp
+  src/common/ui_util.cpp src/common/log.cpp)
+target_include_directories(suppress_check PRIVATE src)
+target_link_libraries(suppress_check PRIVATE wvt_gpu imgui_implot Threads::Threads)
+target_compile_options(suppress_check PRIVATE ${WVT_WARNINGS})
 
 # Configuration file self-test (issue #88)
 add_executable(config_check tools/config_check.cpp src/app/config.cpp src/common/paths.cpp src/net/zmq_wire.cpp src/net/stream_tcp.cpp)
@@ -1298,7 +1310,8 @@ target_compile_options(stream_check PRIVATE ${WVT_WARNINGS})
 # ---------------------------------------------------------------------------
 enable_testing()
 set(WVT_CHECKS siggen_check audio_check log_check segment_check gpu_check extract_check snapshot_check device_check
-  session_check measure_check config_check skiq_check zmq_check stream_check analysis_check live_check os_check blue_check)
+  session_check measure_check config_check skiq_check zmq_check stream_check analysis_check live_check os_check blue_check
+  suppress_check)
 if(NOT WIN32 AND NOT WVT_COCOA)
   list(APPEND WVT_CHECKS clipboard_check)
 endif()
@@ -1323,6 +1336,9 @@ add_test(NAME headless_run COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DI
 # BLUE files through the command line (issue #133)
 add_test(NAME blue_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/blue_cli
   -P ${CMAKE_SOURCE_DIR}/tools/blue_cli.cmake)
+# --suppress (issue #161): an export with the signals that the rules match suppressed.
+add_test(NAME suppress_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DIQGEN=$<TARGET_FILE:iqgen>
+  -DDIR=${CMAKE_BINARY_DIR}/suppress_cli -P ${CMAKE_SOURCE_DIR}/tools/suppress_cli.cmake)
 # --record-on-signal with the simulated receiver (issue #121)
 add_test(NAME live_run COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DDIR=${CMAKE_BINARY_DIR}/live_run
   -P ${CMAKE_SOURCE_DIR}/tools/live_run.cmake)
@@ -1396,7 +1412,7 @@ endif()
 
 # Every program of this project links the operating system layer.
 foreach(_t wvt iqgen siggen_check audio_check log_check segment_check extract_check gpu_check clipboard_check
-    session_check measure_check analysis_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check stream_check
+    session_check measure_check analysis_check suppress_check live_check config_check snapshot_check device_check bb_check skiq_check zmq_check stream_check
     os_check fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format fuzz_stream_tcp)
   if(TARGET ${_t})
     target_link_libraries(${_t} PRIVATE wvt_os)

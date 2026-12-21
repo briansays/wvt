@@ -21,6 +21,8 @@ wvt has these other functions:
 - **Region export:** wvt writes a time range, and as an option a frequency band, to a new file.
 - **Signal analysis:** wvt measures a part of a recording, finds the signals in it, finds and
   measures pulses, finds the symbol rate, and demodulates OOK, FSK, BPSK and QPSK to bits.
+- **Signal suppression:** wvt finds the signals that match RF parameters, highlights them, and
+  attenuates or removes them in an exported copy of the recording.
 - **GPU processing:** wvt can do the signal processing on an NVIDIA GPU (CUDA) or an Apple GPU
   (Metal).
 
@@ -1383,6 +1385,7 @@ Point markers are not available in live mode.
 | Audio window | `Ctrl+D` |
 | Export window | `Ctrl+E` |
 | Analysis window | `Ctrl+Y` |
+| Suppression window | `Ctrl+U` |
 | Stop wvt | `Ctrl+Q` |
 
 #### Copy and paste
@@ -2160,6 +2163,308 @@ The JSON result has the same values as the text, for scripts and for tests that 
 - A value that is not known is `null`, for example the `pri_s` of the first pulse.
 - When the analysis fails, the file has `error` in place of `rate_sps` and the members after it, and
   wvt stops with an error status.
+
+### Signal suppression
+
+The **Suppression** window finds the signals in a part of a recording, selects the signals that
+match the parameters you set, and shows them on the waterfall. It can also suppress them: it
+attenuates or removes them, and leaves the data around them as it was. A before and after view
+shows the result, and **Export...** writes a copy of the recording with the signals suppressed.
+The window works in File mode only.
+
+#### Open the Suppression window
+
+Select **Tools → Suppression**, or press `Ctrl+U`. To open it from the command line with saved
+settings, use `--suppress FILE.json`. Refer to
+[Suppression on the command line](#suppression-on-the-command-line).
+
+#### Select the scope
+
+**Scope** sets where wvt looks for signals:
+
+| Scope | Samples |
+|---|---|
+| **View** | The time range of the view, full band |
+| **Channel in the view** | The time range of the view, in the band of the channel filter only. The filter must be on |
+| **Time markers** | Between the time markers (T1 and T2), full band |
+| **Whole segment** | The whole loaded segment, full band |
+
+The line next to **Scope** shows the time range and the band. wvt scans the scope again when it
+changes, for example when you pan or zoom. **Detection settings** has the settings of the scan.
+They are the same as on the **Detection** tab of the Analysis window (refer to
+[Signal detection](#signal-detection)). The scan always uses the file's full rate.
+
+#### Set the rules
+
+Each rule is a range of one parameter of a signal. Turn on a rule with its check box, then type
+the lowest and the highest value. A signal matches when each rule that is on holds for it. With
+no rule on, every signal that wvt finds matches.
+
+| Rule | Parameter of the signal |
+|---|---|
+| **Center frequency** | The mean frequency, weighted by the power (absolute Hz) |
+| **Bandwidth** | The width of its box |
+| **Duration** | The length of its box |
+| **Power** | The mean power, in dBFS |
+| **SNR** | The mean power of its cells over the noise floor |
+| **Start time** | The time at which it starts (file time) |
+| **Spectral kurtosis** | How the power of its cells varies from FFT to FFT (no unit). Refer to the list under this table |
+
+The spectral kurtosis (SK) tells signals apart by how their envelope varies, where power and
+bandwidth do not. In each cell of the signal, over the M FFTs of the cell's row, wvt computes
+V = (M + 1) / (M − 1) × (M S2 / S1² − 1), where S1 is the sum of |X|² and S2 the sum of |X|⁴. The
+signal's value is the mean of V over its cells, weighted by their power. The **SK** column of the
+list shows it.
+
+- About 0: a constant envelope, for example a carrier, FM, a chirp or FSK.
+- About 1: a signal like noise, for example OFDM or spread spectrum.
+- Over 1: pulses, or a signal that goes on and off within a row, for example radar.
+
+The self-check finds 0.00 for a tone, 0.99 for noise 20 kHz wide and 3.2 for pulses of 1 ms
+every 8 ms. With rows of one FFT (a short scope or a small **Time resolution**) there is no value,
+and a signal does not match a rule on it.
+
+To set the rules from one signal, right-click it in the list or on a picture, or select it and
+click **Rules from the selected signal...**. The **Rules from a signal** window opens:
+
+- **+/- %** sets the range of the center frequency, the bandwidth, the duration and the start
+  time: the signal's value plus and minus this percentage of it. The default is 5 %. For example,
+  5 % of a 100 MHz center is 100 MHz +/- 5 MHz.
+- **+/- dB** sets the range of the power and the SNR. These values are in dB, where a percentage
+  has no meaning. The default is 3 dB.
+- The last **+/-** sets the range of the spectral kurtosis, which has no unit. The default is
+  0.3.
+- A check box selects each rule to set. Next to it, wvt shows the range that it will get. The
+  rules that are not checked stay as they are.
+- **Set the rules** sets them. The window keeps the percentage and the check boxes for the next
+  time, also in a file session.
+
+**Clear the rules** turns off all the rules.
+
+#### Search, highlight and suppress
+
+- **Search and highlight** finds and shows the matches, and changes nothing.
+- **Suppress** attenuates the matches. The **After** picture shows the result, and **Export...**
+  writes it.
+
+| Control | Function |
+|---|---|
+| Method | **Adaptive** (the default), **Fixed** or **Cancel**. Refer to the list under this table |
+| Attenuation (dB) | Fixed: how much wvt attenuates each match. Adaptive: the most that it attenuates a cell. From 0 to 100 dB. Ctrl+click the slider to type a value |
+| **Remove** | Remove each match entirely |
+| **Noise fill** | Fixed only: put noise at the local noise floor in place of what wvt takes away. Without it, a removed signal leaves a hole below the noise floor. Adaptive always does this |
+| **Signal shape** | On (the default): suppress only the cells of each match that the scan found over the threshold, grown by one cell and the margin, with the ramp around them. Off: suppress the whole box of each match |
+| **Interpolate** | For impulses. A match at least half the band wide and at most 16384 samples long (with the margin) is cut out in the whole band, and wvt predicts its samples from the samples on each side. Carriers go on through it. Refer to the list under this table |
+| **Margin** | Time (first box) and frequency (second box) added on each side of each box (or of the shape), at the full attenuation |
+| **Ramp** | The taper outside the box, from the attenuation back to no change. Longer and wider ramps change the data next to a box more gently. Empty: one STFT window in time and two bins in frequency |
+| **STFT** | The FFT size of the suppression. A larger size cuts narrower in frequency, a smaller size cuts shorter in time. **Auto** (the default) picks a size for each box (see below). The tooltip shows the bin width |
+
+The three methods:
+
+- **Fixed** multiplies every cell of a match by the attenuation. The noise in the box goes down
+  with the signal.
+- **Adaptive** looks at the power of each cell. A cell above twice the local noise floor gets a
+  Wiener-type gain that takes it down to the noise floor, but not further than the attenuation.
+  Then wvt adds noise so that the cell has the power of the noise floor. A strong signal goes,
+  the noise in the box stays, and a cell of noise is not changed. Use **Remove** with it to take
+  strong signals down all the way to the noise.
+- **Cancel** is for carriers and chirps. It fits a tone or a chirp to each match and subtracts it
+  from the samples, then runs **Adaptive** on what is left. Adaptive replaces the noise under
+  a signal with noise of the same power. Cancel keeps that noise: in the self-check, the samples
+  after a carrier that drifts by ±3 kHz differ from the noise alone by about 14 dB less than the
+  noise, against 2 dB less with Adaptive. Cancel does not help with a modulated signal (data, speech),
+  and the quick **After** picture shows Adaptive; **True render** shows the cancellation.
+
+**Interpolate** works with each method, for the matches that it applies to: wide and short, for
+example a spark, a lightning impulse or a radar pulse over the whole band. The other matches
+get the method. The method attenuates a cell. Interpolate replaces all the samples of the match
+in time, and keeps the signals that go on through it. In the self-check, a tone through a burst
+of noise 2 ms long over the whole band differs by −37 dB from the recording without the burst,
+and the power of the gap is within 0.1 dB of it. Adaptive leaves +12 dB of the burst there. The
+quick **After** picture shows the method; **True render** shows the interpolation.
+
+The line under the controls shows the counts:
+
+- **Detected**: the signals that wvt found in the scope.
+- **Matched**: the signals that the rules select.
+- **Suppressed**: the matches that the **After** picture and the export attenuate. In **Search and
+  highlight** mode it is 0.
+
+When **True render** is on and the render is done, a second line shows the result in numbers.
+wvt compares the spectrograms before and after, cell by cell:
+
+- **In the boxes**: the power of the cells inside the boxes, after over before, and their mean
+  power over the noise floor. 0 dB over the noise means down to the noise.
+- **Outside**: the power of the cells that no box, ramp or window reaches, after over before, and
+  the largest change of one cell. 0 dB means unchanged. A cell near a strong signal can change a
+  little, because the side lobes of the signal go away with it.
+
+**Highlight on the waterfall** puts a box on each match on the main waterfall, labelled `suppress`
+(or `match` in **Search and highlight** mode). **Add as bookmarks** adds a bookmark for the time
+of each match.
+
+#### Before and after
+
+The table lists the signals in time order. The rows of the matches are tinted. Click a row to
+show the signal in the file viewer. Because the view then changes, the window keeps the list
+until you click **Update**.
+
+The pictures show the spectrogram of the scope. **Show** selects both pictures side by side, the
+**Before** picture or the **After** picture. The two pictures pan and zoom together. Each match
+has a box; **Show the other signals** also shows the signals that do not match, as thin boxes.
+Click a box to select its signal.
+
+The **After** picture comes in two steps:
+
+1. At once, an estimate: wvt applies the gain mask to each pixel of the **Before** picture. It
+   follows each change of the rules and the controls without delay.
+2. When **True render** is on, wvt then makes the picture again from the suppressed samples, as
+   the export writes them. The label in the corner changes from `estimate` to `rendered`. On a
+   long scope, turn off **True render** while you tune, then turn it on again to confirm.
+
+#### Export the suppressed data
+
+**Export...** opens the **Export region** window (refer to [Export a region](#export-a-region))
+with the time range of the scope, full band. The **Suppress** row there has a check box for the
+matched signals. Choose the file name and the file type, then click **Export**.
+
+- The copy has the format, the rate and the center frequency of the source.
+- wvt copies the blocks that no match comes near as bytes, unchanged.
+- The default name ends in `_suppressed`.
+- A SigMF copy has a `wvt:extract` `suppress` object with the settings, and an annotation for
+  each suppressed signal (`core:label` `suppressed`, `core:generator` `wvt suppress`), in the
+  sample numbers of the new file.
+- The export suppresses only the signals found in the scope. If you make the range of the export
+  longer than the scope, the window says so. To export a whole file, select **Whole segment**.
+- A suppression with a band (not **Full band**) is not possible.
+- The noise fill can make an integer format clip a value. wvt counts these values.
+
+To export the view or a region, select **View** or **Time markers** as the scope. To export the
+whole file, select **Whole segment**.
+
+#### Suppression on the command line
+
+| Option | Function |
+|---|---|
+| `--suppress FILE.json` | With `--extract-out`: find the signals in the `--extract` range, and suppress the signals that the rules in `FILE.json` match in the copy. Without it: open the Suppression window with these settings |
+
+`--suppress` uses the full band: do not use `--extract-band` with it. The settings file has this
+layout. Every key is optional; a rule that is not in `rules` is off:
+
+```json
+{
+  "detect": {"nfft": 1024, "window": "Blackman-Harris", "threshold_db": 10, "min_duration_s": 0},
+  "rules": {
+    "freq_hz": {"lo": 99.9e6, "hi": 100.1e6},
+    "bw_hz": {"lo": 0, "hi": 25e3},
+    "duration_s": {"lo": 0.001, "hi": 0.01},
+    "power_dbfs": {"lo": -60, "hi": 0},
+    "snr_db": {"lo": 10, "hi": 100},
+    "start_s": {"lo": 0, "hi": 30},
+    "sk": {"lo": 0.7, "hi": 1.3}
+  },
+  "attenuation_db": 40,
+  "margin_s": 0, "margin_hz": 0, "ramp_s": 0, "ramp_hz": 0,
+  "noise_fill": false,
+  "nfft": "auto",
+  "method": "adaptive",
+  "shaped": true,
+  "interpolate": false
+}
+```
+
+`attenuation_db` can also be `"full"` (remove). `nfft` is `"auto"` or a power of two from 64
+to 65536. `method` is `"fixed"`, `"adaptive"` or `"cancel"`. The `detect` keys are those of the
+**Detection** tab in a session file. wvt refuses a file with an unknown rule or a value out of
+range, and writes nothing.
+
+```sh
+wvt cap.sigmf-meta --extract 0:60 --extract-out clean --suppress rules.json
+```
+
+wvt logs the number of signals found, the number that match and the number suppressed.
+
+#### How the suppression works
+
+wvt suppresses with a short-time Fourier transform (STFT):
+
+1. It cuts the samples into frames of N samples (the **STFT** size) with a periodic Hann window,
+   at a hop of N / 4.
+2. In each frame that a box reaches, it multiplies each bin by a gain: 1 outside every box and its
+   ramp, the attenuation inside a box, and a raised-cosine taper on the ramp. Where boxes overlap,
+   the lowest gain wins. With **Adaptive**, the gain inside a box is min(1, 2 N / P), no lower
+   than the attenuation. N is the noise in a bin of the frame, and P is the power of the bin
+   averaged over 5 bins (fewer random "musical" gains). Then wvt adds noise with the power
+   min(P, N) less what is left.
+3. It adds the change back to the samples with the same window. At a hop of N / 4, the squares of
+   the Hann windows add up to 1.5 at every sample, so a frame with a gain of 1 gives its samples
+   back.
+
+With **Cancel**, wvt first fits a model to each box, in blocks of L samples (the box's
+**Auto** STFT size, at least 256) at a hop of L / 2:
+
+1. In each block, the peak of a Hann-windowed FFT (zero-padded 4 times) in the box's band. A
+   block whose peak is less than 12 dB over the noise floor of the block has no tone, and wvt
+   leaves it alone.
+2. The frequency to a small part of a bin, from the peak of the block's DTFT.
+3. The chirp rate, from the frequencies of the blocks before and after, then the frequency
+   again and the complex amplitude (least squares, weighted by the window).
+
+Each block's model is a e^(i 2π (f u + k u² / 2)), times the block's Hann window. At a hop of
+L / 2 the windows add up to 1, so the models join without steps. A carrier that drifts is a
+chain of short chirps. wvt subtracts the models from the samples, then runs the STFT gain
+(Adaptive) on the result. The models end half a block outside the box. What is left of a strong
+tone is about the noise that the fit sees: about 1.5 σ² / L, where σ² is the noise power in a
+sample. A longer box gets longer blocks and a smaller error.
+
+With **Interpolate**, wvt cuts the samples [g0, g1) of each wide, short match (its box with the
+margin) out of the file's samples:
+
+1. It fits an AR model of order 32 (Burg's method) to the C samples before the gap, and another
+   to the C samples after it (in reverse). C is twice the gap, from 512 to 65536 samples.
+2. It predicts the gap forward from the first model and backward from the second, and
+   cross-fades the two predictions with a raised cosine.
+3. It adds noise through each model, with the power of its prediction error, so that the gap is
+   not quieter than its sides. The noise is the same each time that wvt reads the gap.
+
+A carrier or another narrow signal is a pole of the model, and goes on through the gap. Gaps of
+some ms are interpolated well; past that, the prediction of a signal that changes gets worse.
+The samples outside the gaps are the file's own. A gap is cut out before the STFT passes run.
+
+With the STFT size **Auto**, each box gets its own size: the power of two nearest to
+rate × √(duration / bandwidth), from 64 to 65536. At that size, one window is as long, in
+proportion, as the box, and one bin is as wide, in proportion, as the box. A short wide burst gets
+a short window and a long narrow carrier a long one. wvt runs one STFT pass for each size, from
+the smallest, and each pass reads the output of the one before. A box with its own size does not
+widen the cut of its neighbors: the self-check removes a burst next to a tone with a box of its
+own, and the band next to the tone changes by less than 0.5 dB.
+
+wvt adds only the change, so the samples that no changed frame covers are the file's own values.
+For the noise fill, wvt estimates the noise in each frame from the 20th percentile of its bins,
+and adds random noise with the power that each bin lost. The noise is the same each time that wvt
+reads the frame.
+
+With **Signal shape**, the gain mask of a match is not its box but its own cells. The scan keeps
+the cells of each signal that are over the threshold. wvt grows them by one cell (for the edges
+of the signal that are under the threshold) and by the margin, then tapers them to 0 over the
+ramp. The suppression reads the mask between the cell centers (bilinear). For a chirp, a
+frequency hopper or a carrier that drifts, the rest of the box keeps its data. The self-check
+removes a chirp of 0.3 s and 100 kHz: with its box, all the noise in the band goes; with its
+shape, the change is about 9 dB under the noise.
+
+Limits:
+
+- A box (or a shape) is to the time of one row and the width of one bin of the scan. Use **Margin** to cover
+  the edges of a signal that are under the threshold.
+- Where a match and another signal overlap in time and in frequency, the suppression also
+  attenuates the other signal in the overlap. The **After** picture shows this.
+- The time resolution of the suppression is about one STFT window, and its frequency resolution
+  is about two bins, of the box's own STFT size.
+
+The self-check `build/suppress_check` measures the attenuation in a box, checks that a tone next
+to it and the noise in another band do not change, that the samples away from the box are
+unchanged bit for bit, the noise fill level, the scan and the pictures, the settings file and the
+export.
 
 ### Plot snapshots
 
@@ -3876,6 +4181,7 @@ The chapter of each function has the full table of its options:
 | Configuration file | `--config`, `--write-config`, `--show-config` and related options | [Configuration file options](#configuration-file-options) |
 | File sessions | `--session-out F` | [Save a session](#save-a-session) |
 | Signal analysis | `--analyze`, `--analyze-out`, `--analyze-format`, `--analyze-opt`, `--analyze-annotate` | [Analysis on the command line](#analysis-on-the-command-line) |
+| Signal suppression | `--suppress` | [Suppression on the command line](#suppression-on-the-command-line) |
 
 #### Environment variables
 
@@ -4328,6 +4634,7 @@ A session file keeps these items:
 | The channel | On or off, the offset, the bandwidth, the taps, the decimation, and the AM, FM and PM settings and the squelch |
 | Markers and bookmarks | The time and frequency markers, the point markers (P1 and P2), and all the bookmarks |
 | The Analysis window | Open or closed, the open tab, the region, the channel filter switch, **Max samples**, and the settings of each tab. Not the results: wvt calculates them again |
+| The Suppression window | Open or closed, the scope, the mode, the switches, the detection settings, the rules and the suppression settings. Not the scan: wvt makes it again |
 
 A session does not keep the live mode, the signal generator, the audio window or the export
 window.
@@ -4384,7 +4691,8 @@ session file. `...` shows where members are not shown:
   "markers": {...},
   "points": {"shown": true, "p1": {"plot": "am", "t_s": 10.12}, "p2": {"plot": "waterfall", "t_s": 10.15, "f_hz": 100300000}},
   "bookmarks": [{"name": "burst", "t0_s": 10.1, "t1_s": 10.2}],
-  "analysis": {"open": true, "tab": "pulses", "region": "view", ...}
+  "analysis": {"open": true, "tab": "pulses", "region": "view", ...},
+  "suppress": {"open": true, "scope": "view", "suppress": true, "settings": {"rules": {...}, "attenuation_db": 40, ...}}
 }
 ```
 

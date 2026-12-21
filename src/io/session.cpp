@@ -109,6 +109,7 @@ std::string sessionToJson(const Session& s) {
              n(s.bookmarks[i].t0) + ", \"t1_s\": " + n(s.bookmarks[i].t1) + "}";
     j += s.bookmarks.empty() ? "]" : "\n  ]";
     if (s.analysis.type == JsonValue::Type::Object) j += ",\n  \"analysis\": " + jsonWrite(s.analysis);
+    if (s.suppress.type == JsonValue::Type::Object) j += ",\n  \"suppress\": " + jsonWrite(s.suppress);
     j += "\n}\n";
     return j;
 }
@@ -235,6 +236,7 @@ bool sessionFromJson(const std::string& text, const std::string& sessionPath, Se
     if (const JsonValue* bm = v.get("bookmarks"); bm && bm->type == JsonValue::Type::Array)
         for (const JsonValue& x : bm->arr) o.bookmarks.push_back({x.string("name"), x.number("t0_s"), x.number("t1_s")});
     if (const JsonValue* a = v.get("analysis"); a && a->type == JsonValue::Type::Object) o.analysis = *a;
+    if (const JsonValue* a = v.get("suppress"); a && a->type == JsonValue::Type::Object) o.suppress = *a;
     s = std::move(o);
     return true;
 }

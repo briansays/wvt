@@ -9,8 +9,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <map>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -460,9 +462,31 @@ static int runAnalyze(const std::string& path, const CliOverrides& ov, double se
     return 0;
 }
 
+// --suppress FILE.json (issue #161): the detection, rules and suppression
+// settings of a JSON file (suppressToJson's layout).
+static bool loadSuppression(const std::string& path, DetectParams& d, SuppressRules& r, SuppressParams& p, std::string& err) {
+    std::ifstream in(expandHome(path), std::ios::binary);
+    if (!in) {
+        err = "cannot read " + path;
+        return false;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    JsonValue v;
+    if (!parseJson(ss.str(), v, err)) {
+        err = path + ": " + err;
+        return false;
+    }
+    if (!suppressFromJson(v, d, r, p, err)) {
+        err = path + ": " + err;
+        return false;
+    }
+    return true;
+}
+
 static int runExtract(const std::string& path, const CliOverrides& ov, double seg0, double seg1, bool haveRange, double t0,
                       double t1, bool haveBand, double fLo, double fHi, bool ci16, FileContainer container, const BlueOptions& blue, bool overwrite,
-                      const std::string& out) {
+                      const std::string& out, const std::string& suppressPath) {
     FileMetaGuess g = guessMeta(path);
     std::string err;
     if (!ov.haveFmt && !metaReadable(g, err)) {
@@ -506,6 +530,45 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
     c.overwrite = overwrite;
     c.sourceStart = g.startTime;
     c.path = out;
+    if (!suppressPath.empty()) {
+        // Find the signals in the range, and suppress those that the rules match.
+        DetectParams det;
+        SuppressRules rules;
+        SuppressParams sp;
+        if (!loadSuppression(suppressPath, det, rules, sp, err)) {
+            LOG_ERROR("suppress", "%s", err.c_str());
+            return 2;
+        }
+        if (haveBand) {
+            LOG_ERROR("suppress", "--suppress exports the full band; leave out --extract-band");
+            return 2;
+        }
+        const ExtractPlan plan = planExtract(c);
+        if (!plan.err.empty()) {
+            LOG_ERROR("extract", "%s", plan.err.c_str());
+            return 2;
+        }
+        SuppressScanReq q;
+        q.src = src;
+        q.s0 = c.s0;
+        q.s1 = c.s1;
+        q.detect = det;
+        os::catchInterrupt(g_interrupted, false);
+        const auto res = suppressScan(q, [] { return g_interrupted != 0; });
+        if (!res) {
+            LOG_ERROR("suppress", "cancelled");
+            return 1;
+        }
+        if (!res->err.empty()) {
+            LOG_ERROR("suppress", "%s", res->err.c_str());
+            return 2;
+        }
+        c.suppress = suppressBoxes(res->detect.sig, rules, res->shapes);
+        c.suppressParams = sp;
+        logStatus("suppress", "%zu signals found%s, %zu match the rules (%.0f ms)", res->detect.sig.size(),
+                  res->detect.truncated ? " (the first only)" : "", c.suppress.size(), res->seconds * 1e3);
+        if (c.suppress.empty()) LOG_WARN("suppress", "no signal matches: the copy is unchanged");
+    }
     ExtractJob job;
     if (!job.start(c, err)) {
         LOG_ERROR("extract", "%s", err.c_str());
@@ -530,6 +593,9 @@ static int runExtract(const std::string& path, const CliOverrides& ov, double se
     }
     logStatus("extract", "wrote %s (%lld samples, %s)", st.dataPath.c_str(), (long long)st.samples,
               fmtSI((double)st.bytes, "B", 4).c_str());
+    if (!c.suppress.empty())
+        logStatus("suppress", "%d signals suppressed%s", st.suppressed,
+                  st.clipped > 0 ? (", " + std::to_string(st.clipped) + " values clipped").c_str() : "");
     return 0;
 }
 
@@ -644,7 +710,7 @@ int main(int argc, char** argv) {
     AnaKind analyzeKind = AnaKind::Measure;
     bool software = false, headless = false, showHelp = false;
     bool haveChan = false, haveView = false, haveSeg = false;
-    std::string extractOut;
+    std::string extractOut, suppressPath;
     bool haveExtract = false, haveExtractBand = false, extractCi16 = false, extractOverwrite = false, openExportWin = false;
     double extract0 = 0, extract1 = 0, extractLo = 0, extractHi = 0;
     double chanOff = 0, chanBw = 0, view0 = 0, view1 = 0, seg0 = -1, seg1 = -1;
@@ -1331,6 +1397,10 @@ int main(int argc, char** argv) {
         return true;
     });
     cli.add(nullptr, "--extract-overwrite", nullptr, "replace existing output files", flag(extractOverwrite));
+    cli.add(nullptr, "--suppress", "FILE.json",
+            "suppress the signals that the rules in FILE.json match (issue #161):\nwith --extract-out, in the exported "
+            "copy (full band); else\nopen the Suppression window (Ctrl+U) with these settings",
+            text(suppressPath));
     cli.add(nullptr, "--export-window", nullptr, "open the export window (Ctrl+E): the --chan band, or the view",
             flag(openExportWin));
 
@@ -1750,7 +1820,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         return runExtract(path, ov, seg0, seg1, haveExtract, extract0, extract1, haveExtractBand, extractLo, extractHi,
-                          extractCi16, rc.container, rc.blue, extractOverwrite, extractOut);
+                          extractCi16, rc.container, rc.blue, extractOverwrite, extractOut, suppressPath);
     }
     if (haveExtract || haveExtractBand) {
         LOG_ERROR("main", "--extract and --extract-band need --extract-out");
@@ -1859,6 +1929,14 @@ int main(int argc, char** argv) {
             if (haveView) app.setView(view0, view1);
             if (haveChan) app.setChannel(chanOff, chanBw);
             if (openExportWin) app.openExport();
+            if (!suppressPath.empty()) {
+                DetectParams d;
+                SuppressRules r;
+                SuppressParams p;
+                std::string serr;
+                if (loadSuppression(suppressPath, d, r, p, serr)) app.openSuppression(d, r, p);
+                else LOG_ERROR("main", "--suppress: %s", serr.c_str());
+            }
             if (haveAnalyze) {
                 std::string aerr;
                 if (!app.setAnalysisOptions(analyzeOpts, aerr)) LOG_ERROR("main", "--analyze-opt: %s", aerr.c_str());

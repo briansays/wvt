@@ -10,6 +10,7 @@
 #include "dsp/engine.h"
 #include "dsp/extract.h"
 #include "dsp/measure.h"
+#include "dsp/suppress.h"
 #include "imgui.h"
 #include "implot.h"
 #include "device/live.h"
@@ -90,6 +91,16 @@ public:
     // --analyze-opt for the window's settings (anaSetOptions).
     bool setAnalysisOptions(const std::string& list, std::string& err);
     bool analysisBusy() const;
+    // The Suppression window (issue #161).
+    void openSuppression() { supOpen_ = true; }
+    // Opens it with these settings (--suppress).
+    void openSuppression(const DetectParams& d, const SuppressRules& r, const SuppressParams& p) {
+        supDetect_ = d;
+        supRules_ = r;
+        supParams_ = p;
+        supOpen_ = true;
+    }
+    bool suppressionBusy() const;
 
 private:
     // UI sections
@@ -221,6 +232,20 @@ private:
     ExtractConfig exportConfig() const;
     void startExport(bool overwrite);
     void pollExport();
+
+    // the Suppression window (app_suppress.cpp, issue #161)
+    void drawSuppressWindow();
+    void pollSuppression();
+    void clearSuppression();  // a new file or format
+    void drawSuppressHighlights();  // the matched signals on the waterfall
+    // The scan request for the window's scope; false (and why) when there is none.
+    bool suppressScanReq(SuppressScanReq& q, std::string& why) const;
+    // The matches of the scan shown, and the preview, again when the rules change.
+    void updateSuppressMatches();
+    // One before / after picture with the boxes; after: the suppressed one.
+    void drawSuppressPicture(const char* id, bool after, float w, float h);
+    JsonValue suppressionToJson() const;
+    void suppressionFromJson(const JsonValue& v);
 
     // point measurements (app_measure.cpp, issue #80)
     void pointInput(MeasPlot frame);  // M or Alt+click on the hovered plot puts a marker there
@@ -553,8 +578,8 @@ private:
         int cmap = -1;
         float lo = 0, hi = 0;
     };
-    AnTex anTex_[7];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum, bit raster,
-                      // range-Doppler map
+    AnTex anTex_[9];  // constellation density, eye, spectral correlation, detection spectrogram, persistence spectrum, bit raster,
+                      // range-Doppler map; the Suppression window's before and after pictures
     AnTex densTex_;   // the live persistence spectrum
     bool densLog_ = true;  // its colors, and those of the Spectrum tab
     // Draws d in the current plot (x = Hz, y = dBFS). key: changes when d changes.
@@ -605,6 +630,41 @@ private:
     char anBitsPath_[1024] = "~/wvt-recordings/bits.txt";
     std::string anBitsMsg_;
     bool anBitsMsgErr_ = false;
+
+    // --- the Suppression window (issue #161) ---
+    std::unique_ptr<Worker<SuppressScanReq, SuppressScanRes>> supScanWorker_;
+    std::unique_ptr<Worker<SuppressRenderReq, SuppressRenderRes>> supRenderWorker_;
+    bool supOpen_ = false;
+    int supScope_ = 0;  // 0 view, 1 channel (the view's time, the channel's band), 2 time markers, 3 whole segment
+    bool supHold_ = false;  // a click on a signal moved the view: keep the list until Update
+    bool supStale_ = false;  // the scope is not that of the scan shown
+    bool supSuppress_ = true;  // off: search and highlight only
+    bool supHighlight_ = true;  // the matches on the waterfall
+    bool supShowOthers_ = true;  // the signals that do not match, on the pictures
+    bool supRenderOn_ = true;  // the true "after" picture, after the instant preview
+    int supLayout_ = 0;  // 0 before and after side by side, 1 before, 2 after
+    DetectParams supDetect_;
+    SuppressRules supRules_;
+    SuppressParams supParams_;
+    std::shared_ptr<SuppressScanRes> supScan_;
+    std::shared_ptr<SuppressRenderRes> supRender_;
+    std::vector<int> supMatch_;  // the indices in supScan_->detect.sig of the matches
+    std::vector<char> supIsMatch_;
+    std::vector<SuppressBox> supBoxes_;  // their boxes: what an export suppresses
+    std::vector<float> supAfter_;  // the instant "after" picture
+    // What supMatch_ and supAfter_ were made for.
+    const SuppressScanRes* supFor_ = nullptr;
+    SuppressRules supForRules_;
+    SuppressParams supForParams_;
+    bool supForSuppress_ = true;
+    int supSel_ = -1;
+    SuppressFill supFill_;     // the rules from a signal: +/- % (and dB) and which rules
+    int supFillFor_ = -1;      // the signal of the open "Rules from a signal" popup
+    bool supFillOpen_ = false; // open it on this frame (a right-click in the list or on a picture)
+    void drawSuppressFillPopup();
+    double supLinkT0_ = 0, supLinkT1_ = 1, supLinkF0_ = 0, supLinkF1_ = 1;  // the pictures' shared axes
+    const SuppressScanRes* supFitFor_ = nullptr;
+    bool exSuppress_ = false;  // the export suppresses supBoxes_
 
     // --- audio ---
     bool auOpen_ = false;
