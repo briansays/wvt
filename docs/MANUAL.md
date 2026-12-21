@@ -2271,15 +2271,15 @@ The three methods:
 - **Cancel** is for carriers and chirps. It fits a tone or a chirp to each match and subtracts it
   from the samples, then runs **Adaptive** on what is left. Adaptive replaces the noise under
   a signal with noise of the same power. Cancel keeps that noise: in the self-check, the samples
-  after a carrier that drifts by ±3 kHz differ from the noise alone by 13 dB less than the noise,
-  against 2 dB less with Adaptive. Cancel does not help with a modulated signal (data, speech),
+  after a carrier that drifts by ±3 kHz differ from the noise alone by about 14 dB less than the
+  noise, against 2 dB less with Adaptive. Cancel does not help with a modulated signal (data, speech),
   and the quick **After** picture shows Adaptive; **True render** shows the cancellation.
 
 **Interpolate** works with each method, for the matches that it applies to: wide and short, for
 example a spark, a lightning impulse or a radar pulse over the whole band. The other matches
 get the method. The method attenuates a cell. Interpolate replaces all the samples of the match
 in time, and keeps the signals that go on through it. In the self-check, a tone through a burst
-of noise 2 ms long over the whole band differs by −35 dB from the recording without the burst,
+of noise 2 ms long over the whole band differs by −37 dB from the recording without the burst,
 and the power of the gap is within 0.1 dB of it. Adaptive leaves +12 dB of the burst there. The
 quick **After** picture shows the method; **True render** shows the interpolation.
 
@@ -2436,8 +2436,8 @@ rate × √(duration / bandwidth), from 64 to 65536. At that size, one window is
 proportion, as the box, and one bin is as wide, in proportion, as the box. A short wide burst gets
 a short window and a long narrow carrier a long one. wvt runs one STFT pass for each size, from
 the smallest, and each pass reads the output of the one before. A box with its own size does not
-widen the cut of its neighbors: the self-check removes a burst next to a tone, and the tone's
-neighbors change by 0.3 dB with Auto against 0.6 dB with 1024 points for both.
+widen the cut of its neighbors: the self-check removes a burst next to a tone with a box of its
+own, and the band next to the tone changes by less than 0.5 dB.
 
 wvt adds only the change, so the samples that no changed frame covers are the file's own values.
 For the noise fill, wvt estimates the noise in each frame from the 20th percentile of its bins,
