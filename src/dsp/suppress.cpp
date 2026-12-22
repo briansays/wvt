@@ -290,6 +290,20 @@ void Suppressor::fitTones(const std::vector<SuppressBox>& boxes, const CancelFn&
         const int64_t sA = (int64_t)std::llround((b.t0 - p_.marginS) * fs), sB = (int64_t)std::llround((b.t1 + p_.marginS) * fs);
         const double lo = b.fLo - p_.marginHz - fc, hi = b.fHi + p_.marginHz - fc;
         const int nb = (int)((sB - sA + hop - 1) / hop) + 1;
+        // With its shape, only the cells of the signal near the block (grown by one cell and the
+        // margin): a stronger signal that crosses the box is not the tone to subtract.
+        const SuppressShape* sh = p_.shaped && b.shape && b.shape->dt > 0 && b.shape->df > 0 ? b.shape.get() : nullptr;
+        auto shapeBins = [&](double t0, double t1, std::vector<char>& on) {
+            const double gt = p_.marginS / sh->dt + 1, gf = p_.marginHz / sh->df + 1;
+            const int ra = (int)std::clamp(std::floor((t0 - sh->t0) / sh->dt - gt), 0.0, (double)sh->rows);
+            const int rb = (int)std::clamp(std::ceil((t1 - sh->t0) / sh->dt + gt), 0.0, (double)sh->rows);
+            const int gk = (int)std::ceil(std::min(gf, (double)sh->bins));
+            on.assign((size_t)sh->bins + 2 * (size_t)gk, 0);  // from bin -gk
+            for (int r = ra; r < rb; ++r)
+                for (int k = 0; k < sh->bins; ++k)
+                    if (sh->on[(size_t)r * sh->bins + k]) std::fill_n(on.begin() + k, 2 * gk + 1, char(1));
+            return gk;
+        };
         std::vector<double> h((size_t)L);
         double hs = 0;
         for (int j = 0; j < L; ++j) hs += h[(size_t)j] = 0.5 - 0.5 * std::cos(2 * M_PI * j / L);
@@ -302,6 +316,7 @@ void Suppressor::fitTones(const std::vector<SuppressBox>& boxes, const CancelFn&
         parallelFor(nb, [&](int i0, int i1) {
             std::vector<cf> x((size_t)L), Z((size_t)P);
             std::vector<double> pw((size_t)P);
+            std::vector<char> bins;
             for (int i = i0; i < i1; ++i) {
                 if (cancelled && cancelled()) {
                     ab = true;
@@ -315,12 +330,20 @@ void Suppressor::fitTones(const std::vector<SuppressBox>& boxes, const CancelFn&
                 for (int j = 0; j < L; ++j) Z[(size_t)j] = x[(size_t)j] * (float)h[(size_t)j];
                 fft->forward(Z.data());
                 for (int j = 0; j < P; ++j) pw[(size_t)j] = std::norm(Z[(size_t)j]);
+                const int gk = sh ? shapeBins((double)(t.c - L / 2) / fs, (double)(t.c + L / 2) / fs, bins) : 0;
                 int best = -1;
                 for (int j = 0; j < P; ++j) {
                     const double f = (j < P / 2 ? j : j - P) * fs / P;
-                    if (f >= lo && f <= hi && (best < 0 || pw[(size_t)j] > pw[(size_t)best])) best = j;
+                    if (f < lo || f > hi || (best >= 0 && pw[(size_t)j] <= pw[(size_t)best])) continue;
+                    if (sh) {
+                        const int k = (int)std::floor((fc + f - sh->f0) / sh->df) + gk;
+                        if (k < 0 || k >= (int)bins.size() || !bins[(size_t)k]) continue;
+                    }
+                    best = j;
                 }
                 if (best < 0) continue;
+                // The slope of a stronger signal next to the shape: not a peak of this one.
+                if (sh && (pw[(size_t)((best + 1) % P)] > pw[(size_t)best] || pw[(size_t)((best + P - 1) % P)] > pw[(size_t)best])) continue;
                 const double peak = pw[(size_t)best];
                 std::vector<double> q = pw;
                 const double floorP = percentileInPlace(q, 0.2) / 0.22314355;

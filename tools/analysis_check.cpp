@@ -1249,7 +1249,8 @@ void testDetectStages() {
         p.kb = 512;
         p.thr = 1e-4;
         std::vector<DetectGroup> out;
-        check(detectGroups(g, p, never, out) == DetectGroupStatus::Ok, "groups: ok");
+        std::vector<int> owner;
+        check(detectGroups(g, p, never, out, &owner) == DetectGroupStatus::Ok, "groups: ok");
         const auto v = nonEmpty(out);
         const DetectGroup* carrier = nullptr;
         const DetectGroup* chirp = nullptr;
@@ -1262,6 +1263,16 @@ void testDetectStages() {
         check(v.size() == 2, fmt("a carrier and a chirp that crosses it: %.0f groups (2)", (double)v.size()));
         check(carrier != nullptr, "the carrier: rows 0 to 399, bins 250 to 253");
         check(chirp != nullptr, "the chirp: rows 100 to 299, bins 50 to 450, one group across the carrier");
+        // Each cell over the threshold has the group that counted it, and no other cell has one.
+        std::vector<int64_t> cells(out.size(), 0);
+        bool right = owner.size() == g.cell.size();
+        for (size_t i = 0; right && i < owner.size(); ++i) {
+            if ((owner[i] >= 0) != (g.cell[i] > p.thr) || owner[i] >= (int)out.size()) right = false;
+            else if (owner[i] >= 0) ++cells[(size_t)owner[i]];
+        }
+        for (size_t i = 0; right && i < out.size(); ++i) right = cells[i] == out[i].cells;
+        check(right, "the owner of each cell is the group that has it");
+        check(right && carrier && owner[150 * 512 + 251] == (int)(carrier - out.data()), "a cell of the carrier in the box of the chirp is of the carrier");
     }
 
     // A carrier with a gap: one signal across a gap of gapRows, two across a longer one.
