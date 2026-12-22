@@ -80,6 +80,8 @@ pub struct Detection {
     /// The mean of its cells over the noise floor.
     pub snr_db: f64,
     pub cells: i64,
+    /// Its index in the groups of [`groups`].
+    pub group: Option<usize>,
 }
 impl Detection {
     pub fn bw(&self) -> f64 {
@@ -378,8 +380,8 @@ struct Track {
     rows_on: i64,
     /// Rows in a row in which its run was much wider than its band.
     wide: i32,
-    /// It started from the cells out of a settled track's band.
-    split: bool,
+    /// The settled track whose cells out of its band started it.
+    split: Option<usize>,
     acc: DetectGroup,
 }
 impl Track {
@@ -393,16 +395,32 @@ impl Track {
         const SETTLED: i64 = 8;
         self.rows_on >= SETTLED
     }
-    fn add_cells(&mut self, row: i64, cells: &[f64], a: i32, b: i32, thr: f64) {
+    /// Adds the cells \[a, b) of a row over the threshold; `id` is its own index.
+    fn add_cells(&mut self, row: i64, cells: &[f64], (a, b): (i32, i32), thr: f64, id: usize, owner: &mut Owner) {
         for k in a..b {
             if cells[k as usize] > thr {
                 self.acc.add(row, k, cells[k as usize]);
+                owner.set(row, k, id);
             }
         }
     }
     fn go_on(&mut self, row: i64, (a, b): (f64, f64)) {
         (self.a, self.b, self.last_row) = (a, b, row);
         self.rows_on += 1;
+    }
+}
+
+/// What has each cell of a grid: a track, and in the end a group. Without cells it
+/// keeps nothing.
+struct Owner {
+    nfft: usize,
+    cell: Vec<Option<u32>>,
+}
+impl Owner {
+    fn set(&mut self, row: i64, k: i32, track: usize) {
+        if let Some(c) = self.cell.get_mut(row as usize * self.nfft + k as usize) {
+            *c = Some(track as u32);
+        }
     }
 }
 
@@ -424,14 +442,56 @@ fn runs(row: &[f64], p: &GroupParams, out: &mut Vec<(i32, i32)>) {
 /// weak parts at the edges of a strong signal. Some groups can be empty: they
 /// were merged into others.
 pub fn groups(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> Result<Vec<DetectGroup>, GroupError> {
-    let mut tracks = link_rows(g, p, cancelled)?;
+    link(g, p, cancelled, &mut Owner { nfft: g.nfft, cell: Vec::new() })
+}
+/// [`groups`], and for each cell of `g` the index of the signal that has it (`None`
+/// under the threshold). The cells of a transient (a keying or phase step) are of
+/// the signal that makes it.
+#[allow(clippy::type_complexity)]
+pub fn groups_and_owners(
+    g: &DetectGrid,
+    p: &GroupParams,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<DetectGroup>, Vec<Option<u32>>), GroupError> {
+    let mut owner = Owner { nfft: g.nfft, cell: vec![None; g.cell.len()] };
+    let groups = link(g, p, cancelled, &mut owner)?;
+    Ok((groups, owner.cell))
+}
+fn link(
+    g: &DetectGrid,
+    p: &GroupParams,
+    cancelled: &dyn Fn() -> bool,
+    owner: &mut Owner,
+) -> Result<Vec<DetectGroup>, GroupError> {
+    let mut tracks = link_rows(g, p, cancelled, owner)?;
     // The cells out of a settled track's band that do not go on for 3 rows are a
     // transient of that signal (a keying or phase step): not a signal.
-    for t in tracks.iter_mut().filter(|t| t.split && t.rows_on < 3) {
+    for t in tracks.iter_mut().filter(|t| t.split.is_some() && t.rows_on < 3) {
         t.acc = DetectGroup::default();
     }
-    let mut out = join_hidden(g, p, tracks.into_iter().map(|t| t.acc).collect());
-    absorb_weak(&mut out);
+    // A transient does not count in the measurements, but its cells are of the signal
+    // that it comes from.
+    let source: Vec<usize> = (0..tracks.len())
+        .map(|mut t| {
+            while let (0, Some(from)) = (tracks[t].acc.cells, tracks[t].split) {
+                t = from;
+            }
+            t
+        })
+        .collect();
+    let (mut out, slot) = join_hidden(g, p, tracks.into_iter().map(|t| t.acc).collect());
+    let into = absorb_weak(&mut out);
+    let group_of: Vec<u32> = source
+        .into_iter()
+        .map(|t| {
+            let mut i = slot[t];
+            while into[i] != i {
+                i = into[i];
+            }
+            i as u32
+        })
+        .collect();
+    owner.cell.iter_mut().flatten().for_each(|o| *o = group_of[*o as usize]);
     Ok(out)
 }
 
@@ -439,7 +499,12 @@ pub fn groups(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> 
 /// ended up to `gap_rows` rows before) that it overlaps most, and each track
 /// continues into one run only. Thus where two signals cross, one track continues
 /// and the other ends; pass 2 joins that one again to its continuation.
-fn link_rows(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> Result<Vec<Track>, GroupError> {
+fn link_rows(
+    g: &DetectGrid,
+    p: &GroupParams,
+    cancelled: &dyn Fn() -> bool,
+    owner: &mut Owner,
+) -> Result<Vec<Track>, GroupError> {
     let (thr, gap) = (p.thr, p.gap_bins);
     let mut tracks: Vec<Track> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
@@ -501,7 +566,7 @@ fn link_rows(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> R
             let Some(&t0) = ts.first() else {
                 let mut t = Track::default();
                 t.go_on(rw, (a.into(), b.into()));
-                t.add_cells(rw, row, a, b, thr);
+                t.add_cells(rw, row, (a, b), thr, tracks.len(), owner);
                 start(&mut tracks, t);
                 continue;
             };
@@ -525,6 +590,7 @@ fn link_rows(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> R
                     let best = ts.iter().map(|&t| (score(&tracks[t]), t)).reduce(|m, c| if c.0 < m.0 { c } else { m });
                     if let Some((_, t)) = best {
                         tracks[t].acc.add(rw, k, row[k as usize]);
+                        owner.set(rw, k, t);
                     }
                 }
                 for &t in ts.iter() {
@@ -546,14 +612,14 @@ fn link_rows(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> R
                     // signal got wider.
                     let lo = a.max(pa.round() as i32 - gap);
                     let hi = b.min(pb.round() as i32 + gap);
-                    tr.add_cells(rw, row, lo, hi, thr);
+                    tr.add_cells(rw, row, (lo, hi), thr, t0, owner);
                     tr.go_on(rw, (pa, pb));
                     for (a, b) in [(a, lo), (hi, b)] {
                         let on = |k: &i32| row[*k as usize] > thr;
                         let (Some(f0), Some(f1)) = ((a..b).find(on), (a..b).rev().find(on)) else { continue };
-                        let mut t = Track { split: true, ..Track::default() };
+                        let mut t = Track { split: Some(t0), ..Track::default() };
                         t.go_on(rw, (f0.into(), (f1 + 1).into()));
-                        t.add_cells(rw, row, f0, f1 + 1, thr);
+                        t.add_cells(rw, row, (f0, f1 + 1), thr, tracks.len(), owner);
                         start(&mut tracks, t);
                     }
                     continue;
@@ -565,7 +631,7 @@ fn link_rows(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> R
             let moved = 0.5 * (f64::from(a + b) - tr.a - tr.b) / (rw - tr.last_row) as f64;
             tr.vel = if tr.rows_on == 1 { moved } else { madd64(0.7, tr.vel, 0.3 * moved) };
             tr.go_on(rw, (a.into(), b.into()));
-            tr.add_cells(rw, row, a, b, thr);
+            tr.add_cells(rw, row, (a, b), thr, t0, owner);
         }
         if r & 255 == 0 && cancelled() {
             return Err(GroupError::Cancelled);
@@ -577,8 +643,8 @@ fn link_rows(g: &DetectGrid, p: &GroupParams, cancelled: &dyn Fn() -> bool) -> R
 /// Pass 2: a track that ends where another signal crosses it, and a track that
 /// starts in the same band after the crossing, are one signal: the band of the
 /// first is over the threshold in each row between them, and they share at least
-/// half of the wider one's band.
-fn join_hidden(g: &DetectGrid, p: &GroupParams, parts: Vec<DetectGroup>) -> Vec<DetectGroup> {
+/// half of the wider one's band. Also gives the signal of each part.
+fn join_hidden(g: &DetectGrid, p: &GroupParams, parts: Vec<DetectGroup>) -> (Vec<DetectGroup>, Vec<usize>) {
     const MAX_GAP: i64 = 256;
     let mut parent: Vec<usize> = (0..parts.len()).collect();
     fn find(parent: &mut [usize], mut x: usize) -> usize {
@@ -613,6 +679,7 @@ fn join_hidden(g: &DetectGrid, p: &GroupParams, parts: Vec<DetectGroup>) -> Vec<
         }
     }
     let mut slot = vec![None; parts.len()];
+    let mut signal = Vec::with_capacity(parts.len());
     let mut out: Vec<DetectGroup> = Vec::new();
     for (t, part) in parts.iter().enumerate() {
         let root = find(&mut parent, t);
@@ -621,18 +688,21 @@ fn join_hidden(g: &DetectGrid, p: &GroupParams, parts: Vec<DetectGroup>) -> Vec<
             out.len() - 1
         });
         out[s].merge(part);
+        signal.push(s);
     }
-    out
+    (out, signal)
 }
 
 /// Pass 3: a weak part that flickers inside a strong signal (the side lobes at
 /// its edges) is part of it: a group inside the time and band of one that is
 /// 20 dB stronger and that is on in those bins in 5 % of its rows or more. (A
-/// chirp is on in each bin of its box in a few rows only: it takes nothing.)
-fn absorb_weak(acc: &mut [DetectGroup]) {
+/// chirp is on in each bin of its box in a few rows only: it takes nothing.) Gives the group that has the cells of each
+/// one after that.
+fn absorb_weak(acc: &mut [DetectGroup]) -> Vec<usize> {
+    let mut into: Vec<usize> = (0..acc.len()).collect();
     let mut ord: Vec<usize> = (0..acc.len()).filter(|&i| acc[i].cells > 0).collect();
     if ord.len() > 5000 {
-        return;
+        return into;
     }
     ord.sort_by(|&x, &y| acc[y].row_power().total_cmp(&acc[x].row_power()));
     let bands: Vec<_> = ord.iter().map(|&i| acc[i].band()).collect();
@@ -649,10 +719,14 @@ fn absorb_weak(acc: &mut [DetectGroup]) {
             fill >= 0.05 * width * (o.r1 - o.r0 + 1) as f64
         });
         match host {
-            Some(oo) => acc[ord[oo]].merge(&a),
+            Some(oo) => {
+                acc[ord[oo]].merge(&a);
+                into[ord[ii]] = ord[oo];
+            }
             None => acc[ord[ii]] = a,
         }
     }
+    into
 }
 
 /// How the grid maps to time and frequency.
@@ -675,9 +749,10 @@ pub fn measure(groups: &[DetectGroup], nfft: usize, s: &Scale, p: &DetectParams)
     let bin_lo = |k: i32| s.center + (f64::from(k) - mid - 0.5) * s.bin_hz;
     let mut out: Vec<Detection> = groups
         .iter()
+        .enumerate()
         // One cell: most likely the noise.
-        .filter(|a| a.cells >= 2)
-        .map(|a| {
+        .filter(|(_, a)| a.cells >= 2)
+        .map(|(group, a)| {
             let (k0, k1) = a.band();
             Detection {
                 t0: (s.row_time)(a.r0),
@@ -689,6 +764,7 @@ pub fn measure(groups: &[DetectGroup], nfft: usize, s: &Scale, p: &DetectParams)
                 peak_db: db(a.peak),
                 snr_db: db(a.sum / a.cells as f64 / s.noise_lin),
                 cells: a.cells,
+                group: Some(group),
             }
         })
         .filter(|d| d.bw() >= p.min_bw_hz && d.duration() >= p.min_dur_s)
@@ -778,13 +854,14 @@ impl Region<'_> {
 }
 
 /// From the spectrogram to the signals: the threshold over the noise floor, the
-/// cells over it linked into signals, their numbers, and the picture. `None` when
-/// cancelled.
+/// cells over it linked into signals, their numbers, and the picture. Also gives the
+/// signal of each cell ([`groups_and_owners`]) when `owners` is set. `None` when cancelled.
 pub(crate) fn find(
     grid: &DetectGrid,
     l: &Layout,
     p: &DetectParams,
     region: &Region,
+    owners: Option<&mut Vec<Option<u32>>>,
     cancelled: CancelFn,
 ) -> Option<Result<DetectRes, String>> {
     let bin_hz = region.rate / l.nfft as f64;
@@ -805,7 +882,14 @@ pub(crate) fn find(
         gap_bins: if p.gap_hz > 0.0 { (p.gap_hz / bin_hz).round().min(l.nfft as f64) as i32 } else { auto.gap_bins },
         ..auto
     };
-    let found = match groups(grid, &gp, cancelled) {
+    let found = match owners {
+        None => groups(grid, &gp, cancelled),
+        Some(owners) => groups_and_owners(grid, &gp, cancelled).map(|(g, o)| {
+            *owners = o;
+            g
+        }),
+    };
+    let found = match found {
         Ok(g) => g,
         Err(GroupError::TooManyCells) => {
             return Some(Err("Too many cells are over the threshold. Raise the threshold.".into()))

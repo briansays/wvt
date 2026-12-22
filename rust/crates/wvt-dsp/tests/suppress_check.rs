@@ -387,6 +387,61 @@ fn shapes() {
     assert!(m.gain(0.25, f) < 0.011 && m.gain(0.25, f + 40e3) == 1.0 && m.gain(0.25, f - 40e3) == 1.0);
 }
 
+/// A chirp (-200 to +200 kHz, 0.1 to 0.4 s) that crosses a carrier at +50 kHz and noise
+/// 20 kHz wide at -100 kHz, both on all the time (issue #167): the suppression of the
+/// chirp leaves the two others as they are, away from the crossings.
+#[test]
+fn crossing() {
+    let (time, freq, tone, band) = ((0.1, 0.4), (-200e3, 200e3), 50e3, -100e3);
+    let the_chirp = |t: f64| 0.05 * envelope(t, time) * chirp(t, time, freq);
+    // 400 tones 50 Hz apart with random phases.
+    let mut rng = Rng::new(167);
+    let mut parts: Vec<(Complex64, Complex64)> = (0..400)
+        .map(|i| {
+            let f = band - 10e3 + 50.0 * f64::from(i) + 13.0;
+            (0.05 / 20.0 * cis(rng.uniform()), cis(f / FS))
+        })
+        .collect();
+    let noise_band: Vec<Complex64> = (0..N)
+        .map(|_| {
+            let sum = parts.iter().map(|p| p.0).sum();
+            parts.iter_mut().for_each(|p| p.0 *= p.1);
+            sum
+        })
+        .collect();
+    let alone = record(wave(167, NOISE, the_chirp));
+    let r = record(wave(167, NOISE, |t| the_chirp(t) + 0.1 * cis(tone * t) + noise_band[(t * FS).round() as usize]));
+    let (_, res) = scan_all(&r.src, |_| {});
+    let rules = Rules { bw: Range::new(300e3, 500e3), ..Default::default() };
+    let found = boxes(&res.detect.signals, &rules, &res.shapes);
+    assert_eq!(found.len(), 1, "the bandwidth selects the chirp alone");
+    let (_, one) = scan_all(&alone.src, |_| {});
+    assert_eq!(one.shapes.len(), 1);
+    near(found[0].shape.as_ref().unwrap().sk.unwrap(), one.shapes[0].sk.unwrap(), 0.1, "its kurtosis is its own");
+    // It crosses the noise at 0.175 s and the carrier at 0.2875 s.
+    let others = [
+        ((tone - 3e3, tone + 3e3), (0.12, 0.26)),
+        ((tone - 3e3, tone + 3e3), (0.32, 0.38)),
+        ((band - 12e3, band + 12e3), (0.11, 0.15)),
+        ((band - 12e3, band + 12e3), (0.20, 0.38)),
+    ];
+    for method in [Method::Fixed, Method::Adaptive, Method::Cancel] {
+        let y = suppressed(&r.src, &found, &Params { method, attenuation_db: 40.0, ..Default::default() });
+        for (f, (a, b)) in others {
+            let t = (at(a), at(b));
+            near(band_db(&y, f, t), band_db(&r.x, f, t), 0.5, &format!("{method:?}: {f:?} at {a} s"));
+        }
+        // The chirp between the two crossings, dechirped.
+        let level = |y: &[Cf32]| {
+            let sum: Complex64 =
+                (at(0.20)..at(0.27)).map(|i| wide(y[i]) * chirp(i as f64 / FS, time, freq).conj()).sum();
+            db(sum.norm_sqr())
+        };
+        let drop = level(&y) - level(&r.x);
+        assert!(drop < -25.0, "{method:?}: the chirp drops by {drop} dB");
+    }
+}
+
 /// A carrier that drifts (+/- 3 kHz, 2 Hz around +150 kHz) and a chirp.
 #[test]
 fn cancel() {

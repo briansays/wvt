@@ -269,7 +269,7 @@ fn detection(c: &Ctx, p: &DetectParams, chan_bw: Option<f64>) -> Result<DetectRe
     });
     let time = |s: i64| c.rd.time_of((c.j0 + s) as f64);
     let region = detect::Region { n: c.n, rate: c.rate(), center: c.rd.center(), bins, time: &time };
-    let found = detect::find(&grid, &l, p, &region, c.cancelled).ok_or(Stop::Cancelled)??;
+    let found = detect::find(&grid, &l, p, &region, None, c.cancelled).ok_or(Stop::Cancelled)??;
     c.check()?;
     Ok(found)
 }

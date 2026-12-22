@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use num_complex::Complex64;
 
 use super::mask::{Area, Mask};
-use super::{auto_nfft, Box, Method, Params, ADAPTIVE_BETA};
+use super::{auto_nfft, Box, Method, Params, Shape, ADAPTIVE_BETA};
 use crate::detect::percentile;
 use crate::engine::{norm, CancelFn, Source};
 use crate::fft::Fft;
@@ -422,6 +422,34 @@ impl ToneBlock<'_> {
     }
 }
 
+/// The bins of a shape in which it has cells near a time, grown by one cell and the margins.
+struct ShapeBins<'a> {
+    shape: &'a Shape,
+    /// From bin `-grow`.
+    on: Vec<bool>,
+    grow: usize,
+}
+impl ShapeBins<'_> {
+    fn new(s: &Shape, (t0, t1): (f64, f64), (margin_s, margin_hz): (f64, f64)) -> ShapeBins<'_> {
+        let (gt, gf) = (margin_s / s.dt + 1.0, margin_hz / s.df + 1.0);
+        let row = |r: f64| r.clamp(0.0, s.rows as f64) as usize;
+        let rows = row(((t0 - s.t0) / s.dt - gt).floor())..row(((t1 - s.t0) / s.dt + gt).ceil());
+        let grow = gf.min(s.bins as f64).ceil() as usize;
+        let mut on = vec![false; s.bins + 2 * grow];
+        for r in rows {
+            for k in (0..s.bins).filter(|k| s.on[r * s.bins + k]) {
+                on[k..=k + 2 * grow].fill(true);
+            }
+        }
+        ShapeBins { shape: s, on, grow }
+    }
+    /// `f`: absolute Hz.
+    fn has(&self, f: f64) -> bool {
+        let k = ((f - self.shape.f0) / self.shape.df).floor() + self.grow as f64;
+        k >= 0.0 && self.on.get(k as usize) == Some(&true)
+    }
+}
+
 impl Suppressor {
     /// The tones of one box, and the samples that they can reach. `None` when
     /// cancelled.
@@ -441,6 +469,11 @@ impl Suppressor {
         let window: Vec<f64> = (0..len).map(|j| hann(j, len)).collect();
         let window_sum: f64 = window.iter().sum();
         let center = |i: usize| sa + i as i64 * hop;
+
+        // With its shape, only the cells of the signal near the block (grown by one cell
+        // and the margin): a stronger signal that crosses the box is not the tone to
+        // subtract.
+        let shape = b.shape.as_deref().filter(|s| p.shaped && s.dt > 0.0 && s.df > 0.0);
 
         // Pass 1: each block's frequency (a tone, k = 0) from the peak in the band of
         // a 4x zero-padded FFT, then refined on the block's DTFT.
@@ -462,14 +495,25 @@ impl Suppressor {
                 }
                 fft.forward(&mut z);
                 let mut pw: Vec<f64> = z.iter().map(|&v| norm(v).into()).collect();
+                let near = shape.map(|s| {
+                    let time = |at: i64| at as f64 / fs;
+                    ShapeBins::new(s, (time(center(i) - half), time(center(i) + half)), (p.margin_s, p.margin_hz))
+                });
                 let mut best: Option<usize> = None;
                 for j in 0..padded {
                     let f = freq_of(j);
-                    if f >= lo && f <= hi && best.is_none_or(|b| pw[j] > pw[b]) {
+                    if f >= lo
+                        && f <= hi
+                        && best.is_none_or(|b| pw[j] > pw[b])
+                        && near.as_ref().is_none_or(|n| n.has(fc + f))
+                    {
                         best = Some(j);
                     }
                 }
-                freqs.push(best.and_then(|j| {
+                // The slope of a stronger signal next to the shape: not a peak of this one.
+                let slope =
+                    |&j: &usize| near.is_some() && pw[(j + 1) % padded].max(pw[(j + padded - 1) % padded]) > pw[j];
+                freqs.push(best.filter(|j| !slope(j)).and_then(|j| {
                     let peak = pw[j];
                     // The phase of the FFT does not matter for the peak.
                     (peak > TONAL_RATIO * percentile(&mut pw, 0.2) / P20).then(|| {

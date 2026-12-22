@@ -45,7 +45,19 @@ fn a_chirp_across_a_carrier() {
         let c = 50 + (r - 100) * 2;
         g.row_mut(r)[c..c + 3].fill(1e-2);
     }
-    let v = not_empty(groups(&g, &GroupParams { kb: 512, thr: 1e-4, ..Default::default() }, &never).unwrap());
+    let p = GroupParams { kb: 512, thr: 1e-4, ..Default::default() };
+    let (all, owner) = groups_and_owners(&g, &p, &never).unwrap();
+    assert_eq!(groups(&g, &p, &never).unwrap(), all);
+    // Each cell over the threshold has the group that counted it, and no other cell has one.
+    let mut cells = vec![0; all.len()];
+    for (o, &v) in owner.iter().zip(&g.cell) {
+        assert_eq!(o.is_some(), v > p.thr);
+        o.iter().for_each(|&o| cells[o as usize] += 1);
+    }
+    assert_eq!(cells, all.iter().map(|g| g.cells).collect::<Vec<_>>());
+    let of = owner[150 * 512 + 251].unwrap() as usize;
+    assert_eq!((all[of].r0, all[of].r1), (0, 399), "a cell of the carrier in the box of the chirp");
+    let v = not_empty(all);
     assert_eq!(v.len(), 2);
     assert!(v.iter().any(|x| (x.r0, x.r1, x.band()) == (0, 399, (250, 253))), "the carrier");
     let chirp = |x: &DetectGroup| (x.r0, x.r1) == (100, 299) && x.band().0 <= 52 && x.band().1 >= 448;

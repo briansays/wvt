@@ -444,7 +444,8 @@ void groupings() {
         e.add({(double)d.imgW, (double)d.imgH}, kExact);
         e.add(column(d.img), within(1e-5));
         std::vector<DetectGroup> out;
-        const auto st = timed(e, [&] { return detectGroups(g, p, never, out); });
+        std::vector<int> owner;
+        const auto st = timed(e, [&] { return detectGroups(g, p, never, out, &owner); });
         if (st == DetectGroupStatus::TooManyCells) return e.add({-1}, kExact);
         for (const DetectGroup& o : out) {
             if (!o.cells) continue;
@@ -452,6 +453,7 @@ void groupings() {
             o.band(a, b);
             e.add({(double)o.r0, (double)o.r1, (double)o.k0, (double)o.k1, (double)a, (double)b, (double)o.cells, o.sum, o.sumK, o.peak}, within(0, 1e-12));
         }
+        e.add(column(owner), kExact);
     });
 }
 

@@ -60,18 +60,25 @@ pub fn scan(r: &ScanReq, cancelled: CancelFn, progress: Option<&Progress>) -> Op
     };
     let time = |s: i64| (r.s0 + s) as f64 / fs;
     let region = Region { n, rate: fs, center: src.fc, bins, time: &time };
-    let detect = match find(&grids[0], &layout, &r.detect, &region, cancelled)? {
+    let mut owners = Vec::new();
+    let detect = match find(&grids[0], &layout, &r.detect, &region, Some(&mut owners), cancelled)? {
         Ok(d) => d,
         Err(e) => return Some(Err(e)),
     };
-    let shapes = detect.signals.iter().map(|u| Arc::new(shape(u, &grids, &detect, &region))).collect();
+    let shapes = detect.signals.iter().map(|u| Arc::new(shape(u, &grids, &owners, &detect, &region))).collect();
     Some(Ok(ScanRes { detect, shapes, seconds: start.elapsed().as_secs_f64() }))
 }
 
-/// The cells over the threshold in the box of signal `u`, and its spectral kurtosis.
-fn shape(u: &Detection, [grid, squares]: &[DetectGrid; 2], d: &DetectRes, region: &Region) -> Shape {
+/// The cells of signal `u` in its box, not those of the signals that cross the box
+/// (issue #167), and its spectral kurtosis.
+fn shape(
+    u: &Detection,
+    [grid, squares]: &[DetectGrid; 2],
+    owners: &[Option<u32>],
+    d: &DetectRes,
+    region: &Region,
+) -> Shape {
     let l = &d.layout;
-    let thr = 10f64.powf(d.threshold_db / 10.0);
     let (t0, bin_hz) = ((region.time)(0), region.rate / l.nfft as f64);
     let row = |t: f64, side: f64| (t - t0) / d.row_s + side;
     let ra = (row(u.t0, 1e-9).floor() as i64).clamp(0, l.rows - 1);
@@ -86,9 +93,12 @@ fn shape(u: &Detection, [grid, squares]: &[DetectGrid; 2], d: &DetectRes, region
     let (mut vw, mut ww) = (0.0, 0.0);
     for r in ra..rb {
         let m = l.ffts_in(r) as f64;
-        for (&p, &p4) in grid.row(r as usize)[k0..=k1].iter().zip(&squares.row(r as usize)[k0..=k1]) {
-            on.push(p > thr);
-            if p > thr && m >= 2.0 && p > 0.0 {
+        let owners = &owners[r as usize * l.nfft..][k0..=k1];
+        let cells = grid.row(r as usize)[k0..=k1].iter().zip(&squares.row(r as usize)[k0..=k1]);
+        for ((&p, &p4), owner) in cells.zip(owners) {
+            let own = owner.map(|o| o as usize) == u.group;
+            on.push(own);
+            if own && m >= 2.0 && p > 0.0 {
                 // M S2 / S1^2 is the mean square over the squared mean.
                 vw += p * ((m + 1.0) / (m - 1.0) * (p4 / (p * p) - 1.0));
                 ww += p;

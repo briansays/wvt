@@ -54,8 +54,8 @@ A change to one of these C++ files after the commit in the table must be made in
 | `siggen/siggen_out` (without `TxEngine`) | `wvt_siggen::{file_job, preview, tx_limits}` | 7f45085 | no |
 | `dsp/dsp`, `dsp/density`, `dsp/measure` | `wvt_dsp::{fft, filter, parallel, density, measure}` | 7f45085 | no |
 | `dsp/engine` (without the GPU paths) | `wvt_dsp::{engine, worker}` | 7f45085 | no |
-| `dsp/detect`, `dsp/live_detect` | `wvt_dsp::{detect, live_detect}` | 7f45085 | no |
-| `dsp/suppress`, `dsp/suppress_scan` | `wvt_dsp::suppress` | 7f45085 | no |
+| `dsp/detect`, `dsp/live_detect` | `wvt_dsp::{detect, live_detect}` | 8ca04d2 | no |
+| `dsp/suppress`, `dsp/suppress_scan` | `wvt_dsp::suppress` | 8ca04d2 | no |
 | `dsp/extract` (without the GPU path) | `wvt_dsp::extract` | 7f45085 | no |
 | `dsp/analysis`, `dsp/analysis_json` | `wvt_dsp::analysis` | 7f45085 | no |
 | `audio/audio_dsp` | `wvt_audio::{demod, filter}` | 7f45085 | no |

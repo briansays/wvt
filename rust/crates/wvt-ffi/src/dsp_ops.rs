@@ -205,10 +205,13 @@ pub fn run(
             let g = DetectGrid { nfft, cell: a.column() };
             let floor = detect::noise_floor(&g, p.ka, p.kb, ffts);
             let image = detect::image(&g);
-            let (r, t) = timed!(detect::groups(&g, &p, &never));
+            let (r, t) = timed!(detect::groups_and_owners(&g, &p, &never));
             let mut c = vec![vec![floor], vec![image.w as f64, image.h as f64], wide(&image.px)];
             match r {
-                Ok(v) => c.extend(v.iter().filter(|g| g.cells > 0).map(group)),
+                Ok((v, owner)) => {
+                    c.extend(v.iter().filter(|g| g.cells > 0).map(group));
+                    c.push(owner.iter().map(|o| o.map_or(-1.0, f64::from)).collect());
+                }
                 Err(GroupError::TooManyCells) => c.push(vec![-1.0]),
                 Err(GroupError::Cancelled) => c.push(vec![-2.0]),
             }
