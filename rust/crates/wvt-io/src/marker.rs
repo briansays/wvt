@@ -34,6 +34,11 @@ impl MeasPlot {
     pub fn has_freq(self) -> bool {
         matches!(self, Self::Waterfall | Self::Spectrum)
     }
+    /// The values of the two plots can be subtracted: I with Q, or the same plot.
+    pub fn same_value(self, o: Self) -> bool {
+        let iq = |p| matches!(p, Self::I | Self::Q);
+        self == o || (iq(self) && iq(o))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

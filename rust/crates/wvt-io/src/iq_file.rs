@@ -38,6 +38,12 @@ impl Flag {
     }
 }
 
+impl std::fmt::Debug for IqFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "IqFile({:?})", self.path())
+    }
+}
+
 impl IqFile {
     pub fn open(path: &[u8]) -> Result<IqFile, String> {
         Self::open_with(path, Flag::Own(Box::default()))

@@ -1,5 +1,6 @@
 //! The functions that C++ can call, by number. The numbers are the same as in
 //! `rust/cpp/wvt_rust.h`.
+use crate::dsp_ops;
 use crate::wire::{In, Wire};
 use bstr::BString;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use wvt_common::num;
 use wvt_common::sample_ring::SampleRing;
 use wvt_io::bluefile::{self as blue, Header, Keyword};
 use wvt_io::container::{BlueLayout, FileContainer};
-use wvt_io::format::{parse_format_name, SampleFormat};
+use wvt_io::format::{parse_format_name, FormatParams, SampleFormat};
 use wvt_io::meta::{guess_meta, parse_iso_time, FileMeta, SigmfAnnotation};
 use wvt_io::recorder::{OutputName, RecordConfig, RecordSource, Recorder, StartTime};
 use wvt_io::session::{default_path, is_session_file, Session};
@@ -115,6 +116,11 @@ pub fn call(op: u32, request: &[u8]) -> Result<Vec<u8>, Failure> {
             let (path, rate, samples) = (arg!(), arg!(u32), arg!(Vec<f64>));
             let samples: Vec<f32> = samples.iter().map(|&v| v as f32).collect();
             wav::WavWriter::create(&path, rate)?.write(&samples)?;
+        }
+        80 => {
+            let (name, path) = (arg!(String), arg!());
+            let (fp, fs, fc) = (arg!(FormatParams), arg!(f64), arg!(f64));
+            dsp_ops::run(&name, &path, fp, fs, fc, &arg!(Vec<f64>))?.put(&mut o);
         }
         _ => return Err(Failure::BadRequest),
     }

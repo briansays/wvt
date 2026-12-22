@@ -80,6 +80,8 @@ enum class Op : uint32_t {
     ParseSI = 61,
     Record = 70,
     Wav = 71,
+    // For parity_dsp:
+    Dsp = 80,
 };
 
 // Runs a function. True: `answer` is its result as a message. False: it is

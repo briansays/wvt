@@ -14,6 +14,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 bstr.workspace = true
 wvt-common.workspace = true
+wvt-dsp.workspace = true
 wvt-io.workspace = true
 wvt-siggen.workspace = true
 

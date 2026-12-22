@@ -1,6 +1,7 @@
 //! The C ABI of the Rust port (`rust/cpp/wvt_rust.h`). It exists only as long
 //! as C++ and Rust modules are linked together, until the cutover.
-pub mod ops;
+pub mod dsp_ops;
+mod ops;
 pub mod wire;
 
 use bstr::BStr;

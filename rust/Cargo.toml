@@ -16,8 +16,10 @@ libc = "0.2"
 memmap2 = "0.9"
 png = "0.18"
 regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode-perl"] }
+rustfft = "6"
 tempfile = "3"
 wvt-common = { path = "crates/wvt-common" }
+wvt-dsp = { path = "crates/wvt-dsp" }
 wvt-io = { path = "crates/wvt-io" }
 wvt-siggen = { path = "crates/wvt-siggen" }
 

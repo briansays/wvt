@@ -72,3 +72,26 @@ target_compile_options(parity_check PRIVATE ${WVT_WARNINGS})
 foreach(_g json numbers blue meta annotations session chain params samples recorder)
   add_test(NAME parity_${_g} COMMAND parity_check "${CMAKE_SOURCE_DIR}/tools/fuzz/corpus" ${_g})
 endforeach()
+
+# The signal processing: the values agree within limits, not bit for bit. It
+# also times both sides (parity_dsp --bench FILE).
+#
+# std::sort leaves equal elements in any order, and with a threshold in the noise
+# the tracks of the detection depend on it. Rust sorts are stable, so the C++
+# side of the comparison gets stable sorts too.
+foreach(_f detect live_detect)
+  file(READ "${CMAKE_SOURCE_DIR}/src/dsp/${_f}.cpp" _text)
+  string(REPLACE "std::sort(" "std::stable_sort(" _text "${_text}")
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/${_f}.cpp" CONTENT "${_text}" @ONLY)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/${_f}.cpp")
+  list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/${_f}.cpp")
+endforeach()
+add_executable(parity_dsp "${_rust_dir}/cpp/parity_dsp.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
+  src/dsp/dsp.cpp src/dsp/engine.cpp src/dsp/measure.cpp ${_parity_stable}
+  src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
+target_include_directories(parity_dsp PRIVATE src "${_rust_dir}/cpp")
+target_link_libraries(parity_dsp PRIVATE wvt_rust wvt_gpu wvt_os imgui_implot Threads::Threads)
+target_compile_options(parity_dsp PRIVATE ${WVT_WARNINGS})
+foreach(_g filter peak segment waterfall demod channel groups live)
+  add_test(NAME parity_dsp_${_g} COMMAND parity_dsp ${_g})
+endforeach()
