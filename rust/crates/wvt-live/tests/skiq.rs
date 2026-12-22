@@ -247,7 +247,7 @@ fn losses() {
 #[test]
 fn transmitter() {
     let env = env(&[]);
-    assert_eq!(transmit::drivers(), ["skiq"]);
+    assert!(transmit::drivers().contains(&"skiq"));
     let t = transmit::open(&tx_config()).unwrap();
     let g = t.gain_range();
     assert_eq!((g.min, g.max, g.step, g.agc), (0.0, 89.75, 0.25, false));
@@ -310,7 +310,9 @@ fn transmit_ports() {
     let reference = |r: &str| tx_error(&TxConfig { reference: r.into(), ..tx_config() });
     assert_eq!(reference("gpsdo"), "Sidekiq reference must be internal or external (got 'gpsdo')");
     assert!(reference("external").contains("the SDK's ref_clock app"));
-    assert!(tx_error(&TxConfig { driver: "uhd".into(), ..tx_config() }).contains("without UHD support"));
+    if !cfg!(feature = "uhd") {
+        assert!(tx_error(&TxConfig { driver: "uhd".into(), ..tx_config() }).contains("without UHD support"));
+    }
 
     let tone = Tone::new(0.5);
     let t = transmit::open(&tx_on_port("j1 (trx a1)")).unwrap();
