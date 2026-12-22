@@ -113,9 +113,10 @@ inline constexpr int64_t kSuppressMaxGap = 16384;
 inline constexpr int kSuppressGapOrder = 32;
 
 // A box: [t0, t1] (s, file time) by [fLo, fHi] (absolute Hz), before the margins.
-// The shape of a signal: the cells of the scan's spectrogram that were over
-// the threshold in its box. Cell (r, k) is [t0 + r dt, t0 + (r + 1) dt] by
-// [f0 + k df, f0 + (k + 1) df]; on is rows x bins, row-major.
+// The shape of a signal: its cells in the scan's spectrogram (over the
+// threshold, and not of another signal that crosses its box). Cell (r, k) is
+// [t0 + r dt, t0 + (r + 1) dt] by [f0 + k df, f0 + (k + 1) df]; on is
+// rows x bins, row-major.
 //
 // sk: the spectral kurtosis of the signal (Nita and Gary): in each of its cells,
 // V = (M + 1) / (M - 1) (M S2 / S1^2 - 1) over the M FFTs of the cell's row

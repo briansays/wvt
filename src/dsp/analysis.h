@@ -330,6 +330,7 @@ struct Detection {
     double peakDb = -200;           // the largest cell (dBFS in one bin)
     double snrDb = 0;               // the mean of its cells over the noise floor
     int64_t cells = 0;
+    int group = -1;                 // its index in the groups of detectGroups (detect.h)
     double bw() const { return fHi - fLo; }
     double duration() const { return t1 - t0; }
 };
