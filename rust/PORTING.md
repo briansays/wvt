@@ -78,6 +78,10 @@ still runs its own.
 ## Commands
 
 ```sh
+# Before a push, from the root: the checks of GitHub on this computer (Linux and the Windows
+# compile in Docker). rust/check.sh --list has more: clang-tidy, sanitizers, fuzzing
+rust/check.sh
+
 # In rust/
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
@@ -133,6 +137,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   stops at the first block that starts after the samples it needs, but a longer
   block after that one can still reach them. Rust goes on to all of them. `parity_dsp`
   compares with a C++ copy that has this fixed.
+- **Detection on arm64**: C++ from gcc and from clang can give a few cells to another signal,
+  because they round the drift of a track in another order. Rust does as clang.
 - **Cancel with shapes**: a bin of the tone fit can be exactly on the edge of a cell of
   the shape. The last bit of the edge decides whether the bin counts, and in rare cases
   another peak is subtracted in one block. On arm64 this bit is not the same: clang makes
@@ -151,6 +157,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **A sound card that goes away** while it plays shows as an error in the statistics.
 - **Protobuf format files** use the crates `protox` and `prost-reflect`, always built in.
   An error in a `.proto` file has their words, not those of `protoc`.
+- **Binary numbers in a format file** (`match.type = u8 @ 4 == 0b1`) are an error on every
+  system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
 - **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
   window, the radios (`--tx` too, but `--tx-dry-run` works) and `--gpu on`. `--help` has no

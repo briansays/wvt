@@ -79,13 +79,26 @@ endforeach()
 # std::sort leaves equal elements in any order, and with a threshold in the noise
 # the tracks of the detection depend on it. Rust sorts are stable, so the C++
 # side of the comparison gets stable sorts too.
+#
+# The drift of a track is rounded to a bin. On arm64, clang and gcc merge the roundings of
+# its sum in another order, and C++ itself gives other groups for a track on a half. Rust
+# does as clang.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+  set(_drift "std::fma(0.7, tr.vel, 0.3 * moved)")
+else()
+  set(_drift "0.7 * tr.vel + 0.3 * moved")
+endif()
 foreach(_f detect live_detect)
   file(READ "${CMAKE_SOURCE_DIR}/src/dsp/${_f}.cpp" _text)
   string(REPLACE "std::sort(" "std::stable_sort(" _text "${_text}")
+  string(REPLACE "0.7 * tr.vel + 0.3 * moved" "${_drift}" _text "${_text}")
   file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/${_f}.cpp" CONTENT "${_text}" @ONLY)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/${_f}.cpp")
   list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/${_f}.cpp")
 endforeach()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_property(SOURCE "${CMAKE_BINARY_DIR}/parity/detect.cpp" PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
 # The second pass of the tone fit reads the frequencies of the neighbours while
 # other threads refine them, so its result changes from run to run. Rust takes the
 # frequencies of the first pass, and here C++ does too.

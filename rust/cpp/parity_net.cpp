@@ -279,7 +279,11 @@ std::string anyCase(std::string s) {
 std::string whole() {
     if (chance(12))
         return word({"0", "010", "0x10", "09", "-1", "+1", "0x", "1e3", "", "99999999999999999999", "18446744073709551615", "-128",
-                     "-129", "255", "256", "65535", "65536", "0b1", "-0", "--1", "1 2"});
+                     "-129", "255", "256", "65535", "65536",
+#ifndef __GLIBC__
+                     "0b1",  // strtol of glibc 2.38 takes it, others and Rust do not
+#endif
+                     "-0", "--1", "1 2"});
     return n(below(100));
 }
 std::string real() {

@@ -51,7 +51,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        # A macOS runner can take half an hour to start: a push to the port has it only in its
+        # pull request. rust/check.sh runs the same on a Mac.
+        os: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["ubuntu-24.04", "windows-2022"]' || '["ubuntu-24.04", "macos-15", "windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -72,7 +74,7 @@ jobs:
         run: |
           sudo apt-get $APT_OPTS update
           sudo apt-get $APT_OPTS install -y --no-install-recommends build-essential cmake libx11-dev libgl1-mesa-dev \
-            libgl1-mesa-dri xvfb xauth
+            libgl1-mesa-dri libprotobuf-dev libprotoc-dev xvfb xauth
       - name: Build
         working-directory: .
         run: |

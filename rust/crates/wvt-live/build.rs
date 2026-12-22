@@ -12,5 +12,9 @@ fn main() {
             }
         }
         zeromq_src::Build::new().enable_draft(true).build();
+        // libzmq makes a security descriptor for its socket pairs.
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            println!("cargo:rustc-link-lib=advapi32");
+        }
     }
 }

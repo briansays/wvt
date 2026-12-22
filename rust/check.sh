@@ -1,0 +1,118 @@
+#!/bin/bash
+# The checks of .github/workflows on this computer, before a push.
+#
+#   rust/check.sh                 rust, mac, linux and windows
+#   rust/check.sh linux tidy      some checks
+#   rust/check.sh --list
+#
+# The checks in Docker use the processor of this computer: on an Apple Mac, Linux on arm64.
+# Only GitHub has Linux and Windows on x86-64, links libzmq for Windows, and runs the
+# Windows program.
+# JOBS sets the number of compilers (default 6). The logs are in build-check/.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD OUT=$PWD/build-check JOBS=${JOBS:-6}
+RUST_MIN=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' rust/Cargo.toml)
+
+LIST="rust     format, clippy (also for Windows), the oldest Rust version, cargo test
+mac      the C++ program with the Rust modules: build, self-tests, comparison
+linux    in Docker: clippy, cargo test, and the C++ program with the Rust modules
+windows  in Docker: compiles and links for Windows with MinGW, without libzmq, runs nothing
+tidy     in Docker: clang-tidy of the C++ code
+asan     in Docker: the C++ self-tests with the address sanitizer
+tsan     in Docker: the C++ self-tests with the thread sanitizer
+fuzz     in Docker: the C++ parsers, FUZZ seconds each (default 60)"
+
+# A command in the image; build folders and downloads stay in the volume wvt-check.
+in_docker() {
+    docker build -q -t wvt-check --build-arg "RUST_MIN=$RUST_MIN" rust/docker > /dev/null || return 1
+    # The sanitizers need memory at fixed places: setarch -R, which seccomp refuses.
+    docker run --rm --init --security-opt seccomp=unconfined -v "$ROOT:/src:ro" -v wvt-check:/build \
+        -e "JOBS=$JOBS" -e "RUST_MIN=$RUST_MIN" -e "FUZZ=${FUZZ:-60}" -e CARGO_HOME=/build/cargo \
+        -e CARGO_TARGET_DIR=/build/target -w /src/rust wvt-check bash -euxc "$1"
+}
+NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"
+SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
+
+check_rust() (
+    set -ex
+    cd rust
+    export CARGO_TARGET_DIR=$OUT/target
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    rustup target add x86_64-pc-windows-msvc
+    WVT_ZMQ_NO_BUILD=1 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+    rustup toolchain install "$RUST_MIN" --profile minimal
+    cargo "+$RUST_MIN" check --workspace --all-targets --locked
+    cargo test --workspace --locked
+)
+check_mac() (
+    set -ex
+    [ "$(uname)" = Darwin ]
+    cmake -S . -B "$OUT/mac" -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $SIM
+    cmake --build "$OUT/mac" -j "$JOBS"
+    ctest --test-dir "$OUT/mac" --output-on-failure
+)
+check_linux() {
+    in_docker "cargo clippy --workspace --all-targets --locked -- -D warnings
+        cargo \"+\$RUST_MIN\" check --workspace --all-targets --locked
+        cargo test --workspace --locked
+        cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM
+        cmake --build /build/linux -j \$JOBS -- -k 0
+        xvfb-run -a ctest --test-dir /build/linux --output-on-failure"
+}
+check_windows() {
+    # zeromq-src does not build with MinGW: the crates that link libzmq are only checked.
+    in_docker "gnu='--locked --target x86_64-pc-windows-gnu'
+        cargo test --workspace --exclude wvt-live --exclude wvt-cli --no-run \$gnu
+        cargo test -p wvt-live --no-default-features --no-run \$gnu
+        WVT_ZMQ_NO_BUILD=1 cargo check -p wvt-live -p wvt-cli --all-targets \$gnu
+        cmake -G Ninja -S /src -B /build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
+            -DCMAKE_BUILD_TYPE=Release $NO_RADIO -DWVT_WITH_BB=OFF -DWVT_WITH_ZMQ=OFF -DWVT_WITH_PROTOBUF=OFF
+        cmake --build /build/mingw -j \$JOBS -- -k 0"
+}
+check_tidy() {
+    in_docker "cd /src
+        cmake -S /src -B /build/tidy -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON \
+            -DWVT_WITH_CUDA=OFF $SIM -DWVT_WITH_ZMQ=ON
+        tools/run-clang-tidy.sh /build/tidy"
+}
+sanitize() {
+    in_docker "cmake -G Ninja -S /src -B /build/$1 -DWVT_SANITIZE=$1 -DCMAKE_BUILD_TYPE=RelWithDebInfo $NO_RADIO $SIM \
+            -DWVT_WITH_ZMQ=ON
+        cmake --build /build/$1 -j \$JOBS
+        setarch -R ctest --test-dir /build/$1 --output-on-failure"
+}
+check_asan() { sanitize address; }
+check_tsan() { sanitize thread; }
+check_fuzz() {
+    in_docker "all='json chain meta parse_si config zmq_wire zmq_format stream_tcp'
+        cmake -G Ninja -S /src -B /build/fuzz -DWVT_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            $NO_RADIO -DWVT_WITH_AUDIO=OFF
+        cmake --build /build/fuzz -j \$JOBS --target \$(printf 'fuzz_%s ' \$all)
+        cd \$(mktemp -d)
+        for f in \$all; do
+            cp -r /src/tools/fuzz/corpus/\$f corpus-\$f
+            /build/fuzz/fuzz_\$f -max_total_time=\$FUZZ -max_len=4096 corpus-\$f
+        done"
+}
+
+[ "${1:-}" = --list ] && { echo "$LIST"; exit; }
+[ $# -gt 0 ] || set -- rust mac linux windows
+for c in "$@"; do
+    echo "$LIST" | grep -q "^$c " || { echo "no check '$c'; there are:"; echo "$LIST"; exit 2; }
+done
+mkdir -p "$OUT"
+failed=0
+# One after the other: together, the compilers and Docker need more memory than most computers have.
+for c in "$@"; do
+    start=$SECONDS
+    if "check_$c" > "$OUT/$c.log" 2>&1; then
+        echo "ok      $c ($((SECONDS - start)) s)"
+    else
+        failed=1
+        echo "FAILED  $c ($((SECONDS - start)) s), $OUT/$c.log ends with:"
+        tail -30 "$OUT/$c.log" | sed 's/^/    /'
+    fi
+done
+exit $failed
