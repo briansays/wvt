@@ -1,6 +1,12 @@
 //! Builds libzmq 4.3.5 with the draft API (RADIO and DISH), which packages of libzmq
-//! usually do not have.
+//! usually do not have, and finds the libraries of the radios.
 fn main() {
+    println!("cargo:rerun-if-env-changed=WVT_RADIO_NO_LINK");
+    // For the C++ program, which links the libraries of the radios.
+    #[cfg(feature = "rtlsdr")]
+    if std::env::var_os("WVT_RADIO_NO_LINK").is_none() {
+        rtlsdr();
+    }
     println!("cargo:rerun-if-env-changed=WVT_ZMQ_NO_BUILD");
     #[cfg(feature = "zmq")]
     // For lints of another target, without a C++ compiler for it: nothing links then.
@@ -16,5 +22,34 @@ fn main() {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
             println!("cargo:rustc-link-lib=advapi32");
         }
+    }
+}
+
+/// Finds librtlsdr, or builds the simulated one.
+#[cfg(feature = "rtlsdr")]
+fn rtlsdr() {
+    println!("cargo:rerun-if-env-changed=RTLSDR_DIR");
+    #[cfg(feature = "rtlsdr-sim")]
+    {
+        let sim = "../../sim";
+        println!("cargo:rerun-if-changed={sim}");
+        cc::Build::new()
+            .cpp(true)
+            .std("c++17")
+            .include(sim)
+            .file(format!("{sim}/rtlsdr_sim.cpp"))
+            .compile("rtlsdr_sim");
+    }
+    if cfg!(feature = "rtlsdr-sim") {
+        return;
+    }
+    if let Some(dir) = std::env::var_os("RTLSDR_DIR") {
+        let lib = std::path::Path::new(&dir).join("lib");
+        println!("cargo:rustc-link-search=native={}", lib.display());
+        // Some builds for Windows have the prefix in the name.
+        let name = if lib.join("librtlsdr.lib").exists() { "librtlsdr" } else { "rtlsdr" };
+        println!("cargo:rustc-link-lib={name}");
+    } else if let Err(e) = pkg_config::Config::new().atleast_version("0.6").probe("librtlsdr") {
+        panic!("the feature rtlsdr needs librtlsdr (librtlsdr-dev, brew install librtlsdr, or RTLSDR_DIR): {e}");
     }
 }

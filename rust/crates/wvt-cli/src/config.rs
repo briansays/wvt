@@ -1205,6 +1205,37 @@ impl SdrProfile {
         if let Some(v) = self.agc.filter(|_| agc) {
             c.agc = v;
         }
+        let set = |field: &str| used(field) && !kept(&field);
+        if let Some(v) = self.port.as_ref().filter(|_| set("port")) {
+            c.antenna.clone_from(v);
+        }
+        if let Some(v) = self.bandwidth.filter(|_| set("bandwidth")) {
+            c.bandwidth = v;
+        }
+        if let Some(v) = self.reference.filter(|_| set("ref")) {
+            c.reference = v.into();
+        }
+        if let Some(v) = self.channel.filter(|_| set("channel")) {
+            c.channel = v as i32;
+        }
+        if let Some(v) = self.atten.filter(|_| set("atten")) {
+            c.bb_atten = v as i32;
+        }
+        if let Some(v) = self.amp.filter(|_| set("amp")) {
+            c.bb_amp = v as i32;
+        }
+        if let Some(v) = self.ext_ref.filter(|_| set("ext_ref")) {
+            c.ext_ref = v;
+        }
+        if let Some(v) = self.bias_tee.filter(|_| set("bias_tee")) {
+            c.bias_tee = v;
+        }
+        if let Some(v) = self.ppm.filter(|_| set("ppm")) {
+            c.ppm = v as i32;
+        }
+        if let Some(v) = self.direct_sampling.filter(|_| set("direct_sampling")) {
+            c.direct_sampling = v as i32;
+        }
     }
 }
 

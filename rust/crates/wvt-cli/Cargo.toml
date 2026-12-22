@@ -15,6 +15,9 @@ path = "src/main.rs"
 default = ["sound"]
 # The list of sound outputs (on Linux it needs the ALSA headers).
 sound = ["wvt-audio/output"]
+# RTL-SDR receivers (librtlsdr), and for tests the same with a simulated library.
+rtlsdr = ["wvt-live/rtlsdr"]
+rtlsdr-sim = ["rtlsdr", "wvt-live/rtlsdr-sim"]
 
 [dependencies]
 bstr.workspace = true

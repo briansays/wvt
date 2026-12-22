@@ -13,6 +13,10 @@ default = ["zmq"]
 # Without it, only the built-in format on TCP works. Off in the C++ program, which has
 # its own libzmq.
 zmq = ["dep:zeromq-src"]
+# RTL-SDR receivers, with librtlsdr 0.6 or newer: from pkg-config, or the folder $RTLSDR_DIR.
+rtlsdr = ["dep:pkg-config"]
+# For tests: RTL-SDR with the simulated library in rust/sim.
+rtlsdr-sim = ["rtlsdr", "dep:cc"]
 
 [dependencies]
 bstr.workspace = true
@@ -27,10 +31,16 @@ wvt-siggen.workspace = true
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
 
 [build-dependencies]
+cc = { version = "1", optional = true }
+pkg-config = { version = "0.3", optional = true }
 zeromq-src = { version = "=0.3.6", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "rtlsdr"
+required-features = ["rtlsdr-sim"]
 
 [lints]
 workspace = true

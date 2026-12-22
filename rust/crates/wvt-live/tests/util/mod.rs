@@ -76,10 +76,17 @@ impl Sink for Collect {
 /// Runs the device until `done`, at most 3 s.
 pub fn receive(dev: &dyn Device, done: impl Fn(&Received) -> bool) -> Received {
     let r = Arc::<Mutex<Received>>::default();
-    dev.start(Box::new(Collect(r.clone())));
+    dev.start(Box::new(Collect(r.clone()))).unwrap();
     let ok = wait_for(3.0, || done(&r.lock().unwrap()));
     dev.stop();
     let r = std::mem::take(&mut *r.lock().unwrap());
     assert!(ok, "{} bytes and {} gaps in 3 s", r.bytes.len(), r.gaps.len());
     r
+}
+/// Throws the samples away.
+pub struct Nothing;
+impl Sink for Nothing {
+    fn data(&mut self, _: &[u8]) {}
+    fn gap(&mut self, _: Option<i64>, _: &str) {}
+    fn retune(&mut self, _: f64) {}
 }

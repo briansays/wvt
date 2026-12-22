@@ -16,10 +16,10 @@ use crate::{answer, guard, slice, slice_mut, WvtBuf};
 
 const NO_BUF: WvtBuf = WvtBuf { data: null_mut(), len: 0 };
 /// What a message is worth that a mistake in wvt stopped: it is dropped.
-fn flat<T>(r: Result<Result<T, String>, &'static [u8]>) -> Result<T, String> {
+pub fn flat<T>(r: Result<Result<T, String>, &'static [u8]>) -> Result<T, String> {
     r.unwrap_or_else(|e| Err(String::from_utf8_lossy(e).into()))
 }
-fn error(e: &str) -> WvtBuf {
+pub fn error(e: &str) -> WvtBuf {
     answer(1, e.as_bytes())
 }
 fn millis(ms: i32) -> Duration {
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn wvt_rust_wire_parse(
 }
 /// # Safety
 /// `out` and `why` can be written.
-unsafe fn finish<T>(r: Result<T, String>, out: *mut T, why: *mut WvtBuf) -> bool {
+pub unsafe fn finish<T>(r: Result<T, String>, out: *mut T, why: *mut WvtBuf) -> bool {
     // SAFETY: the caller's promise. C++ did not set the values, so nothing is dropped.
     unsafe {
         match r {

@@ -8,15 +8,53 @@ endif()
 
 set(_rust_dir "${CMAKE_SOURCE_DIR}/rust")
 set(_rust_target_dir "${CMAKE_BINARY_DIR}/rust")
-if(WIN32 AND NOT MSVC)
-  set(_rust_lib "${_rust_target_dir}/release/libwvt_rust.a")
+# A MinGW build on another system: the crates for Windows too.
+set(_rust_target "")
+if(CMAKE_CROSSCOMPILING AND MINGW)
+  set(_rust_target --target x86_64-pc-windows-gnu)
+  set(_rust_out "${_rust_target_dir}/x86_64-pc-windows-gnu/release")
 else()
-  set(_rust_lib "${_rust_target_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}wvt_rust${CMAKE_STATIC_LIBRARY_SUFFIX}")
+  set(_rust_out "${_rust_target_dir}/release")
 endif()
+if(WIN32 AND NOT MSVC)
+  set(_rust_lib "${_rust_out}/libwvt_rust.a")
+else()
+  set(_rust_lib "${_rust_out}/${CMAKE_STATIC_LIBRARY_PREFIX}wvt_rust${CMAKE_STATIC_LIBRARY_SUFFIX}")
+endif()
+
+# The radios. Rust has its own drivers for them, and the C++ side links their libraries.
+option(WVT_RTLSDR_SIM "Build the RTL-SDR backend with a simulated library (needs WVT_WITH_RUST and WVT_WITH_RTLSDR=OFF)" OFF)
+set(_rust_features "")
+set(_radio_libs "")
+if(WVT_RTLSDR_SIM)
+  if(NOT WVT_WITH_RTLSDR STREQUAL "OFF")
+    message(FATAL_ERROR "WVT_RTLSDR_SIM=ON needs WVT_WITH_RTLSDR=OFF: a program cannot have both libraries")
+  endif()
+  add_library(rtlsdr_sim STATIC "${_rust_dir}/sim/rtlsdr_sim.cpp")
+  target_include_directories(rtlsdr_sim PUBLIC "${_rust_dir}/sim")
+  target_compile_options(rtlsdr_sim PRIVATE ${WVT_WARNINGS})
+  target_sources(wvt PRIVATE src/device/sdr_rtlsdr.cpp)
+  target_compile_definitions(wvt PRIVATE WVT_HAVE_RTLSDR WVT_RTLSDR_HAS_BIAS_TEE)
+  set(_radio_libs rtlsdr_sim)
+  set(_rust_rtlsdr TRUE)
+elseif(RTLSDR_FOUND AND WVT_RTLSDR_HAS_BIAS_TEE)
+  set(_radio_libs wvt_rtlsdr)
+  set(_rust_rtlsdr TRUE)
+elseif(RTLSDR_FOUND)
+  message(STATUS "wvt: the RTL-SDR backend stays in C++, because this librtlsdr is older than 0.6.0")
+endif()
+if(_rust_rtlsdr)
+  list(APPEND _rust_features rtlsdr)
+endif()
+list(JOIN _rust_features "," _features)
+if(_features)
+  set(_features --features "${_features}")
+endif()
+
 # cargo knows what is up to date, so it runs in each build.
 add_custom_target(wvt_rust_build
-  COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}"
-          "${CARGO_EXECUTABLE}" build --release --locked --package wvt-ffi --manifest-path "${_rust_dir}/Cargo.toml"
+  COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" WVT_RADIO_NO_LINK=1
+          "${CARGO_EXECUTABLE}" build --release --locked ${_rust_target} --package wvt-ffi ${_features} --manifest-path "${_rust_dir}/Cargo.toml"
   BYPRODUCTS "${_rust_lib}"
   COMMENT "Building the Rust modules" USES_TERMINAL VERBATIM)
 add_library(wvt_rust STATIC IMPORTED GLOBAL)
@@ -24,14 +62,21 @@ set_target_properties(wvt_rust PROPERTIES IMPORTED_LOCATION "${_rust_lib}")
 add_dependencies(wvt_rust wvt_rust_build)
 # What the Rust standard library needs from the system.
 if(WIN32)
-  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp advapi32)
+  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs} kernel32 ntdll userenv ws2_32 dbghelp advapi32)
 elseif(NOT APPLE)
-  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS} m)
+  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs} Threads::Threads ${CMAKE_DL_LIBS} m)
+else()
+  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs})
 endif()
 
 # The modules that Rust replaces: src/<name>.cpp becomes rust/cpp/<file>.cpp.
 set(_rust_modules src/common/json.cpp src/io/bluefile.cpp src/io/iq_file.cpp src/io/session.cpp src/io/sigmf_annotate.cpp
   src/net/zmq_wire.cpp src/net/stream_tcp.cpp src/net/zmq_format.cpp)
+set(_rust_radios "")
+if(_rust_rtlsdr)
+  list(APPEND _rust_radios src/device/sdr_rtlsdr.cpp)
+endif()
+list(APPEND _rust_modules ${_rust_radios})
 # Parts of zmq_format in C++ that nothing needs any more. zmq_check still tests the last two.
 set(_rust_dropped src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp)
 
@@ -49,6 +94,9 @@ foreach(_t IN LISTS _targets)
       get_filename_component(_name ${_m} NAME)
       list(TRANSFORM _sources REPLACE "^${_m}$" "${_rust_dir}/cpp/${_name}")
       set(_changed TRUE)
+      if(_m IN_LIST _rust_radios)
+        list(APPEND _sources "${_rust_dir}/cpp/radio.cpp")
+      endif()
     endif()
   endforeach()
   if("src/net/zmq_format.cpp" IN_LIST _original)
@@ -180,6 +228,26 @@ foreach(_g message address tracker frames format target decode encode)
   add_test(NAME parity_net_${_g} COMMAND parity_net "${CMAKE_SOURCE_DIR}" ${_g})
 endforeach()
 
+# The radios on simulated libraries: the same calls, texts and samples.
+if(_rust_rtlsdr)
+  add_executable(parity_radio "${_rust_dir}/cpp/parity_radio.cpp" "${_rust_dir}/cpp/radio.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
+    src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp src/dsp/dsp.cpp
+    src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
+  target_include_directories(parity_radio PRIVATE src "${_rust_dir}/cpp")
+  target_link_libraries(parity_radio PRIVATE wvt_rust wvt_os imgui_implot Threads::Threads)
+  target_compile_options(parity_radio PRIVATE ${WVT_WARNINGS})
+  target_sources(parity_radio PRIVATE src/device/sdr_rtlsdr.cpp)
+  target_compile_definitions(parity_radio PRIVATE WVT_HAVE_RTLSDR WVT_RTLSDR_HAS_BIAS_TEE WVT_PARITY_RTLSDR)
+  if(NOT WVT_RTLSDR_SIM)
+    # In the program itself, the simulator goes before the real library.
+    target_sources(parity_radio PRIVATE "${_rust_dir}/sim/rtlsdr_sim.cpp")
+  endif()
+  add_test(NAME parity_radio_rtlsdr COMMAND parity_radio rtlsdr)
+endif()
+
+if(CMAKE_CROSSCOMPILING)
+  return()  # wvt-rs has a libzmq of its own, which does not build with MinGW
+endif()
 # wvt-rs: the functions without a window. It passes the command-line checks of wvt, and
 # gives the same texts and files; each program receives the stream of the other.
 set(_cli_features "")
@@ -189,6 +257,11 @@ if(NOT APPLE AND NOT WIN32)
   if(NOT WVT_ALSA_INCLUDE OR NOT WVT_PKG_CONFIG)
     set(_cli_features --no-default-features)
   endif()
+endif()
+if(WVT_RTLSDR_SIM)
+  list(APPEND _cli_features --features rtlsdr-sim)
+elseif(_rust_rtlsdr AND NOT WIN32)
+  list(APPEND _cli_features --features rtlsdr)
 endif()
 set(_cli_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" "WVT=$<TARGET_FILE:wvt>" "${CARGO_EXECUTABLE}")
 set(_cli_args --release --locked --package wvt-cli ${_cli_features} --manifest-path "${_rust_dir}/Cargo.toml")

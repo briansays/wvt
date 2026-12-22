@@ -1,9 +1,11 @@
 //! Live streams: the devices without hardware, the publisher and the receiver of network
-//! streams, and the engine that connects a device to its readers.
+//! streams, the radios, and the engine that connects a device to its readers.
 pub mod device;
 pub mod live;
 pub mod publish;
 pub mod receive;
+#[cfg(feature = "rtlsdr")]
+mod rtlsdr;
 pub mod signals;
 pub mod synthetic;
 #[cfg(feature = "zmq")]

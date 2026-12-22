@@ -176,7 +176,7 @@ impl LiveEngine {
         let bytes = ((2.0 * dev.sample_rate()) as i64).saturating_mul(bps).clamp(16 << 20, 1 << 30);
         let ring = Arc::new(SampleRing::new(bytes / bps, bps as usize));
         let (fresh_from, marks) = (Arc::new(AtomicI64::new(0)), Arc::<Mutex<Marks>>::default());
-        dev.start(Box::new(RingSink { ring: ring.clone(), fresh_from: fresh_from.clone(), marks: marks.clone() }));
+        dev.start(Box::new(RingSink { ring: ring.clone(), fresh_from: fresh_from.clone(), marks: marks.clone() }))?;
         log_debug!("live", "stream started");
         log_debug!(
             "live",

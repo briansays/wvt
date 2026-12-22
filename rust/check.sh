@@ -17,7 +17,7 @@ RUST_MIN=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' rust/Cargo.toml)
 LIST="rust     format, clippy (also for Windows), the oldest Rust version, cargo test
 mac      the C++ program with the Rust modules: build, self-tests, comparison
 linux    in Docker: clippy, cargo test, and the C++ program with the Rust modules
-windows  in Docker: compiles and links for Windows with MinGW, without libzmq, runs nothing
+windows  in Docker: compiles and links for Windows with MinGW, without libzmq: C++, C++ with Rust; runs nothing
 tidy     in Docker: clang-tidy of the C++ code
 asan     in Docker: the C++ self-tests with the address sanitizer
 tsan     in Docker: the C++ self-tests with the thread sanitizer
@@ -33,6 +33,8 @@ in_docker() {
 }
 NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"
 SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
+# The radio drivers in Rust, with their simulated libraries.
+RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features wvt-live/rtlsdr-sim,wvt-cli/rtlsdr-sim"
 
 check_rust() (
     set -ex
@@ -40,11 +42,13 @@ check_rust() (
     export CARGO_TARGET_DIR=$OUT/target
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy $RADIO -- -D warnings
     rustup target add x86_64-pc-windows-msvc
     WVT_ZMQ_NO_BUILD=1 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
     rustup toolchain install "$RUST_MIN" --profile minimal
     cargo "+$RUST_MIN" check --workspace --all-targets --locked
     cargo test --workspace --locked
+    cargo test -p wvt-live --features rtlsdr-sim --locked --test rtlsdr
 )
 check_mac() (
     set -ex
@@ -57,7 +61,8 @@ check_linux() {
     in_docker "cargo clippy --workspace --all-targets --locked -- -D warnings
         cargo \"+\$RUST_MIN\" check --workspace --all-targets --locked
         cargo test --workspace --locked
-        cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM
+        cargo test -p wvt-live --features rtlsdr-sim --locked --test rtlsdr
+        cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM -DWVT_RTLSDR_SIM=ON
         cmake --build /build/linux -j \$JOBS -- -k 0
         xvfb-run -a ctest --test-dir /build/linux --output-on-failure"
 }
@@ -66,10 +71,14 @@ check_windows() {
     in_docker "gnu='--locked --target x86_64-pc-windows-gnu'
         cargo test --workspace --exclude wvt-live --exclude wvt-cli --no-run \$gnu
         cargo test -p wvt-live --no-default-features --no-run \$gnu
-        WVT_ZMQ_NO_BUILD=1 cargo check -p wvt-live -p wvt-cli --all-targets \$gnu
+        WVT_ZMQ_NO_BUILD=1 cargo check $RADIO --target x86_64-pc-windows-gnu
         cmake -G Ninja -S /src -B /build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
             -DCMAKE_BUILD_TYPE=Release $NO_RADIO -DWVT_WITH_BB=OFF -DWVT_WITH_ZMQ=OFF -DWVT_WITH_PROTOBUF=OFF
-        cmake --build /build/mingw -j \$JOBS -- -k 0"
+        cmake --build /build/mingw -j \$JOBS -- -k 0
+        cmake -G Ninja -S /src -B /build/mingw-rust -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
+            -DCMAKE_BUILD_TYPE=Release $NO_RADIO -DWVT_WITH_BB=OFF -DWVT_WITH_ZMQ=OFF -DWVT_WITH_PROTOBUF=OFF \
+            -DWVT_WITH_RUST=ON -DWVT_RTLSDR_SIM=ON
+        cmake --build /build/mingw-rust -j \$JOBS -- -k 0"
 }
 check_tidy() {
     in_docker "cd /src

@@ -11,7 +11,7 @@ use wvt_common::num::fmt_si;
 use wvt_io::format::{Cf32, SampleFormat};
 use wvt_siggen::bus::{bus, BusGen};
 
-use crate::device::{AtomicF64, Device, Sink, StreamConfig};
+use crate::device::{AtomicF64, Device, GainRange, Sink, StreamConfig};
 
 struct Controls {
     fc: AtomicF64,
@@ -112,12 +112,13 @@ fn run(c: &Controls, rate: f64, late: &str, mut src: Box<dyn Source>, mut sink: 
 }
 
 impl Device for Synthetic {
-    fn start(&self, sink: Box<dyn Sink>) {
+    fn start(&self, sink: Box<dyn Sink>) -> Result<(), String> {
         self.stop();
         self.controls.quit.store(false, Relaxed);
         let (c, rate, late, src) = (self.controls.clone(), self.rate, self.late, (self.make)());
         let thread = std::thread::spawn(move || run(&c, rate, late, src, sink));
         *self.thread.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
+        Ok(())
     }
     fn stop(&self) {
         self.controls.quit.store(true, Relaxed);
@@ -145,6 +146,9 @@ impl Device for Synthetic {
     }
     fn gain(&self) -> f64 {
         self.controls.gain.get()
+    }
+    fn gain_range(&self) -> GainRange {
+        GainRange { max: 60.0, ..Default::default() }
     }
     fn description(&self) -> BString {
         self.description.into()

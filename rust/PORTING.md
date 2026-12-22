@@ -14,10 +14,11 @@ port, until the last module is done.
 | `crates/wvt-siggen` | `src/siggen`: waveforms, chain files, playback, previews, output to files, transmit limits |
 | `crates/wvt-audio` | `src/audio`: demodulation to audio, the sound card, playback of files and live streams, export to WAV |
 | `crates/wvt-net` | `src/net` (without the ZMQ sockets): the message of the stream, TCP, format files, Protobuf |
-| `crates/wvt-live` | `src/device` without the radios, `net/zmq_pub`: devices, the simulator, ZMQ, publisher and receiver, the live engine, recording on a signal |
+| `crates/wvt-live` | `src/device` and `net/zmq_pub`: devices, the radios (RTL-SDR so far), the simulator, ZMQ, publisher and receiver, the live engine, recording on a signal |
 | `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
-| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, and `parity_net` for the messages |
+| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
+| `sim/` | simulated radio libraries, for tests without hardware (those of the BB60 and the Sidekiq are in `tools/`) |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
 | `fuzz/` | cargo-fuzz targets (nightly Rust) |
 
@@ -36,7 +37,7 @@ port, until the last module is done.
 
 Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
-are done.
+are done. Phase 4, the radios, is in progress: each one also needs a test with real hardware.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -67,12 +68,13 @@ A change to one of these C++ files after the commit in the table must be made in
 | `net/zmq_wire`, `net/stream_tcp` | `wvt_net::{wire, tcp, poll}` | ea96b97 | yes |
 | `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | yes: `wvt` then needs no libprotobuf |
 | `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
-| `device/sdr_device` (without the radios), `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
+| `device/sdr_device` (without `uhdDeviceInfo`, the Sidekiq helpers and `openTx`), `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
 | `device/live`, `device/live_signals` (without the GPU, the rows on the screen and the density) | `wvt_live::{live, signals}` | ea96b97 | no |
-| `app/cli`, `app/config`, `app/main` (without the window and the radios) | `wvt_cli` | ea96b97 | no |
+| `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; not tested with a real device yet |
+| `app/cli`, `app/config`, `app/main` (without the window and the other radios) | `wvt_cli` | ea96b97 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
-progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net` or the tests of `wvt-cli` cover the module, but the C++ program
+progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net`, `parity_radio` or the tests of `wvt-cli` cover the module, but the C++ program
 still runs its own.
 
 ## Commands
@@ -103,6 +105,13 @@ build-rust/parity_siggen --seconds 10 --seed 7 run file                 # the ge
 build-rust/parity_siggen --bench
 
 build-rust/parity_net . --seconds 10 --seed 7 message decode            # the network
+
+# The radios. The programs that can receive from an RTL-SDR (librtlsdr from pkg-config, or
+# the folder $RTLSDR_DIR), and the tests with a simulated library
+cargo build --release -p wvt-cli --features rtlsdr                      # in rust/
+cargo test -p wvt-live --features rtlsdr-sim                            # in rust/
+build-rust/parity_radio --seconds 10 --seed 7 rtlsdr
+cmake -S . -B build-sim -DWVT_WITH_RUST=ON -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON   # wvt with a simulated RTL-SDR
 
 # wvt-rs against the C++ program: texts, files, and a stream in both directions
 WVT=../build-rust/wvt cargo test --release -p wvt-cli                    # in rust/
@@ -166,8 +175,10 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
 - **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
-  window, the radios (`--tx` too, but `--tx-dry-run` works) and `--gpu on`. `--help` has no
+  window, the radios other than the RTL-SDR (`--tx` too, but `--tx-dry-run` works) and `--gpu on`. `--help` has no
   part about the mouse and the keys.
+- **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
+  the C++ backend.
 - **libzmq** is built from source by the crate `zeromq-src`, with the draft API that UDP
   needs. `WVT_ZMQ_NO_BUILD=1` leaves it out of a `cargo clippy` for another system.
 
@@ -182,5 +193,5 @@ the window hands the waveform to the device.
 - Windows: the version number in `os::system_description`.
 - `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
-- `siggen/siggen_out`: `TxEngine`, and the radios in `src/device` (the radio phase).
+- `siggen/siggen_out`: `TxEngine`, and the USRP, BB60 and Sidekiq in `src/device` (the radio phase).
 - `device/live`: the rows on the screen, the density and the GPU (the UI phase).

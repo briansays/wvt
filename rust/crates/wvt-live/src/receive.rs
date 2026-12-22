@@ -19,7 +19,7 @@ use wvt_net::format::{CounterEvent, MessageCounter, StreamFormat, Target};
 use wvt_net::tcp::{Client, Endpoint};
 use wvt_net::wire::{self, Event, Header, Info, Kind, Message, Tracker};
 
-use crate::device::{AtomicF64, Device, Sink, StreamConfig};
+use crate::device::{AtomicF64, Device, GainRange, Sink, StreamConfig};
 #[cfg(feature = "zmq")]
 use crate::zmq::{self, Opt, Socket};
 #[cfg(feature = "zmq")]
@@ -620,14 +620,15 @@ impl Delivery<'_> {
 }
 
 impl Device for NetworkDevice {
-    fn start(&self, sink: Box<dyn Sink>) {
+    fn start(&self, sink: Box<dyn Sink>) -> Result<(), String> {
         self.stop();
         let receiver = self.receiver.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let Some(receiver) = receiver else { return };
+        let Some(receiver) = receiver else { return Ok(()) };
         self.shared.quit.store(false, Relaxed);
         self.shared.running.store(true, Relaxed);
         *self.thread.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(std::thread::spawn(move || receiver.run(sink)));
+        Ok(())
     }
     fn stop(&self) {
         self.shared.quit.store(true, Relaxed);
@@ -652,6 +653,11 @@ impl Device for NetworkDevice {
     }
     fn gain(&self) -> f64 {
         self.shared.gain.get()
+    }
+    /// Only to show: the gain of the source.
+    fn gain_range(&self) -> GainRange {
+        let g = self.gain();
+        GainRange { min: g, max: g, step: 0.1, agc: false, ..Default::default() }
     }
     fn description(&self) -> BString {
         let s = &*self.shared;

@@ -1,5 +1,5 @@
 //! wvt-rs: the functions of wvt that need no window. It takes the options of wvt and gives
-//! the same files, texts and exit codes. The window, the radios and the GPU are not here
+//! the same files, texts and exit codes. The window, most radios and the GPU are not here
 //! yet: the options for them are read, and an error says so when a run needs them.
 mod cli;
 mod config;
@@ -116,7 +116,7 @@ fn run(all: Vec<OsString>) -> Run {
     let mut lc = log::Config {
         command_line: bstr::join(" ", &words).into(),
         build: env!("WVT_BUILD").into(),
-        features: log::Features { rtlsdr: false, uhd: false, audio: wvt_audio::output::BUILT },
+        features: log::Features { rtlsdr: cfg!(feature = "rtlsdr"), uhd: false, audio: wvt_audio::output::BUILT },
         ..Default::default()
     };
     log::parse_args(&mut args, &mut lc).map_err(usage)?;
@@ -171,7 +171,7 @@ fn run(all: Vec<OsString>) -> Run {
                 "usage: wvt-rs [options] [file]\n\n\
                  The functions of wvt that need no window: --analyze-out, --extract-out, --audio-out, --gen-out,\n\
                  --no-gui with --record or --publish, and the lists. The options are those of wvt; the ones for\n\
-                 the window, the radios and the GPU have no function in wvt-rs yet.\n",
+                 the window, the GPU and most radios have no function in wvt-rs yet.\n",
             ));
             return Ok(());
         }

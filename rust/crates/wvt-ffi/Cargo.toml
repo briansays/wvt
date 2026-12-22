@@ -11,6 +11,10 @@ publish.workspace = true
 name = "wvt_rust"
 crate-type = ["staticlib", "rlib"]
 
+[features]
+# The radio drivers. The C++ program links their libraries: build with WVT_RADIO_NO_LINK=1.
+rtlsdr = ["wvt-live/rtlsdr"]
+
 [dependencies]
 bstr.workspace = true
 wvt-audio.workspace = true

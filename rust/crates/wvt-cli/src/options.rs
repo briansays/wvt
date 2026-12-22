@@ -268,10 +268,13 @@ fn shape(name: &'static str, to: fn(&mut Options) -> &mut SweepShape) -> impl Fn
 fn sweep(o: &mut Options) {
     (o.have_gen, o.have_sweep) = (true, true);
 }
-/// Checks a device option of a radio; wvt-rs has no radios yet, so the value is not kept.
-fn radio(field: &'static str, check: fn(&BStr) -> Done) -> impl Fn(&mut Options, &BStr) -> Done {
+/// An option of a radio: a device field that an SDR profile leaves then.
+fn radio(
+    field: &'static str,
+    set: impl Fn(&mut StreamConfig, &BStr) -> Done + 'static,
+) -> impl Fn(&mut Options, &BStr) -> Done {
     move |o, v| {
-        check(v)?;
+        set(&mut o.dev, v)?;
         o.given.push(field);
         Ok(())
     }
@@ -513,39 +516,39 @@ pub fn table() -> Cli<Options> {
         "--atten",
         "auto|0|10|20|30",
         "BB60 attenuator (default auto)",
-        radio("atten", |v| {
-            let ok = ["auto", "0", "10", "20", "30"].iter().any(|w| *v == *w);
-            if ok {
-                Ok(())
-            } else {
-                Err("--atten wants auto, 0, 10, 20 or 30".into())
-            }
+        radio("atten", |d, v| {
+            let all = [("auto", -1), ("0", 0), ("10", 1), ("20", 2), ("30", 3)];
+            d.bb_atten = word(v, &all, "--atten wants auto, 0, 10, 20 or 30")?;
+            Ok(())
         }),
     );
     c.add(
         "--bb-amp",
         "auto|0-3",
         "BB60 amplifier setting (default auto)",
-        radio("amp", |v| {
-            let ok = ["auto", "0", "1", "2", "3"].iter().any(|w| *v == *w);
-            if ok {
-                Ok(())
-            } else {
-                Err("--bb-amp wants auto or 0-3".into())
-            }
+        radio("amp", |d, v| {
+            let all = [("auto", -1), ("0", 0), ("1", 1), ("2", 2), ("3", 3)];
+            d.bb_amp = word(v, &all, "--bb-amp wants auto or 0-3")?;
+            Ok(())
         }),
     );
     c.add(
         "--ext-ref",
         "",
         "BB60: lock to a 10 MHz reference on port 1; Sidekiq: use the external reference clock",
-        radio("ext_ref", |_| Ok(())),
+        radio("ext_ref", |d, _| {
+            d.ext_ref = true;
+            Ok(())
+        }),
     );
     c.add(
         "--antenna",
         "NAME",
         "USRP receive antenna (e.g. RX2, TX/RX) or Sidekiq RF port (e.g. \"J3 (RX A2)\" or J1; default: the device's)",
-        radio("port", |_| Ok(())),
+        radio("port", |d, v| {
+            d.antenna = v.into();
+            Ok(())
+        }),
     );
     c.add(
         "--usrp-channel",
@@ -553,20 +556,60 @@ pub fn table() -> Cli<Options> {
         "USRP receive / transmit channel (X310, N310, X410 have several; default 0)",
         |o, v| {
             o.tx.channel = whole("--usrp-channel", v, 0, 63)?;
+            o.dev.channel = o.tx.channel as i32;
             o.given.push("channel");
             Ok(())
         },
     );
-    c.add("--ref", "SRC", "USRP clock and time reference: internal | external | gpsdo", radio("ref", |_| Ok(())));
+    c.add(
+        "--ref",
+        "SRC",
+        "USRP clock and time reference: internal | external | gpsdo",
+        radio("ref", |d, v| {
+            d.reference = v.into();
+            Ok(())
+        }),
+    );
     c.add(
         "--bandwidth",
         "HZ",
         "USRP analog / BB60 I/Q / Sidekiq RF bandwidth (default: automatic)",
-        radio("bandwidth", |v| parse_si(v).map(drop).ok_or_else(|| "bad bandwidth".into())),
+        radio("bandwidth", |d, v| {
+            d.bandwidth = parse_si(v).ok_or("bad bandwidth")?;
+            Ok(())
+        }),
     );
-    c.add("--bias-tee", "", "RTL-SDR: power an LNA / active antenna over the coax", radio("bias_tee", |_| Ok(())));
-    c.add("--direct-sampling", "I|Q", "RTL-SDR: HF direct sampling (v3: Q)", radio("direct_sampling", |_| Ok(())));
-    c.add("--ppm", "N", "RTL-SDR frequency correction", radio("ppm", |v| whole("--ppm", v, -1000, 1000).map(drop)));
+    c.add(
+        "--bias-tee",
+        "",
+        "RTL-SDR: power an LNA / active antenna over the coax",
+        radio("bias_tee", |d, _| {
+            d.bias_tee = true;
+            Ok(())
+        }),
+    );
+    c.add(
+        "--direct-sampling",
+        "I|Q",
+        "RTL-SDR: HF direct sampling (v3: Q)",
+        radio("direct_sampling", |d, v| {
+            d.direct_sampling = match v.as_bytes() {
+                b"I" | b"i" | b"1" => 1,
+                b"Q" | b"q" | b"2" => 2,
+                _ => 0,
+            };
+            Ok(())
+        }),
+    );
+    c.add(
+        "--ppm",
+        "N",
+        "RTL-SDR frequency correction",
+        radio("ppm", |d, v| {
+            d.ppm = whole("--ppm", v, -1000, 1000)? as i32;
+            Ok(())
+        }),
+    );
     c.action("--list-devices", "print attached devices and GPUs, and exit", |o| {
         o.action = Some(Action::ListDevices);
     });

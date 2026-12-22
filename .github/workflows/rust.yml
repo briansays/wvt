@@ -61,6 +61,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - *alsa
       - run: cargo test --workspace --locked --no-fail-fast
+      - name: The radios, with simulated libraries
+        run: cargo test -p wvt-live --features rtlsdr-sim --locked --test rtlsdr
 
   bridge:
     name: The C++ program with the Rust modules
@@ -78,7 +80,7 @@ jobs:
       - name: Build
         working-directory: .
         run: |
-          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RUST=ON -DWVT_WITH_CUDA=OFF -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON
+          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RUST=ON -DWVT_WITH_CUDA=OFF -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON -DWVT_WITH_UHD=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON
           cmake --build build -j "$(nproc)"
       - name: Self-tests and the comparison with C++
         working-directory: .

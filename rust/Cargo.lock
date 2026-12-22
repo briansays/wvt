@@ -1416,7 +1416,9 @@ name = "wvt-live"
 version = "0.1.0"
 dependencies = [
  "bstr",
+ "cc",
  "libc",
+ "pkg-config",
  "tempfile",
  "windows-sys 0.61.2",
  "wvt-common",

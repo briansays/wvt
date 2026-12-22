@@ -13,17 +13,38 @@ use crate::{receive, synthetic};
 
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
-    /// "sim" | "siggen" | "zmq"
+    /// One of [`drivers`].
     pub driver: String,
-    /// zmq: the stream address; empty = the default address.
+    /// rtlsdr: an index or a serial number; zmq: the stream address. Empty: the first device,
+    /// or the default address.
     pub args: String,
     /// zmq: the message format.
     pub format: StreamFormat,
     pub fc: f64,
     pub rate: f64,
     pub agc: bool,
-    /// dB
+    /// dB; bb: the reference level in dBm.
     pub gain: f64,
+    /// uhd: "RX2", "TX/RX"...; skiq: the RF port. Empty = the device's default.
+    pub antenna: BString,
+    /// Of the analog or the I/Q filter; 0 = automatic.
+    pub bandwidth: f64,
+    /// uhd: the receive channel.
+    pub channel: i32,
+    /// uhd: the clock and time source; empty = the default.
+    pub reference: BString,
+    /// rtlsdr
+    pub bias_tee: bool,
+    /// rtlsdr: 0 off, 1 the I branch, 2 the Q branch.
+    pub direct_sampling: i32,
+    /// rtlsdr: the frequency correction.
+    pub ppm: i32,
+    /// bb: -1 automatic, 0 to 3 = 0, 10, 20, 30 dB.
+    pub bb_atten: i32,
+    /// bb: -1 automatic, 0 to 3.
+    pub bb_amp: i32,
+    /// bb: a 10 MHz reference on port 1; skiq: the external reference clock.
+    pub ext_ref: bool,
 }
 impl Default for StreamConfig {
     fn default() -> Self {
@@ -35,6 +56,16 @@ impl Default for StreamConfig {
             rate: 2.4e6,
             agc: false,
             gain: 30.0,
+            antenna: BString::default(),
+            bandwidth: 0.0,
+            channel: 0,
+            reference: BString::default(),
+            bias_tee: false,
+            direct_sampling: 0,
+            ppm: 0,
+            bb_atten: -1,
+            bb_amp: -1,
+            ext_ref: false,
         }
     }
 }
@@ -52,6 +83,26 @@ pub struct DeviceInfo {
     pub serial: String,
 }
 
+/// The gains that a device takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GainRange {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    /// All of them, when the device has only these.
+    pub steps: Vec<f64>,
+    /// It has automatic gain.
+    pub agc: bool,
+    /// The BB60 has a reference level instead.
+    pub label: &'static str,
+    pub unit: &'static str,
+}
+impl Default for GainRange {
+    fn default() -> Self {
+        GainRange { min: 0.0, max: 50.0, step: 1.0, steps: Vec::new(), agc: true, label: "Gain", unit: "dB" }
+    }
+}
+
 /// Where a device delivers its stream, on its own thread.
 pub trait Sink: Send {
     /// Whole samples in the device's format.
@@ -65,7 +116,7 @@ pub trait Sink: Send {
 
 /// An open receiver. Dropping it stops it.
 pub trait Device: Send + Sync {
-    fn start(&self, sink: Box<dyn Sink>);
+    fn start(&self, sink: Box<dyn Sink>) -> Result<(), String>;
     fn stop(&self);
 
     fn set_center_freq(&self, hz: f64) -> Result<(), String>;
@@ -77,6 +128,7 @@ pub trait Device: Send + Sync {
     fn format(&self) -> SampleFormat;
     /// dB
     fn gain(&self) -> f64;
+    fn gain_range(&self) -> GainRange;
     fn description(&self) -> BString;
     /// A warning to show, not an error.
     fn notes(&self) -> Option<String> {
@@ -107,7 +159,13 @@ impl AtomicF64 {
 }
 
 pub fn drivers() -> &'static [&'static str] {
-    &["sim", "siggen", "zmq"]
+    &[
+        "sim",
+        "siggen",
+        #[cfg(feature = "rtlsdr")]
+        "rtlsdr",
+        "zmq",
+    ]
 }
 
 /// `only`: the devices of this driver.
@@ -120,52 +178,105 @@ pub fn enumerate(only: Option<&str>) -> Vec<DeviceInfo> {
         product: driver.into(),
         serial: String::new(),
     };
-    let all = [
+    let want = |driver: &str| only.is_none_or(|o| o == driver);
+    let mut all: Vec<DeviceInfo> = Vec::new();
+    // A radio that is not there has an entry too: to start it tells what is wrong.
+    for driver in drivers().iter().filter(|d| want(d)) {
+        let Some(name) = radio_name(driver) else { continue };
+        let found = attached(driver);
+        let none =
+            DeviceInfo { driver: driver.to_string(), label: format!("{name} (none detected)"), ..Default::default() };
+        all.extend(if found.is_empty() { vec![none] } else { found });
+    }
+    let others = [
         entry("zmq", &a, &format!("ZMQ stream ({a})")),
         entry("sim", "", "Simulator (synthetic test signals)"),
         entry("siggen", "", "Signal generator loopback"),
     ];
-    all.into_iter().filter(|d| only.is_none_or(|o| o == d.driver)).collect()
+    all.extend(others.into_iter().filter(|d| want(&d.driver)));
+    all
+}
+fn radio_name(driver: &str) -> Option<&'static str> {
+    match driver {
+        "rtlsdr" => Some("RTL-SDR"),
+        _ => None,
+    }
+}
+/// The devices of a radio driver that are there now.
+pub fn attached(driver: &str) -> Vec<DeviceInfo> {
+    match driver {
+        #[cfg(feature = "rtlsdr")]
+        "rtlsdr" => crate::rtlsdr::enumerate(),
+        _ => Vec::new(),
+    }
 }
 
-fn check_sample_rate(driver: &str, rate: f64) -> Result<(), String> {
+const BB_BASE_RATE: f64 = 40e6;
+/// The bb_api for macOS decimates by 128 at most.
+const BB_MAX_DECIMATION: u32 = if cfg!(target_os = "macos") { 128 } else { 8192 };
+
+/// Checks a rate against what the driver can do; gives a warning for one that often loses
+/// samples. The limit of a USRP or a Sidekiq depends on the model, which only `open` knows.
+pub fn check_sample_rate(driver: &str, rate: f64) -> Result<Option<String>, String> {
     if !(rate > 0.0) {
         return Err("sample rate must be positive".into());
     }
-    let what = match driver {
-        "sim" => "simulator",
-        "siggen" => "loopback",
-        _ => return Ok(()),
-    };
-    if rate > 20e6 {
-        return Err(format!("{what} sample rate is limited to 20 MS/s"));
+    let above = |limit: f64, warning: &str| (rate > limit).then(|| warning.to_string());
+    match driver {
+        // The limits of the resampler in the RTL2832U.
+        "rtlsdr" => {
+            if !(rate > 225e3 && rate <= 300e3 || rate > 900e3 && rate <= 3.2e6) {
+                let got = fmt_si(rate, "S/s", 4);
+                return Err(format!("RTL-SDR sample rate must be 225-300 kS/s or 0.9-3.2 MS/s (got {got})"));
+            }
+            Ok(above(2.4e6, "RTL-SDR rates above 2.4 MS/s often drop samples"))
+        }
+        "uhd" if rate > 500e6 => Err("USRP sample rate is limited to 500 MS/s".into()),
+        "uhd" => Ok(above(100e6, "rates above 100 MS/s need a 10 GbE (or faster) link and a fast host")),
+        "bb" => {
+            let lo = BB_BASE_RATE / f64::from(BB_MAX_DECIMATION);
+            if rate > BB_BASE_RATE * 1.001 || rate < lo * 0.999 {
+                return Err(format!(
+                    "BB60 sample rate must be 40 MS/s divided by a power of 2, from {} to 40 MS/s",
+                    fmt_si(lo, "S/s", 4)
+                ));
+            }
+            Ok(above(10e6, "BB60 rates above 10 MS/s need a fast CPU (the API filters on the host)"))
+        }
+        "skiq" if rate > 250e6 => Err("Sidekiq sample rate is limited to 250 MS/s".into()),
+        "skiq" => Ok(above(61.44e6, "recording above 61.44 MS/s needs a fast NVMe disk (4 bytes per sample)")),
+        "sim" | "siggen" if rate > 20e6 => {
+            let what = if driver == "sim" { "simulator" } else { "loopback" };
+            Err(format!("{what} sample rate is limited to 20 MS/s"))
+        }
+        _ => Ok(None),
     }
-    Ok(())
 }
 
 /// Opens and sets up a device; it does not stream yet.
 pub fn open(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
     log_info!(
         "device",
-        "opening {}{}{}: {} at {}, gain {}, antenna default, bandwidth auto",
+        "opening {}{}{}: {} at {}, gain {}, antenna {}, bandwidth {}",
         cfg.driver,
         if cfg.args.is_empty() { "" } else { ":" },
         cfg.args,
         fmt_si(cfg.rate, "S/s", 6),
         fmt_si(cfg.fc, "Hz", 9),
-        if cfg.agc { "auto".into() } else { fmt_si(cfg.gain, "dB", 4) }
+        if cfg.agc { "auto".into() } else { fmt_si(cfg.gain, "dB", 4) },
+        if cfg.antenna.is_empty() { "default".into() } else { cfg.antenna.to_string() },
+        if cfg.bandwidth > 0.0 { fmt_si(cfg.bandwidth, "Hz", 4) } else { "auto".into() }
     );
-    check_sample_rate(&cfg.driver, cfg.rate).inspect_err(|e| log_debug!("device", "rejected: {e}"))?;
-    let dev: Result<Arc<dyn Device>, String> = match cfg.driver.as_str() {
-        "sim" => Ok(Arc::new(synthetic::simulator(cfg))),
-        "siggen" => Ok(Arc::new(synthetic::generator_loopback(cfg))),
-        "zmq" => receive::NetworkDevice::open(cfg).map(|d| Arc::new(d) as _),
-        d @ ("rtlsdr" | "uhd" | "bb" | "skiq") => {
-            Err(format!("this wvt was built without {d} support (see Live devices in docs/MANUAL.md)"))
-        }
-        d => Err(format!("unknown device driver '{d}' (use sim, siggen, rtlsdr, uhd, bb, skiq or zmq)")),
-    };
-    let dev = dev.inspect_err(|e| log_debug!("device", "open failed: {e}"))?;
+    if cfg.driver == "rtlsdr" {
+        let bias_tee = if cfg.bias_tee { "on" } else { "off" };
+        let (direct, ppm) = (cfg.direct_sampling, cfg.ppm);
+        log_debug!("device", "rtlsdr options: bias-tee {bias_tee}, direct sampling {direct}, ppm {ppm}");
+    }
+    let warning = check_sample_rate(&cfg.driver, cfg.rate).inspect_err(|e| log_debug!("device", "rejected: {e}"))?;
+    if let Some(w) = warning {
+        log_debug!("device", "rate check: {w}");
+    }
+    let dev = open_driver(cfg).inspect_err(|e| log_debug!("device", "open failed: {e}"))?;
     let (rate, fc) = (dev.sample_rate(), dev.center_freq());
     log_info!(
         "device",
@@ -187,4 +298,19 @@ pub fn open(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
         log_debug!("device", "notes: {n}");
     }
     Ok(dev)
+}
+
+/// The part of [`open`] that is the driver's, without the checks of the rate and the log lines.
+pub fn open_driver(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
+    match cfg.driver.as_str() {
+        "sim" => Ok(Arc::new(synthetic::simulator(cfg))),
+        "siggen" => Ok(Arc::new(synthetic::generator_loopback(cfg))),
+        "zmq" => receive::NetworkDevice::open(cfg).map(|d| Arc::new(d) as _),
+        #[cfg(feature = "rtlsdr")]
+        "rtlsdr" => crate::rtlsdr::RtlSdr::open(cfg).map(|d| Arc::new(d) as _),
+        d if ["rtlsdr", "uhd", "bb", "skiq"].contains(&d) => {
+            Err(format!("this wvt was built without {d} support (see Live devices in docs/MANUAL.md)"))
+        }
+        d => Err(format!("unknown device driver '{d}' (use sim, siggen, rtlsdr, uhd, bb, skiq or zmq)")),
+    }
 }
