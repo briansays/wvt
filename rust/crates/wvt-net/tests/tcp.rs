@@ -204,3 +204,20 @@ fn a_server_that_closes() {
     drop(srv);
     assert_eq!(reader.join().unwrap().unwrap(), "the publisher closed the connection");
 }
+
+#[test]
+fn no_wait_reads_what_has_arrived() {
+    let at = Endpoint::parse("127.0.0.1:0", true).unwrap();
+    let srv = Server::listen(&at).unwrap();
+    let mut c = Client::connect(&Endpoint { port: srv.port(), ..at }, 2000 * MS).unwrap();
+    assert!(poll_until(&srv, 2, || srv.client_count() == 1));
+    let mut m = Vec::new();
+    while c.receive(&mut m, 100 * MS).unwrap() {} // the info message
+    let sent = data(0, 10);
+    srv.broadcast(&sent, 10);
+    srv.poll(Duration::ZERO, &info);
+    thread::sleep(200 * MS);
+    assert_eq!(c.receive(&mut m, Duration::ZERO), Ok(true));
+    assert_eq!(m, sent);
+    assert_eq!(c.receive(&mut m, Duration::ZERO), Ok(false));
+}

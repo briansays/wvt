@@ -1,0 +1,36 @@
+[package]
+name = "wvt-live"
+description = "Live streams of wvt: the devices, the network publisher and receiver, the live engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["zmq"]
+# Format files and UDP, with a libzmq built from source (a C++ compiler is needed).
+# Without it, only the built-in format on TCP works. Off in the C++ program, which has
+# its own libzmq.
+zmq = ["dep:zeromq-src"]
+
+[dependencies]
+bstr.workspace = true
+libc.workspace = true
+wvt-common.workspace = true
+wvt-dsp.workspace = true
+wvt-io.workspace = true
+wvt-net.workspace = true
+wvt-siggen.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+[build-dependencies]
+zeromq-src = { version = "=0.3.6", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

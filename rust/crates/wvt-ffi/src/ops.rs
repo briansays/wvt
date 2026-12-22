@@ -126,6 +126,17 @@ pub fn call(op: u32, request: &[u8]) -> Result<Vec<u8>, Failure> {
         }
         90..=99 => siggen_ops::call(op, &mut i).ok_or(Failure::BadRequest)?.put(&mut o),
         100..=119 => net_ops::call(op, &mut i).ok_or(Failure::BadRequest)?.put(&mut o),
+        // The first samples of the simulator, for the comparison with C++.
+        120 => {
+            let (rate, anchor, fc) = (arg!(f64), arg!(f64), arg!(f64));
+            let (gain, blocks, block) = (arg!(f64), arg!(usize), arg!(usize));
+            let mut sim = wvt_live::synthetic::Simulator::new(rate, anchor);
+            let mut samples = Vec::new();
+            for _ in 0..blocks {
+                sim.generate(fc, 10f64.powf((gain - 30.0) / 20.0), block, &mut samples);
+            }
+            BString::from(samples).put(&mut o);
+        }
         _ => return Err(Failure::BadRequest),
     }
     if i.0.is_empty() {

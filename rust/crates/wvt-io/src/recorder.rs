@@ -247,6 +247,43 @@ pub struct Recorder {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Marks the retunes of the device in a recording, from any thread.
+#[derive(Clone)]
+pub struct RetuneMark(Arc<Job>);
+impl RetuneMark {
+    /// Starts a new SigMF capture segment at the current stream position. A
+    /// BLUE file keeps its first frequency and counts the retunes.
+    pub fn note(&self, fc: f64) {
+        let job = &*self.0;
+        if !job.active.load(Acquire) {
+            return;
+        }
+        let mut s = job.lock();
+        match job.cfg.container {
+            FileContainer::Raw => {}
+            FileContainer::Blue => {
+                s.retunes += 1;
+                if s.retunes == 1 {
+                    log_warn!(
+                        "record",
+                        "retune to {fc:.0} Hz: a BLUE file keeps only its first frequency (retunes are counted in WVT_RETUNES)"
+                    );
+                }
+            }
+            FileContainer::SigMf => {
+                // About: the retune takes effect a few USB buffers after this point.
+                let start = (job.ring.written() - job.start).max(0);
+                if s.captures.last().is_some_and(|c| c.start >= start) {
+                    s.captures.pop();
+                }
+                s.captures.push(Capture { start, fc, datetime: iso_time(time::now()) });
+                s.meta_dirty = true;
+                log_debug!("record", "retune to {fc:.0} Hz at sample {start}: new capture segment");
+            }
+        }
+    }
+}
+
 impl Drop for Recorder {
     fn drop(&mut self) {
         self.stop();
@@ -299,33 +336,15 @@ impl Recorder {
         self.job.as_ref().map(|j| j.cfg.container)
     }
 
-    /// Starts a new SigMF capture segment at the current stream position. A
-    /// BLUE file keeps its first frequency and counts the retunes.
+    /// See [`RetuneMark::note`].
     pub fn note_retune(&self, fc: f64) {
-        let Some(job) = self.running() else { return };
-        let mut s = job.lock();
-        match job.cfg.container {
-            FileContainer::Raw => {}
-            FileContainer::Blue => {
-                s.retunes += 1;
-                if s.retunes == 1 {
-                    log_warn!(
-                        "record",
-                        "retune to {fc:.0} Hz: a BLUE file keeps only its first frequency (retunes are counted in WVT_RETUNES)"
-                    );
-                }
-            }
-            FileContainer::SigMf => {
-                // About: the retune takes effect a few USB buffers after this point.
-                let start = (job.ring.written() - job.start).max(0);
-                if s.captures.last().is_some_and(|c| c.start >= start) {
-                    s.captures.pop();
-                }
-                s.captures.push(Capture { start, fc, datetime: iso_time(time::now()) });
-                s.meta_dirty = true;
-                log_debug!("record", "retune to {fc:.0} Hz at sample {start}: new capture segment");
-            }
+        if let Some(m) = self.retune_mark() {
+            m.note(fc);
         }
+    }
+    /// For the thread of a device that marks its retunes.
+    pub fn retune_mark(&self) -> Option<RetuneMark> {
+        self.job.clone().map(RetuneMark)
     }
 
     /// Adds a SigMF annotation at ring position `at`. Ignored for the other

@@ -481,7 +481,8 @@ impl Client {
         Err(ConnectError { text: format!("cannot connect to {to}: {why}"), refused })
     }
 
-    /// Puts the next message in `message`. `false`: none in `timeout`. `Err`: the server
+    /// Puts the next message in `message`. `false`: none in `timeout` (zero: none has
+    /// arrived). `Err`: the server
     /// closed the connection, or it failed.
     pub fn receive(&mut self, message: &mut Vec<u8>, timeout: Duration) -> Result<bool, String> {
         let until = Instant::now() + timeout;
@@ -491,16 +492,18 @@ impl Client {
                 message.extend_from_slice(m);
                 return Ok(true);
             }
+            // Also with no time left, this reads what has arrived.
             let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Ok(false);
-            }
             let _ = self.stream.set_read_timeout(Some(left.max(Duration::from_millis(1))));
             match self.stream.read(&mut self.rx) {
                 Ok(0) if self.reader.got_hello() => return Err("the publisher closed the connection".into()),
                 Ok(0) => return Err("the connection closed before the wvt hello (not a wvt publisher?)".into()),
                 Ok(n) => self.reader.feed(&self.rx[..n]),
-                Err(e) if would_block(&e) => {}
+                Err(e) if would_block(&e) => {
+                    if left.is_zero() {
+                        return Ok(false);
+                    }
+                }
                 Err(e) => return Err(error_text(&e)),
             }
         }

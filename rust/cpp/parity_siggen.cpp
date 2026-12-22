@@ -8,10 +8,12 @@
 //
 // Exit status is nonzero when anything differs.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -23,10 +25,13 @@
 #include <vector>
 
 #include "common/os.h"
+#include "device/sdr_device.h"
 #include "siggen/siggen.h"
 #include "siggen/siggen_out.h"
 #include "wire_siggen.h"
 #include "wvt_rust.h"
+
+std::unique_ptr<SdrDevice> openSimDevice(const StreamConfig& cfg, std::string&);  // src/device/sdr_sim.cpp
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -472,6 +477,59 @@ void limits() {
     judge("\"" + s[0] + "\" \"" + s[1] + "\"", e, fromRust(Op::SiggenLimits, s, g, fc, rate, db));
 }
 
+// The simulated receiver runs in real time, so several run side by side. 2.3 s
+// have all its signals: the bursts, the chirp and the fade.
+void simulators() {
+    struct Run {
+        StreamConfig cfg;
+        double fc = 0;
+        std::vector<uint8_t> bytes;
+        size_t blocks = 0, block = 0;
+        std::thread th;
+    };
+    std::vector<Run> runs(6);
+    for (Run& r : runs) {
+        r.cfg.rate = pick({1e6, 2e6, 2.4e6, 250e3, 1.234567e6, 5e3});
+        r.cfg.fc = pick({100e6, 0.0, 5.9e9, 433.92e6});
+        r.cfg.gain = pick({30.0, 40.0, 0.0, 33.3, 60.0});
+        r.fc = r.cfg.fc + (chance(50) ? 0.0 : uniform(-1, 1) * r.cfg.rate);
+        r.th = std::thread([&r] {
+            std::string err;
+            const auto dev = openSimDevice(r.cfg, err);
+            dev->setCenterFreq(r.fc, err);
+            std::atomic<bool> gap{false};
+            const auto data = [&](const uint8_t* s, int64_t n) {
+                if (gap) return;
+                r.bytes.insert(r.bytes.end(), s, s + n * 4);
+                r.block = (size_t)n;
+                ++r.blocks;
+            };
+            dev->start(data, [&](int64_t, const char*) { gap = true; }, err);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2300));
+            dev->stop();
+        });
+    }
+    for (Run& r : runs) r.th.join();
+    for (const Run& r : runs) {
+        std::string err, got;
+        rust::call(Op::LiveSim, &got, err, r.cfg.rate, r.cfg.fc, r.fc, r.cfg.gain, r.blocks, r.block);
+        ++compared;
+        // A last bit of a phase moves a sample here and there by 1.
+        size_t moved = 0, wrong = got.size() == r.bytes.size() ? 0 : 1;
+        for (size_t i = 0; !wrong && i + 1 < got.size(); i += 2) {
+            int16_t a = 0, b = 0;
+            memcpy(&a, r.bytes.data() + i, 2);
+            memcpy(&b, got.data() + i, 2);
+            moved += a != b;
+            if (std::abs(a - b) > 1) wrong = i + 1;
+        }
+        if (!wrong && moved <= got.size() / 2 / 100 && r.blocks) continue;
+        ++different;
+        printf("%s: rate %g fc %g/%g gain %g: %zu blocks, %zu values moved by 1, first wrong byte %zu (sizes %zu, %zu) %s\n", group.c_str(), r.cfg.rate,
+               r.cfg.fc, r.fc, r.cfg.gain, r.blocks, moved, wrong, r.bytes.size(), got.size(), err.c_str());
+    }
+}
+
 // --------------------------------------------------------------------------
 int bench() {
     rng.seed(1);
@@ -519,7 +577,7 @@ int bench() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::vector<std::pair<std::string, void (*)()>> groups{{"run", runs}, {"load", loads}, {"preview", previews}, {"file", files}, {"text", texts}, {"limits", limits}};
+    const std::vector<std::pair<std::string, void (*)()>> groups{{"run", runs}, {"load", loads}, {"preview", previews}, {"file", files}, {"text", texts}, {"limits", limits}, {"sim", simulators}};
     std::vector<std::string> only;
     uint64_t seed = 1;
     bool times = false;

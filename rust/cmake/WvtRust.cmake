@@ -115,7 +115,7 @@ add_executable(parity_siggen "${_rust_dir}/cpp/parity_siggen.cpp" "${_rust_dir}/
 target_include_directories(parity_siggen PRIVATE src "${_rust_dir}/cpp")
 target_link_libraries(parity_siggen PRIVATE wvt_rust wvt_os imgui_implot Threads::Threads)
 target_compile_options(parity_siggen PRIVATE ${WVT_WARNINGS})
-foreach(_g run load preview file text limits)
+foreach(_g run load preview file text limits sim)
   add_test(NAME parity_siggen_${_g} COMMAND parity_siggen ${_g})
 endforeach()
 
