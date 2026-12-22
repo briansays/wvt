@@ -180,7 +180,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **A publisher that fails** closes its socket at once, not when the stream stops.
 - **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
   window, the USRP, `--tx` (but `--tx-dry-run` works) and `--gpu on`. `--help` has no
-  part about the mouse and the keys.
+  part about the mouse and the keys. Without a window, it does not know the scale of the display:
+  the default of `ui.scale` is 1, also on a Retina display.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
   the C++ backend.
 - **A Sidekiq that receives while the transmitter opens**: on an AD9361 card the timestamps of

@@ -324,7 +324,8 @@ fn configuration() {
         let text = random_config(&mut r);
         p.write("wvt.conf", &text);
         println!("file {i}:\n{text}");
-        p.same(&["--show-config"]);
+        // Without a window: else C++ has the scale of the display as the default.
+        p.same(&["--show-config", "--headless"]);
         p.same(&["--write-config", "-"]);
     }
     p.write("wvt.conf", "tx.allow = 902e6:928e6\ntx.max_gain_db = 20\nblue.type = 2000\ngpu = off\n");
