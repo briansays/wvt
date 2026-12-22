@@ -20,6 +20,10 @@ rtlsdr-sim = ["rtlsdr", "dep:cc"]
 # Signal Hound BB60 receivers. $BB_API_DIR is the folder with libbb_api.
 bb60 = []
 bb60-sim = ["bb60", "dep:cc"]
+# Epiq Sidekiq cards, only on Linux. $SIDEKIQ_SDK_DIR is the folder of the SDK.
+skiq = ["dep:cc", "dep:pkg-config"]
+# Not on Windows.
+skiq-sim = ["skiq"]
 
 [dependencies]
 bstr.workspace = true
@@ -48,6 +52,10 @@ required-features = ["rtlsdr-sim"]
 [[test]]
 name = "bb60"
 required-features = ["bb60-sim"]
+
+[[test]]
+name = "skiq"
+required-features = ["skiq-sim"]
 
 [lints]
 workspace = true

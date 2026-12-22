@@ -15,6 +15,7 @@ crate-type = ["staticlib", "rlib"]
 # The radio drivers. The C++ program links their libraries: build with WVT_RADIO_NO_LINK=1.
 rtlsdr = ["wvt-live/rtlsdr"]
 bb60 = ["wvt-live/bb60"]
+skiq = ["wvt-live/skiq"]
 
 [dependencies]
 bstr.workspace = true

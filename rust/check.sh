@@ -34,8 +34,9 @@ in_docker() {
 NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"
 SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
 # The radio drivers in Rust, with their simulated libraries.
-RADIOS=rtlsdr-sim,bb60-sim
-RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features $RADIOS"
+# The SDK of the Sidekiq is not for Windows.
+RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features rtlsdr-sim,bb60-sim"
+RADIO_TESTS="-p wvt-live --features rtlsdr-sim,bb60-sim,skiq-sim --locked --lib --test rtlsdr --test bb60 --test skiq"
 
 check_rust() (
     set -ex
@@ -43,13 +44,13 @@ check_rust() (
     export CARGO_TARGET_DIR=$OUT/target
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy $RADIO -- -D warnings
+    cargo clippy $RADIO,skiq-sim -- -D warnings
     rustup target add x86_64-pc-windows-msvc
     WVT_ZMQ_NO_BUILD=1 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
     rustup toolchain install "$RUST_MIN" --profile minimal
     cargo "+$RUST_MIN" check --workspace --all-targets --locked
     cargo test --workspace --locked
-    cargo test -p wvt-live --features $RADIOS --locked --test rtlsdr --test bb60
+    cargo test $RADIO_TESTS
 )
 check_mac() (
     set -ex
@@ -62,7 +63,7 @@ check_linux() {
     in_docker "cargo clippy --workspace --all-targets --locked -- -D warnings
         cargo \"+\$RUST_MIN\" check --workspace --all-targets --locked
         cargo test --workspace --locked
-        cargo test -p wvt-live --features $RADIOS --locked --test rtlsdr --test bb60
+        cargo test $RADIO_TESTS
         cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM -DWVT_RTLSDR_SIM=ON
         cmake --build /build/linux -j \$JOBS -- -k 0
         xvfb-run -a ctest --test-dir /build/linux --output-on-failure"

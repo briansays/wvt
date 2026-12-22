@@ -4,7 +4,8 @@ use std::ptr::null_mut;
 use std::sync::Arc;
 
 use bstr::BString;
-use wvt_live::device::{self, Device, DeviceInfo, Sink, StreamConfig};
+use wvt_live::device::{self, Caps, Device, DeviceInfo, Sink, StreamConfig};
+use wvt_live::transmit::{self, Transmitter, TxConfig, TxStats};
 
 use crate::net_abi::{error, finish, flat};
 use crate::wire::{In, Wire};
@@ -186,6 +187,18 @@ pub unsafe extern "C" fn wvt_rust_radio_gains(d: *const Radio) -> WvtBuf {
     let g = unsafe { &*d }.0.gain_range();
     message(|o| ((g.min, g.max, g.step), g.steps, g.agc, g.unit == "dBm").put(o))
 }
+/// # Safety
+/// `d` is an open radio.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_radio_caps(d: *const Radio) -> WvtBuf {
+    // SAFETY: the caller's promise.
+    let Caps { product, usb, channels, antennas, refs, freq, rate, bandwidth } = unsafe { &*d }.0.caps();
+    message(|o| {
+        (product, usb, channels).put(o);
+        (antennas, refs).put(o);
+        (freq, rate, bandwidth).put(o);
+    })
+}
 /// The attached devices of a driver.
 ///
 /// # Safety
@@ -206,4 +219,140 @@ fn message(write: impl FnOnce(&mut Vec<u8>)) -> WvtBuf {
     let mut b = Vec::new();
     write(&mut b);
     answer(0, &b)
+}
+
+// ---- transmitters ---------------------------------------------------------------------
+
+/// The transmitter of a C++ object.
+pub struct Tx(Arc<dyn Transmitter>);
+
+impl Wire for TxConfig {
+    fn put(&self, _: &mut Vec<u8>) {
+        unreachable!("only C++ sends it")
+    }
+    fn get(i: &mut In) -> Option<Self> {
+        Some(TxConfig {
+            driver: i.get()?,
+            args: i.get()?,
+            antenna: i.get()?,
+            fc: i.get()?,
+            rate: i.get()?,
+            gain: i.get()?,
+            bandwidth: i.get()?,
+            channel: i.get()?,
+            reference: i.get()?,
+        })
+    }
+}
+
+/// Where the samples come from: a C++ object.
+struct Source {
+    context: *mut c_void,
+    fill: unsafe extern "C" fn(*mut c_void, samples: *mut f32, count: usize),
+}
+// SAFETY: the caller of `wvt_rust_tx_start` promises that the function can run on the thread
+// of the device.
+unsafe impl Send for Source {}
+impl Source {
+    fn fill(&self, samples: &mut [[f32; 2]]) {
+        // SAFETY: as above; the samples stay during the call.
+        unsafe { (self.fill)(self.context, samples.as_mut_ptr().cast(), samples.len()) }
+    }
+}
+
+/// Null: `why` tells the reason.
+///
+/// # Safety
+/// `config` points to `len` bytes; `why` can be written.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_open(config: *const u8, len: usize, why: *mut WvtBuf) -> *mut Tx {
+    // SAFETY: the caller's promise.
+    let mut i = In(unsafe { slice(config, len) });
+    let r = guard(|| match i.get::<TxConfig>() {
+        Some(cfg) if i.0.is_empty() => transmit::open_driver(&cfg),
+        _ => Err("internal error: the transmitter settings do not fit".into()),
+    });
+    match flat(r) {
+        Ok(t) => Box::into_raw(Box::new(Tx(t))),
+        Err(e) => {
+            // SAFETY: the caller's promise.
+            unsafe { why.write(error(&e)) };
+            null_mut()
+        }
+    }
+}
+/// Stops it too.
+///
+/// # Safety
+/// `t` came from `wvt_rust_tx_open` and nothing uses it any more.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_close(t: *mut Tx) {
+    // SAFETY: the caller's promise.
+    let t = unsafe { Box::from_raw(t) };
+    let _ = guard(|| {
+        t.0.stop();
+        drop(t);
+    });
+}
+/// # Safety
+/// `t` is an open transmitter, `why` can be written, and `fill` can be called from another
+/// thread until the transmitter stops.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_start(
+    t: *const Tx,
+    context: *mut c_void,
+    fill: unsafe extern "C" fn(*mut c_void, samples: *mut f32, count: usize),
+    why: *mut WvtBuf,
+) -> bool {
+    let source = Source { context, fill };
+    // SAFETY: the caller's promise.
+    let t = unsafe { &*t };
+    let r = flat(guard(|| t.0.start(Box::new(move |s: &mut [[f32; 2]]| source.fill(s)))));
+    // SAFETY: the caller's promise.
+    unsafe { finish(r, &mut (), why) }
+}
+/// # Safety
+/// `t` is an open transmitter.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_stop(t: *const Tx) {
+    // SAFETY: the caller's promise.
+    let t = unsafe { &*t };
+    let _ = guard(|| t.0.stop());
+}
+/// # Safety
+/// `t` is an open transmitter, `why` can be written.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_tune(t: *const Tx, hz: f64, why: *mut WvtBuf) -> bool {
+    // SAFETY: the caller's promise.
+    let t = unsafe { &*t };
+    let r = flat(guard(|| t.0.set_center_freq(hz)));
+    // SAFETY: the caller's promise.
+    unsafe { finish(r, &mut (), why) }
+}
+/// # Safety
+/// `t` is an open transmitter, `why` can be written.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_gain(t: *const Tx, db: f64, why: *mut WvtBuf) -> bool {
+    // SAFETY: the caller's promise.
+    let t = unsafe { &*t };
+    let r = flat(guard(|| t.0.set_gain(db)));
+    // SAFETY: the caller's promise.
+    unsafe { finish(r, &mut (), why) }
+}
+/// All that the C++ object tells.
+///
+/// # Safety
+/// `t` is an open transmitter.
+#[no_mangle]
+pub unsafe extern "C" fn wvt_rust_tx_state(t: *const Tx) -> WvtBuf {
+    // SAFETY: the caller's promise.
+    let t = &*unsafe { &*t }.0;
+    let (g, TxStats { sent, underflows, sequence_errors, time_errors }) = (t.gain_range(), t.stats());
+    message(|o| {
+        (t.center_freq(), t.sample_rate(), t.gain()).put(o);
+        ((g.min, g.max, g.step), g.steps, g.agc).put(o);
+        (t.description(), t.antenna()).put(o);
+        (t.notes().unwrap_or_default(), t.fatal_error().unwrap_or_default()).put(o);
+        (sent, underflows, sequence_errors, time_errors).put(o);
+    })
 }

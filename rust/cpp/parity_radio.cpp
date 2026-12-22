@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -25,6 +27,9 @@
 #include "common/os.h"
 #include "device/sdr_device.h"
 #include "radio.h"
+#ifdef WVT_HAVE_SKIQ
+#include "sidekiq_api.h"  // the simulator's, for skiq_sim_tx_state
+#endif
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -128,11 +133,14 @@ std::string stream(SdrDevice& d, size_t want, bool restarts, const Step& during)
         before = power(got) + ", then " + (during.kind == 0 ? "tuned" : "level") + " " + num(during.value) + ": ";
         const bool changed = during.kind == 0 ? d.setCenterFreq(during.value, err) : d.setGain(false, during.value, err);
         before += changed ? "ok " : err + " ";
-        {
-            std::lock_guard<std::mutex> lk(m);
-            got.clear();
+        // The first delivery can have samples from before the change.
+        for (int k = 0; k < 2; ++k) {
+            {
+                std::lock_guard<std::mutex> lk(m);
+                got.clear();
+            }
+            wait();
         }
-        wait();
     }
     const std::string fatal = d.fatalError();
     d.stop();
@@ -154,26 +162,38 @@ struct Driver {
     bool restarts;                            // a change of the device starts its stream again
     std::vector<double> fcs;                  // to tune to
     std::function<StreamConfig()> settings;   // random settings, and the environment
+    // In place of all this: makes a random session, which runs with one of the drivers.
+    std::function<std::function<void(Run&, bool rust)>()> session;
 };
 
-// The log has times in it: "12 ms" becomes "# ms".
+// The log has times in it, and what depends on them: "12 ms" becomes "# ms".
 std::string maskTimes(const std::string& s) {
     std::string out;
     for (size_t i = 0; i < s.size();) {
         size_t j = i;
         while (j < s.size() && isdigit((unsigned char)s[j])) ++j;
-        if (j > i && s.compare(j, 3, " ms") == 0) out += '#';
+        const auto unit = [&](const char* u) { return s.compare(j, strlen(u), u) == 0; };
+        if (j > i && (unit(" ms") || unit(" samples, ") || unit(" underruns"))) out += '#';
         else out += s.substr(i, std::max<size_t>(j - i, 1));
         i = std::max(j, i + 1);
     }
     return out;
 }
 
-std::string run(const Open& open, const List& list, bool restarts, const StreamConfig& c, const std::vector<Step>& steps) {
+// What `play` did, with the calls to the library and the log.
+template <class F>
+std::string recorded(F play) {
     clearFile(callsPath);
     fflush(logStream);
     clearFile(logPath);
     Run r;
+    play(r);
+    logFlush();
+    fflush(logStream);
+    return r.text + "calls:\n" + fileText(callsPath) + "log:\n" + maskTimes(fileText(logPath));
+}
+
+void play(Run& r, const Open& open, const List& list, bool restarts, const StreamConfig& c, const std::vector<Step>& steps) {
     std::vector<DeviceInfo> all;
     list(all);
     r.list(all);
@@ -195,9 +215,6 @@ std::string run(const Open& open, const List& list, bool restarts, const StreamC
     } else {
         r.line("error", err);
     }
-    logFlush();
-    fflush(logStream);
-    return r.text + "calls:\n" + fileText(callsPath) + "log:\n" + maskTimes(fileText(logPath));
 }
 
 void setOrUnset(const std::string& name, const std::string& v) {
@@ -249,15 +266,181 @@ StreamConfig rtlsdrSettings() {
     return c;
 }
 
+#ifdef WVT_HAVE_SKIQ
+// The receiver and the transmitter of one card, in any order.
+std::function<void(Run&, bool)> skiqSession() {
+    const std::string v = "WVT_SKIQ_SIM";
+    const bool x4 = chance(45), usb = chance(20);
+    setOrUnset(v + "_PART", x4 ? "x4" : "");
+    setOrUnset(v + "_USB", usb ? "1" : "");
+    setOrUnset(v + "_NONE", chance(3) ? "1" : "");
+    setOrUnset(v + "_BUSY", chance(3) ? "4242" : "");
+    setOrUnset(v + "_FAIL",
+               chance(65) ? "" : pick<std::string>({
+        "get_cards", "is_card_avail", "init", "read_parameters", "read_rf_port_config_avail", "read_rf_port_config",
+        "write_ref_clock_select", "write_iq_order_mode", "read_num_rx_chans", "read_rx_rf_ports_avail_for_hdl", "write_chan_mode",
+        "write_rf_port_config", "write_rf_port_operation", "write_rx_rf_port_for_hdl", "read_rx_rf_port_for_hdl",
+        "write_rx_sample_rate_and_bandwidth", "read_rx_sample_rate_and_bandwidth", "write_rx_LO_freq", "read_rx_LO_freq",
+        "read_rx_gain_index_range", "write_rx_gain_mode", "write_rx_gain", "set_rx_transfer_timeout", "get_rx_transfer_timeout",
+        "start_rx_streaming", "receive", "read_num_tx_chans", "read_tx_rf_ports_avail_for_hdl", "write_tx_rf_port_for_hdl",
+        "read_tx_rf_port_for_hdl", "write_tx_sample_rate_and_bandwidth", "read_tx_sample_rate_and_bandwidth", "write_tx_LO_freq",
+        "read_tx_LO_freq", "write_tx_attenuation", "write_tx_data_flow_mode", "write_tx_block_size", "start_tx_streaming", "transmit"}));
+    unplugged = chance(7);
+    setOrUnset(v + "_UNPLUG", unplugged ? "0.02" : "");
+
+    const auto args = [] { return pick<std::string>({"", "", "", "", "", "WVT01", "#0", "#5", "#x", "#", "#32", "NOPE1"}); };
+    const auto rate = [] { return pick<double>({2e6, 2e6, 2e6, 2e6, 2e6, 2e6, 4e6, 233e3, 100e6, 1e5}); };
+    const auto fc = [] { return pick<double>({100e6, 100e6, 100e6, 100.1e6, 2.4e9, 5.9e9 + 0.4, 10e6, 7e9, -5}); };
+    const auto wide = [] { return pick<double>({0, 0, 0, 1e6, 500e3}); };
+    struct Op {
+        int kind;
+        double value;
+        StreamConfig rx;
+        TxConfig tx;
+    };
+    std::vector<Op> ops;
+    for (size_t k = 2 + below(8); k > 0; --k) {
+        Op o{ops.size() < 2 ? (int)below(2) : (int)below(14), 0, {}, {}};
+        switch (o.kind) {
+            case 4: case 6: o.value = fc(); break;
+            case 5: case 7: o.value = pick<double>({0, 10, 30, 30.3, 61, 100, -5, 89.75, 5.1}); break;
+            case 10: case 11: o.value = pick<double>({0.5, 1, 0.1, 0}); break;
+            default: break;
+        }
+        o.rx.driver = o.tx.driver = "skiq";
+        o.rx.args = args(), o.tx.args = args();
+        o.rx.rate = rate(), o.tx.rate = rate();
+        o.rx.fc = fc(), o.tx.fc = fc();
+        o.rx.bandwidth = wide(), o.tx.bandwidth = wide();
+        o.rx.gain = pick<double>({30, 0, 10.2, 100, -5}), o.tx.gain = pick<double>({30, 0, 10.2, 200, -5});
+        o.rx.agc = chance(20);
+        o.rx.extRef = chance(10);
+        o.tx.ref = pick<std::string>({"", "", "", "", "", "internal", "external", "gpsdo"});
+        o.rx.antenna = pick<std::string>({"", "", "", "J1", "j2", "J1 (RX A1)", "J1 (TRX A1)", "J3 (RX B1)", "j2 (rx a2)", "J9"});
+        o.tx.antenna = pick<std::string>({"", "", "", "J1", "J1 (TX A1)", "j1 (trx a1)", "J7", "J6 (TX A2)", "j8", "J9"});
+        ops.push_back(o);
+    }
+
+    return [ops, usb](Run& r, bool rust) {
+        std::unique_ptr<SdrDevice> rx;
+        std::unique_ptr<SdrTx> tx;
+        double phase = 0;
+        const auto list = [&] {
+            std::vector<DeviceInfo> all;
+            if (rust) rust::listRadios("skiq", all);
+            else enumerateSkiq(all);
+            r.list(all);
+        };
+        const auto rxState = [&] {
+            // Over USB the card is asked for an overload at times, so the note depends on the time.
+            const size_t from = r.text.size();
+            r.state(*rx);
+            const std::string note = "RF overload (input above 0 dBm)";
+            for (size_t at; usb && (at = r.text.find(note, from)) != std::string::npos;) {
+                const bool more = r.text.compare(at - 2, 2, "; ") == 0;
+                r.text.erase(at - (more ? 2 : 0), note.size() + (more ? 2 : 0));
+            }
+            const DeviceCaps c = rx->caps();
+            std::string ports;
+            for (const auto& a : c.antennas) ports += " " + a;
+            r.line("caps", c.product + (c.usb ? " USB " : " ") + num(c.freq.min) + " " + num(c.freq.max) + " " + num(c.rate.min) + " " +
+                               num(c.rate.max) + ports);
+        };
+        const auto txState = [&] {
+            const GainRange g = tx->gainRange();
+            r.line("tx state", num(tx->centerFreq()) + " " + num(tx->sampleRate()) + " " + num(tx->gain()) + " '" + tx->description() +
+                                   "' '" + tx->antenna() + "' '" + tx->notes() + "' '" + tx->fatalError() + "' " + num(g.min) + " " +
+                                   num(g.max) + " " + num(g.step) + (g.agc ? " agc" : ""));
+        };
+        // The state of the simulated transmitter after some blocks.
+        const auto send = [&](double amplitude) {
+            std::string err;
+            const double w = 2 * M_PI * 50e3 / tx->sampleRate();
+            const bool ok = tx->start(
+                [&phase, w, amplitude](std::complex<float>* out, int64_t n) {
+                    for (int64_t i = 0; i < n; ++i, phase = std::fmod(phase + w, 2 * M_PI)) out[i] = std::polar((float)amplitude, (float)phase);
+                },
+                err);
+            if (!ok) return "error: " + err;
+            const int64_t want = unplugged ? INT64_MAX : tx->stats().sent + 20000;
+            const auto end = Clock::now() + std::chrono::seconds(5);
+            while (tx->stats().sent < want && tx->fatalError().empty() && Clock::now() < end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (const std::string fatal = tx->fatalError(); !fatal.empty()) return fatal;
+            skiq_sim_tx_state_t s{};
+            skiq_sim_tx_state(&s);
+            return "handle " + std::to_string(s.hdl) + " port " + std::to_string(s.port) + (s.trxTransmit ? " trx " : " ") + num((double)s.lo) +
+                   " " + std::to_string(s.rate) + " attenuation " + std::to_string(s.atten) + " outside " + std::to_string(s.outOfRange) +
+                   (amplitude > 0 ? " level " + num(std::floor(s.levelDbfs + 0.3)) + " offset " + num(std::round(s.offsetHz / 1e3)) : "") +
+                   " streamed";
+        };
+        const auto receive = [&] { return stream(*rx, 8000, true, {1, 20}); };
+        list();
+        for (const Op& o : ops) {
+            std::string err;
+            bool ok = true;
+            const std::string name = "op " + std::to_string(o.kind) + " " + num(o.value);
+            if (o.kind == 0 || o.kind == 2) {
+                if (rx) continue;
+                rx = rust ? rust::openRadio(o.rx, err) : openSkiqDevice(o.rx, err);
+                // A second one is refused.
+                std::string e2;
+                if (rx && (rust ? rust::openRadio(o.rx, e2) : openSkiqDevice(o.rx, e2))) e2 = "opened twice";
+                r.line("open rx", rx ? "ok, " + e2 : err);
+            } else if (o.kind == 1 || o.kind == 3) {
+                if (tx) continue;
+                tx = rust ? rust::openTransmitter(o.tx, err) : openSkiqTx(o.tx, err);
+                r.line("open tx", tx ? "ok" : err);
+            } else if (o.kind == 12) {
+                rx.reset();
+            } else if (o.kind == 13) {
+                tx.reset();
+            } else if ((o.kind == 4 || o.kind == 5 || o.kind == 8 || o.kind == 9) && rx) {
+                if (o.kind == 4) ok = rx->setCenterFreq(o.value, err);
+                if (o.kind == 5) ok = rx->setGain(false, o.value, err);
+                if (o.kind == 8) ok = rx->setGain(true, 0, err);
+                if (o.kind == 9) r.line("stream", receive());
+                r.line(name, ok ? "ok" : err);
+            } else if ((o.kind == 6 || o.kind == 7 || o.kind == 10 || o.kind == 11) && tx) {
+                if (o.kind == 6) ok = tx->setCenterFreq(o.value, err);
+                if (o.kind == 7) ok = tx->setGain(o.value, err);
+                if (o.kind >= 10) {
+                    r.line("transmit", send(o.value));
+                    // While it sends: a retune, another gain, and the receiver.
+                    if (o.kind == 11 && tx->fatalError().empty()) {
+                        ok = tx->setCenterFreq(o.tx.fc, err);
+                        r.line("retuned", (ok ? "ok" : err) + (tx->setGain(o.tx.gain, err) ? "" : err));
+                        if (rx) r.line("both", receive());
+                        txState();
+                    }
+                    tx->stop();
+                }
+                r.line(name, ok ? "ok" : err);
+            }
+            if (rx) rxState();
+            if (tx) txState();
+        }
+        list();
+        // The last user closes the card.
+        if (ops.size() % 2) rx.reset();
+        tx.reset();
+        rx.reset();
+    };
+}
+#endif
+
 const std::vector<Driver> drivers = {
 #ifdef WVT_HAVE_RTLSDR
     {"rtlsdr", openRtlSdrDevice, rust::openRadio, enumerateRtlSdr,
      [](std::vector<DeviceInfo>& out) { rust::listRadios("rtlsdr", out); }, "WVT_RTLSDR_SIM", false,
-     {100.1e6, 99.9e6, 2e9, -5, 868e6}, rtlsdrSettings},
+     {100.1e6, 99.9e6, 2e9, -5, 868e6}, rtlsdrSettings, {}},
 #endif
 #ifdef WVT_HAVE_BB
     {"bb", openBbDevice, rust::openRadio, enumerateBb, [](std::vector<DeviceInfo>& out) { rust::listRadios("bb", out); },
-     "WVT_BB_SIM", true, {100.1e6, 100e6, 7e9, -5, 868e6, 5.8e9}, bbSettings},
+     "WVT_BB_SIM", true, {100.1e6, 100e6, 7e9, -5, 868e6, 5.8e9}, bbSettings, {}},
+#endif
+#ifdef WVT_HAVE_SKIQ
+    {"skiq", {}, {}, {}, {}, "WVT_SKIQ_SIM", false, {}, {}, skiqSession},
 #endif
 };
 }  // namespace
@@ -294,15 +477,24 @@ int main(int argc, char** argv) {
         os::setEnv((d.sim + "_LOG").c_str(), callsPath.c_str());
         long compared = 0, opened = 0, streamed = 0, different = 0;
         for (const auto start = Clock::now(); std::chrono::duration<double>(Clock::now() - start).count() < seconds;) {
-            const StreamConfig c = d.settings();
+            std::string cpp, rust;
+            if (d.session) {
+                const auto play = d.session();
+                cpp = recorded([&](Run& r) { play(r, false); });
+                rust = recorded([&](Run& r) { play(r, true); });
+            }
+            const StreamConfig c = d.session ? StreamConfig{} : d.settings();
             std::vector<Step> steps;
-            for (size_t k = below(4); k > 0; --k) {
+            for (size_t k = d.session ? 0 : below(4); k > 0; --k) {
                 const int kind = (int)below(4);
                 const double fc = d.fcs[below(d.fcs.size())];
                 const double gain = d.restarts ? pick<double>({-20, 0, 20, -40, -130}) : (double)below(60) - 5;
                 steps.push_back({kind, kind == 0 ? fc : kind == 3 ? pick<double>({1000, 40000}) : gain});
             }
-            const std::string cpp = run(d.cpp, d.cppList, d.restarts, c, steps), rust = run(d.rust, d.rustList, d.restarts, c, steps);
+            if (!d.session) {
+                cpp = recorded([&](Run& r) { play(r, d.cpp, d.cppList, d.restarts, c, steps); });
+                rust = recorded([&](Run& r) { play(r, d.rust, d.rustList, d.restarts, c, steps); });
+            }
             ++compared;
             opened += cpp.find("state: ") != std::string::npos;
             streamed += cpp.find(" streamed") != std::string::npos;

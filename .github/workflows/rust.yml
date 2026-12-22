@@ -5,9 +5,9 @@ name: rust
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -63,6 +63,9 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
       - name: The radios, with simulated libraries
         run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim --locked --test rtlsdr --test bb60
+      - name: The Sidekiq, with a simulated library (its SDK is not for Windows)
+        if: runner.os != 'Windows'
+        run: cargo test -p wvt-live --features skiq-sim --locked --lib --test skiq
 
   bridge:
     name: The C++ program with the Rust modules

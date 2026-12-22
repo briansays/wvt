@@ -103,6 +103,32 @@ impl Default for GainRange {
     }
 }
 
+/// What an open device can do. Empty texts and lists, and ranges of 0, are not known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Caps {
+    /// The model.
+    pub product: String,
+    /// It is on USB, not on the network or in the computer.
+    pub usb: bool,
+    /// The number of receive channels.
+    pub channels: i32,
+    /// The values for [`StreamConfig::antenna`].
+    pub antennas: Vec<String>,
+    /// The values for [`StreamConfig::reference`].
+    pub refs: Vec<String>,
+    // The lowest and the highest value.
+    pub freq: (f64, f64),
+    pub rate: (f64, f64),
+    pub bandwidth: (f64, f64),
+}
+impl Default for Caps {
+    fn default() -> Self {
+        let none = (0.0, 0.0);
+        let (product, antennas, refs) = Default::default();
+        Caps { product, usb: false, channels: 1, antennas, refs, freq: none, rate: none, bandwidth: none }
+    }
+}
+
 /// Where a device delivers its stream, on its own thread.
 pub trait Sink: Send {
     /// Whole samples in the device's format.
@@ -130,6 +156,9 @@ pub trait Device: Send + Sync {
     fn gain(&self) -> f64;
     fn gain_range(&self) -> GainRange;
     fn description(&self) -> BString;
+    fn caps(&self) -> Caps {
+        Caps::default()
+    }
     /// A warning to show, not an error.
     fn notes(&self) -> Option<String> {
         None
@@ -166,6 +195,8 @@ pub fn drivers() -> &'static [&'static str] {
         "rtlsdr",
         #[cfg(feature = "bb60")]
         "bb",
+        #[cfg(feature = "skiq")]
+        "skiq",
         "zmq",
     ]
 }
@@ -202,6 +233,7 @@ fn radio_name(driver: &str) -> Option<&'static str> {
     match driver {
         "rtlsdr" => Some("RTL-SDR"),
         "bb" => Some("Signal Hound BB60"),
+        "skiq" => Some("Sidekiq"),
         _ => None,
     }
 }
@@ -212,6 +244,8 @@ pub fn attached(driver: &str) -> Vec<DeviceInfo> {
         "rtlsdr" => crate::rtlsdr::enumerate(),
         #[cfg(feature = "bb60")]
         "bb" => crate::bb60::enumerate(),
+        #[cfg(feature = "skiq")]
+        "skiq" => crate::skiq::enumerate(),
         _ => Vec::new(),
     }
 }
@@ -311,6 +345,9 @@ pub fn open(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
              {reference}"
         );
     }
+    if cfg.driver == "skiq" {
+        log_debug!("device", "skiq options: external reference {}", if cfg.ext_ref { "on" } else { "off" });
+    }
     let warning = check_sample_rate(&cfg.driver, cfg.rate).inspect_err(|e| log_debug!("device", "rejected: {e}"))?;
     if let Some(w) = warning {
         log_debug!("device", "rate check: {w}");
@@ -349,6 +386,8 @@ pub fn open_driver(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
         "rtlsdr" => crate::rtlsdr::RtlSdr::open(cfg).map(|d| Arc::new(d) as _),
         #[cfg(feature = "bb60")]
         "bb" => crate::bb60::Bb60::open(cfg).map(|d| Arc::new(d) as _),
+        #[cfg(feature = "skiq")]
+        "skiq" => crate::skiq::SkiqRx::open(cfg).map(|d| Arc::new(d) as _),
         d if ["rtlsdr", "uhd", "bb", "skiq"].contains(&d) => {
             Err(format!("this wvt was built without {d} support (see Live devices in docs/MANUAL.md)"))
         }

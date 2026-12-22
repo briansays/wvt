@@ -21,6 +21,9 @@ rtlsdr-sim = ["rtlsdr", "wvt-live/rtlsdr-sim"]
 # Signal Hound BB60 receivers.
 bb60 = ["wvt-live/bb60"]
 bb60-sim = ["bb60", "wvt-live/bb60-sim"]
+# Epiq Sidekiq cards.
+skiq = ["wvt-live/skiq"]
+skiq-sim = ["skiq", "wvt-live/skiq-sim"]
 
 [dependencies]
 bstr.workspace = true

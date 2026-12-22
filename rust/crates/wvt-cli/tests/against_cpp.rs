@@ -636,7 +636,7 @@ fn stream_plain_format() {
 
 /// Both programs with a simulated radio: the same lists, messages and metadata. `good` are
 /// options that record, `bad` those that end with an error.
-#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim"))]
+#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim", feature = "skiq-sim"))]
 fn radio(p: &Pair, driver: &str, good: &[&[&str]], bad: &[&[&str]]) {
     let radios = |o: Output| {
         let text = String::from_utf8(o.stdout).unwrap();
@@ -653,12 +653,16 @@ fn radio(p: &Pair, driver: &str, good: &[&[&str]], bad: &[&[&str]]) {
         let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
         assert_eq!(c.status.code(), r.status.code(), "{args:?}\n{}\n{}", text(&c), text(&r));
         assert_eq!(r.status.success(), k < good.len(), "{args:?}: {}", text(&r));
-        // What the driver and the device layer say, without the time of the line
+        // What the driver and the device layer say, without the times
+        let masked = |l: &str| match l.strip_suffix(" ms").and_then(|l| l.rsplit_once(' ')) {
+            Some((start, _)) => format!("{start} # ms"),
+            None => l.to_string(),
+        };
         let device = |o: &Output| {
             let part = |l: &str| ["device:", "main:", &format!("{driver}:")].iter().find_map(|p| l.find(p));
             let lines = text(o);
             let lines = lines.lines().filter(|l| !l.contains("arguments")).filter_map(|l| part(l).map(|at| &l[at..]));
-            lines.filter(|l| l.contains("device:") || l.contains(driver)).map(String::from).collect::<Vec<_>>()
+            lines.filter(|l| l.contains("device:") || l.contains(driver)).map(masked).collect::<Vec<_>>()
         };
         assert_eq!(device(&c), device(&r), "{args:?}");
         // The samples begin at another moment of the stream, so only their number is the same.
@@ -723,4 +727,27 @@ fn bb60() {
     let bad = [bb(&["--gain", "auto"]), bb(&["-c", "7G"]), vec!["--device", "bb:12"], vec!["--device", "bb:abc"]];
     let options = |all: &[Vec<&'static str>]| all.iter().map(|o| o.clone().leak() as &[_]).collect::<Vec<_>>();
     radio(&p, "bb", &options(&good), &options(&bad));
+}
+
+#[test]
+#[cfg(feature = "skiq-sim")]
+fn sidekiq() {
+    let Some(cpp) = cpp() else { return };
+    let p = Pair::new(cpp);
+    p.write(
+        "wvt.conf",
+        "sdr.0.type = m2\nsdr.0.fc = 100.1e6\nsdr.0.rate = 2e6\nsdr.0.gain_db = 20\nsdr.0.port = J1 (RX A1)\n\
+         sdr.0.bandwidth = 1e6\nsdr.default = 0\n",
+    );
+    let skiq = |more: &[&'static str]| [&["--device", "skiq"], more].concat();
+    let good = [
+        vec![],
+        skiq(&[]),
+        vec!["--device", "skiq:WVT01", "--antenna", "j1 (trx a1)", "--gain", "auto", "-c", "433.92M"],
+        vec!["--device", "skiq:#0", "--no-config", "-r", "1M", "--gain", "10.4"],
+        skiq(&["--no-config"]),
+    ];
+    let bad = [skiq(&["--antenna", "J9"]), skiq(&["-c", "7G"]), skiq(&["--ext-ref"]), vec!["--device", "skiq:#7"]];
+    let options = |all: &[Vec<&'static str>]| all.iter().map(|o| o.clone().leak() as &[_]).collect::<Vec<_>>();
+    radio(&p, "skiq", &options(&good), &options(&bad));
 }

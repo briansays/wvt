@@ -24,7 +24,17 @@ int32_t wvt_rust_radio_format(const void* d);
 bool wvt_rust_radio_marks_retunes(const void* d);
 WvtBuf wvt_rust_radio_texts(const void* d);  // the description, the notes, the fatal error
 WvtBuf wvt_rust_radio_gains(const void* d);
+WvtBuf wvt_rust_radio_caps(const void* d);
 WvtBuf wvt_rust_radio_list(const uint8_t* driver, size_t len);
+
+// The transmitters
+void* wvt_rust_tx_open(const uint8_t* config, size_t len, WvtBuf* why);
+bool wvt_rust_tx_start(const void* t, void* context, void (*fill)(void* context, float* samples, size_t count), WvtBuf* why);
+bool wvt_rust_tx_tune(const void* t, double hz, WvtBuf* why);
+bool wvt_rust_tx_gain(const void* t, double db, WvtBuf* why);
+void wvt_rust_tx_stop(const void* t);
+void wvt_rust_tx_close(void* t);
+WvtBuf wvt_rust_tx_state(const void* t);
 }
 
 namespace wire {
@@ -35,9 +45,25 @@ void fields(A& a, StreamConfig& c) {
 }
 template <class A>
 void fields(A& a, DeviceInfo& d) { a.all(d.driver, d.args, d.label, d.product, d.serial); }
+template <class A>
+void fields(A& a, Range& r) { a.all(r.min, r.max); }
+template <class A>
+void fields(A& a, DeviceCaps& c) { a.all(c.product, c.usb, c.channels, c.antennas, c.refs, c.freq, c.rate, c.bandwidth); }
+template <class A>
+void fields(A& a, TxConfig& c) {
+    a.all(c.driver, c.args, c.antenna, c.fc, c.rate, c.gain, c.bandwidth, c.channel, c.ref);
+}
 }  // namespace wire
 
 namespace {
+template <class F>
+bool done(F f, std::string& err) {
+    WvtBuf why;
+    if (f(&why)) return true;
+    err = rust::take(why);
+    return false;
+}
+
 class Radio : public SdrDevice {
 public:
     explicit Radio(void* d) : d_(d) {}
@@ -83,6 +109,12 @@ public:
         if (level) g.label = "Ref level", g.unit = "dBm";
         return g;
     }
+    DeviceCaps caps() const override {
+        const std::string b = rust::take(wvt_rust_radio_caps(d_));
+        DeviceCaps c;
+        wire::Dec(b).all(c);
+        return c;
+    }
     std::string description() const override { return texts().description; }
     std::string notes() const override { return texts().notes; }
     std::string fatalError() const override { return texts().fatal; }
@@ -99,19 +131,63 @@ private:
         wire::Dec(b).all(t.description, t.notes, t.fatal);
         return t;
     }
-    template <class F>
-    static bool done(F f, std::string& err) {
-        WvtBuf why;
-        if (f(&why)) return true;
-        err = rust::take(why);
-        return false;
-    }
 
     void* d_;
     DataFn data_;
     GapFn gap_;
     RetuneFn retune_;
     int64_t sampleBytes_ = 1;
+};
+
+class Transmitter : public SdrTx {
+public:
+    explicit Transmitter(void* t) : t_(t) {}
+    ~Transmitter() override { wvt_rust_tx_close(t_); }
+    Transmitter(const Transmitter&) = delete;
+    Transmitter& operator=(const Transmitter&) = delete;
+
+    bool start(FillFn fill, std::string& err) override {
+        wvt_rust_tx_stop(t_);  // before the function changes
+        fill_ = std::move(fill);
+        const auto call = [](void* c, float* samples, size_t n) {
+            ((Transmitter*)c)->fill_(reinterpret_cast<std::complex<float>*>(samples), (int64_t)n);
+        };
+        return done([&](WvtBuf* why) { return wvt_rust_tx_start(t_, this, call, why); }, err);
+    }
+    void stop() override { wvt_rust_tx_stop(t_); }
+    bool setCenterFreq(double hz, std::string& err) override {
+        return done([&](WvtBuf* why) { return wvt_rust_tx_tune(t_, hz, why); }, err);
+    }
+    bool setGain(double db, std::string& err) override {
+        return done([&](WvtBuf* why) { return wvt_rust_tx_gain(t_, db, why); }, err);
+    }
+    double centerFreq() const override { return state().fc; }
+    double sampleRate() const override { return state().rate; }
+    double gain() const override { return state().gain; }
+    GainRange gainRange() const override { return state().range; }
+    std::string description() const override { return state().description; }
+    std::string antenna() const override { return state().antenna; }
+    std::string notes() const override { return state().notes; }
+    std::string fatalError() const override { return state().fatal; }
+    Stats stats() const override { return state().stats; }
+
+private:
+    struct State {
+        double fc = 0, rate = 0, gain = 0;
+        GainRange range;
+        std::string description, antenna, notes, fatal;
+        Stats stats;
+    };
+    State state() const {
+        const std::string b = rust::take(wvt_rust_tx_state(t_));
+        State s;
+        wire::Dec(b).all(s.fc, s.rate, s.gain, s.range.min, s.range.max, s.range.step, s.range.steps, s.range.agc, s.description,
+                         s.antenna, s.notes, s.fatal, s.stats.sent, s.stats.underflows, s.stats.seqErrors, s.stats.timeErrors);
+        return s;
+    }
+
+    void* t_;
+    FillFn fill_;
 };
 }  // namespace
 
@@ -133,5 +209,16 @@ void listRadios(const std::string& driver, std::vector<DeviceInfo>& out) {
     std::vector<DeviceInfo> v;
     wire::Dec(b).all(v);
     out.insert(out.end(), v.begin(), v.end());
+}
+
+std::unique_ptr<SdrTx> openTransmitter(const TxConfig& cfg, std::string& err) {
+    init();
+    wire::Enc e;
+    e.all(cfg);
+    WvtBuf why;
+    void* t = wvt_rust_tx_open((const uint8_t*)e.b.data(), e.b.size(), &why);
+    if (t) return std::make_unique<Transmitter>(t);
+    err = take(why);
+    return nullptr;
 }
 }  // namespace rust

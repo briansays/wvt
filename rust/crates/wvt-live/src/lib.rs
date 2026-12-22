@@ -9,6 +9,9 @@ pub mod receive;
 #[cfg(feature = "rtlsdr")]
 mod rtlsdr;
 pub mod signals;
+#[cfg(feature = "skiq")]
+mod skiq;
 pub mod synthetic;
+pub mod transmit;
 #[cfg(feature = "zmq")]
 pub mod zmq;

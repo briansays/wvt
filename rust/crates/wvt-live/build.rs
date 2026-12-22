@@ -8,6 +8,8 @@ fn main() {
         rtlsdr();
         #[cfg(feature = "bb60")]
         bb60();
+        #[cfg(feature = "skiq")]
+        skiq();
     }
     println!("cargo:rerun-if-env-changed=WVT_ZMQ_NO_BUILD");
     #[cfg(feature = "zmq")]
@@ -28,7 +30,7 @@ fn main() {
 }
 
 /// Builds rust/sim/<name>.cpp with the headers in a folder.
-#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim"))]
+#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim", feature = "skiq-sim"))]
 fn simulator(name: &str, headers: &str) {
     for used in ["../../sim", headers] {
         println!("cargo:rerun-if-changed={used}");
@@ -38,6 +40,7 @@ fn simulator(name: &str, headers: &str) {
         .std("c++17")
         .include(headers)
         .file(format!("../../sim/{name}.cpp"))
+        .flag_if_supported("-Wno-unused-parameter")
         .compile(&format!("wvt_{name}"));
 }
 
@@ -55,6 +58,45 @@ fn bb60() {
     };
     println!("cargo:rustc-link-search=native={}", dir.to_string_lossy());
     println!("cargo:rustc-link-lib=bb_api");
+}
+
+/// Builds the shim with the header of the SDK and finds libsidekiq, or builds the simulated one.
+#[cfg(feature = "skiq")]
+fn skiq() {
+    println!("cargo:rerun-if-env-changed=SIDEKIQ_SDK_DIR");
+    println!("cargo:rerun-if-changed=../../cpp/skiq_shim.cpp");
+    let shim = |headers: &std::path::Path| {
+        cc::Build::new()
+            .cpp(true)
+            .std("c++17")
+            .include(headers)
+            .file("../../cpp/skiq_shim.cpp")
+            .compile("wvt_skiq_shim");
+    };
+    // The shim calls the library, so it comes first.
+    if cfg!(feature = "skiq-sim") {
+        shim("../../../tools/skiq_sim".as_ref());
+        #[cfg(feature = "skiq-sim")]
+        simulator("skiq_api_log", "../../../tools/skiq_sim");
+        return;
+    }
+    let Some(dir) = std::env::var_os("SIDEKIQ_SDK_DIR").map(std::path::PathBuf::from) else {
+        panic!("the feature skiq needs SIDEKIQ_SDK_DIR, the folder of the Sidekiq SDK (with sidekiq_core/)");
+    };
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let build = if arch == "x86_64" { "x86_64.gcc" } else { &arch };
+    shim(&dir.join("sidekiq_core/inc"));
+    println!("cargo:rustc-link-search=native={}", dir.join("lib").display());
+    println!("cargo:rustc-link-lib=static=sidekiq__{build}");
+    // Those of the system, not the old ones in the SDK, which librtlsdr and UHD cannot use.
+    for name in ["libusb-1.0", "glib-2.0", "libtirpc"] {
+        if let Err(e) = pkg_config::probe_library(name) {
+            panic!("the feature skiq needs libusb-1.0-0-dev, libglib2.0-dev and libtirpc-dev: {e}");
+        }
+    }
+    for name in ["rt", "dl", "m", "stdc++"] {
+        println!("cargo:rustc-link-lib={name}");
+    }
 }
 
 /// Finds librtlsdr, or builds the simulated one.
