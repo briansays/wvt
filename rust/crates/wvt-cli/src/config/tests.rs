@@ -223,11 +223,11 @@ fn file_options() {
 #[test]
 fn config_folder() {
     let t = tempfile::tempdir().unwrap();
-    let root = t.path().canonicalize().unwrap();
+    let root = os::to_path(&os::canonical(&crate::cli::bytes(t.path().as_os_str()))).to_path_buf();
     for d in ["portable/config", "repo/build", "repo/config", "bare"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
-    let at = |d: &str| crate::cli::bytes(root.join(d).as_os_str());
+    let at = |d: &str| crate::cli::bytes(d.split('/').fold(root.clone(), |p, d| p.join(d)).as_os_str());
     let find = |option: Option<BString>, program: &str| {
         Dir::find(option.as_ref().map(|o| o.as_ref()), Some(at(program).as_ref())).map(|d| (d.path, d.why))
     };

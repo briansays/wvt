@@ -30,7 +30,10 @@ elseif(NOT APPLE)
 endif()
 
 # The modules that Rust replaces: src/<name>.cpp becomes rust/cpp/<file>.cpp.
-set(_rust_modules src/common/json.cpp src/io/bluefile.cpp src/io/iq_file.cpp src/io/session.cpp src/io/sigmf_annotate.cpp)
+set(_rust_modules src/common/json.cpp src/io/bluefile.cpp src/io/iq_file.cpp src/io/session.cpp src/io/sigmf_annotate.cpp
+  src/net/zmq_wire.cpp src/net/stream_tcp.cpp src/net/zmq_format.cpp)
+# Parts of zmq_format in C++ that nothing needs any more. zmq_check still tests the last two.
+set(_rust_dropped src/net/zmq_format_proto.cpp src/net/protobuf_wire.cpp src/net/proto_schema.cpp)
 
 get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_t IN LISTS _targets)
@@ -39,6 +42,7 @@ foreach(_t IN LISTS _targets)
     continue()
   endif()
   get_target_property(_sources ${_t} SOURCES)
+  set(_original ${_sources})
   set(_changed FALSE)
   foreach(_m IN LISTS _rust_modules)
     if(_m IN_LIST _sources)
@@ -47,6 +51,16 @@ foreach(_t IN LISTS _targets)
       set(_changed TRUE)
     endif()
   endforeach()
+  if("src/net/zmq_format.cpp" IN_LIST _original)
+    if(_t STREQUAL "zmq_check")
+      list(REMOVE_ITEM _sources src/net/zmq_format_proto.cpp)
+    else()
+      list(REMOVE_ITEM _sources ${_rust_dropped})
+      get_target_property(_libs ${_t} LINK_LIBRARIES)
+      list(REMOVE_ITEM _libs wvt_protobuf)
+      set_property(TARGET ${_t} PROPERTY LINK_LIBRARIES ${_libs})
+    endif()
+  endif()
   if(_changed)
     list(APPEND _sources "${_rust_dir}/cpp/wvt_rust.cpp")
     if(NOT "src/common/log.cpp" IN_LIST _sources)
@@ -63,7 +77,7 @@ message(STATUS "wvt: Rust modules in ${_rust_users}")
 
 # The original C++ modules against the Rust ones: the same inputs, the same results.
 add_executable(parity_check "${_rust_dir}/cpp/parity_check.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
-  ${_rust_modules} src/io/recorder.cpp src/io/wav_writer.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp
+  src/common/json.cpp src/io/bluefile.cpp src/io/iq_file.cpp src/io/session.cpp src/io/sigmf_annotate.cpp src/io/recorder.cpp src/io/wav_writer.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp
   src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/dsp/dsp.cpp src/dsp/measure.cpp
   src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(parity_check PRIVATE src "${_rust_dir}/cpp")
@@ -134,9 +148,16 @@ foreach(_g filter peak segment waterfall demod channel groups live suppress scan
   add_test(NAME parity_dsp_${_g} COMMAND parity_dsp ${_g})
 endforeach()
 
+# C++ leaves the order of the two noise() calls open: gcc on x86 swaps I and Q. In braces
+# they go from left to right, as in Rust.
+file(READ "${CMAKE_SOURCE_DIR}/src/device/sdr_sim.cpp" _text)
+string(REPLACE "std::complex<float>(noise(), noise())" "std::complex<float>{noise(), noise()}" _text "${_text}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/sdr_sim.cpp" CONTENT "${_text}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/device/sdr_sim.cpp")
+
 # The signal generator: texts, times and files are the same, samples within rounding.
 add_executable(parity_siggen "${_rust_dir}/cpp/parity_siggen.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
-  src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/device/sdr_device.cpp src/device/sdr_sim.cpp
+  src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/device/sdr_device.cpp "${CMAKE_BINARY_DIR}/parity/sdr_sim.cpp"
   src/device/sdr_siggen.cpp src/dsp/dsp.cpp src/dsp/measure.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(parity_siggen PRIVATE src "${_rust_dir}/cpp")

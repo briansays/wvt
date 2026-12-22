@@ -2,7 +2,9 @@
 //! as C++ and Rust modules are linked together, until the cutover.
 pub mod analysis_ops;
 mod dsp_ops;
+mod net_abi;
 mod net_ops;
+mod net_wire;
 mod ops;
 mod siggen_ops;
 pub mod wire;

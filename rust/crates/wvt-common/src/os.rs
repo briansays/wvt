@@ -256,8 +256,9 @@ mod win {
 
 /// The folder of the running program, with links resolved.
 pub fn executable_dir() -> Option<BString> {
-    let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
-    exe.parent().map(from_path)
+    // Not std's own form: on Windows that starts with \\?\\, and ".." does not work after it.
+    let exe = canonical(&from_path(&std::env::current_exe().ok()?));
+    Some(dir_name(&exe).into())
 }
 
 /// The path with links, "." and ".." resolved, or `p` unchanged if it does not exist.

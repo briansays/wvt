@@ -20,7 +20,8 @@
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::ops::Range;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -54,9 +55,34 @@ pub fn check_hello(p: &[u8; 8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Splits the received bytes of a connection into messages: the hello, then frames. A
-/// frame of 0 bytes or above `MAX_MESSAGE` is an error: the connection is not a wvt
-/// stream, or it is broken.
+/// The place of the next message in the received bytes `buf`, from `at`: the hello, then
+/// frames. `None`: more bytes are needed. A frame of 0 bytes or above `MAX_MESSAGE` is an
+/// error: the connection is not a wvt stream, or it is broken.
+pub fn next_frame(buf: &[u8], at: &mut usize, hello: &mut bool) -> Result<Option<Range<usize>>, String> {
+    let rest = buf.get(*at..).unwrap_or_default();
+    let rest = if *hello {
+        rest
+    } else {
+        let Some((first, rest)) = rest.split_first_chunk() else { return Ok(None) };
+        check_hello(first)?;
+        *hello = true;
+        *at += HELLO.len();
+        rest
+    };
+    let Some((len, rest)) = rest.split_first_chunk() else { return Ok(None) };
+    let len = u32::from_le_bytes(*len) as usize;
+    if len == 0 || len > MAX_MESSAGE {
+        return Err(format!("a frame of {len} bytes (at most {MAX_MESSAGE})"));
+    }
+    if rest.len() < len {
+        return Ok(None);
+    }
+    let start = *at + 4;
+    *at = start + len;
+    Ok(Some(start..*at))
+}
+
+/// Splits the received bytes of a connection into messages ([`next_frame`]).
 #[derive(Default)]
 pub struct FrameReader {
     buf: Vec<u8>,
@@ -74,23 +100,7 @@ impl FrameReader {
     }
     /// The next message, or `None` when more bytes are needed.
     pub fn next_message(&mut self) -> Result<Option<&[u8]>, String> {
-        if !self.hello {
-            let Some(hello) = self.buf[self.at..].first_chunk() else { return Ok(None) };
-            check_hello(hello)?;
-            self.hello = true;
-            self.at += HELLO.len();
-        }
-        let Some((len, rest)) = self.buf[self.at..].split_first_chunk() else { return Ok(None) };
-        let len = u32::from_le_bytes(*len) as usize;
-        if len == 0 || len > MAX_MESSAGE {
-            return Err(format!("a frame of {len} bytes (at most {MAX_MESSAGE})"));
-        }
-        if rest.len() < len {
-            return Ok(None);
-        }
-        let start = self.at + 4;
-        self.at = start + len;
-        Ok(Some(&self.buf[start..self.at]))
+        Ok(next_frame(&self.buf, &mut self.at, &mut self.hello)?.map(|r| &self.buf[r]))
     }
     pub fn got_hello(&self) -> bool {
         self.hello
@@ -291,6 +301,7 @@ pub struct Server {
     listener: TcpListener,
     port: u16,
     queue_limit: AtomicUsize,
+    accepted: AtomicU64,
     conns: Mutex<Vec<Conn>>,
 }
 impl Server {
@@ -306,7 +317,13 @@ impl Server {
                 Ok(listener) => {
                     let port = listener.local_addr().map_or(at.port, |a| a.port());
                     let queue_limit = AtomicUsize::new(QUEUE_BYTES);
-                    return Ok(Server { listener, port, queue_limit, conns: Mutex::default() });
+                    return Ok(Server {
+                        listener,
+                        port,
+                        queue_limit,
+                        accepted: AtomicU64::new(0),
+                        conns: Mutex::default(),
+                    });
                 }
                 // The other family would only hide it.
                 Err(e) if e.kind() == ErrorKind::AddrInUse => {
@@ -366,6 +383,7 @@ impl Server {
 
     fn accept(&self, conns: &mut Vec<Conn>, greeting: &dyn Fn() -> Vec<u8>) {
         while let Ok((stream, peer)) = self.listener.accept() {
+            self.accepted.fetch_add(1, Relaxed);
             if conns.len() >= MAX_CLIENTS || stream.set_nonblocking(true).is_err() {
                 continue;
             }
@@ -431,6 +449,10 @@ impl Server {
             ..c.stats.clone()
         };
         self.conns().iter().filter(|c| !c.dead).map(stats).collect()
+    }
+    /// Connections since the start, also those that were refused because there were too many.
+    pub fn accepted(&self) -> u64 {
+        self.accepted.load(Relaxed)
     }
     pub fn client_count(&self) -> usize {
         self.conns().iter().filter(|c| !c.dead).count()

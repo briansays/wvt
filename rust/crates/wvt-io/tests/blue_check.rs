@@ -300,3 +300,12 @@ fn damaged_extended_headers() {
         let _ = blue::parse_keywords(&b, t % 3 == 0, &mut Vec::new());
     }
 }
+
+#[test]
+fn a_size_that_is_too_large() {
+    // As in a damaged file: the data ends with the file.
+    for (data_start, data_size) in [(512.0, 1e21), (512.0, f64::INFINITY), (1e300, 1e300)] {
+        let h = Header { data_start, data_size, ..Default::default() };
+        assert_eq!(h.data_end(4096), 4096);
+    }
+}

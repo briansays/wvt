@@ -51,7 +51,7 @@ use wvt_common::os;
 use wvt_io::format::SampleFormat;
 
 pub use header::{HeaderField, HeaderLayout, HeaderMatch, Number};
-pub use proto::{MatchValue, ProtoField, ProtoLayout, ProtoMatch, ProtoType, Samples};
+pub use proto::{MatchValue, ProtoField, ProtoLayout, ProtoMatch, ProtoType, Samples, SchemaName};
 pub use samples::SampleLayout;
 
 use crate::tcp::{self, udp_address};
@@ -563,6 +563,13 @@ impl MessageCounter {
 
     pub fn new(bits: u32) -> Self {
         MessageCounter { mask: u64::MAX >> (64 - bits.clamp(1, 64)), expected: None }
+    }
+    /// Goes on from the counter that comes next.
+    pub fn resume(bits: u32, expected: Option<u64>) -> Self {
+        MessageCounter { expected, ..Self::new(bits) }
+    }
+    pub fn expected(&self) -> Option<u64> {
+        self.expected
     }
     pub fn next(&mut self, seq: u64) -> CounterEvent {
         let mask = self.mask;

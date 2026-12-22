@@ -250,7 +250,7 @@ impl Header {
             end = end.min(self.ext_start as u64 * HEADER_BYTES as u64);
         }
         if self.data_size > 0.0 {
-            end = end.min(self.data_start as u64 + self.data_size as u64);
+            end = end.min((self.data_start as u64).saturating_add(self.data_size as u64));
         }
         end
     }

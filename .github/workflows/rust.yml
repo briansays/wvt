@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - *alsa
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   bridge:
     name: The C++ program with the Rust modules

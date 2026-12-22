@@ -102,6 +102,27 @@ enum class Op : uint32_t {
     NetEncode = 114,
     NetScan = 115,
     LiveSim = 120,
+    // The network (wvt_rust_net.h):
+    NetNames = 129,
+    NetPackInfo = 130,
+    NetUdpAddress = 131,
+    NetTcpAddress = 132,
+    NetCheckBuiltinAddress = 133,
+    NetPublishAddress = 134,
+    NetPickAddress = 135,
+    NetInterfaces = 136,
+    NetDefaultAddress = 137,
+    NetCheckHello = 138,
+    FormatBuiltin = 140,
+    FormatParse = 141,
+    FormatLoad = 142,
+    FormatScan = 143,
+    FormatResolve = 144,
+    FormatSummary = 145,
+    FormatEndpointOf = 146,
+    FormatCheckPublish = 147,
+    FormatReaches = 148,
+    FormatNumbers = 149,
 };
 
 // Runs a function. True: `answer` is its result as a message. False: it is
@@ -130,6 +151,9 @@ R get(Op op, const A&... args) {
     call(op, &r, err, args...);
     return r;
 }
+
+// The text of a buffer that a function gave, without the byte for the outcome. Frees it.
+std::string take(WvtBuf b);
 
 // Sends Rust's log lines to wvt's log. `call` does it too.
 void init();

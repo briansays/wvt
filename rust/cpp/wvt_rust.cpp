@@ -19,6 +19,13 @@ void init() {
     (void)done;
 }
 
+std::string take(WvtBuf b) {
+    std::string s;
+    if (b.len > 1) s.assign((const char*)b.data + 1, b.len - 1);
+    if (b.data) wvt_rust_free(b);
+    return s;
+}
+
 bool callRaw(Op op, const std::string& request, std::string& answer) {
     init();
     const WvtBuf r = wvt_rust_call((uint32_t)op, (const uint8_t*)request.data(), request.size());

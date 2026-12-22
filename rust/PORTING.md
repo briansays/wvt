@@ -64,8 +64,8 @@ A change to one of these C++ files after the commit in the table must be made in
 | `dsp/analysis`, `dsp/analysis_json` | `wvt_dsp::analysis` | 7f45085 | no |
 | `audio/audio_dsp` | `wvt_audio::{demod, filter}` | 7f45085 | no |
 | `audio/audio_out`, `audio/audio_engine` | `wvt_audio::{ring, output, engine, export}` | 7f45085 | no |
-| `net/zmq_wire`, `net/stream_tcp` | `wvt_net::{wire, tcp, poll}` | ea96b97 | no |
-| `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | no |
+| `net/zmq_wire`, `net/stream_tcp` | `wvt_net::{wire, tcp, poll}` | ea96b97 | yes |
+| `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | yes: `wvt` then needs no libprotobuf |
 | `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
 | `device/sdr_device` (without the radios), `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
 | `device/live`, `device/live_signals` (without the GPU, the rows on the screen and the density) | `wvt_live::{live, signals}` | ea96b97 | no |
@@ -157,6 +157,11 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **A sound card that goes away** while it plays shows as an error in the statistics.
 - **Protobuf format files** use the crates `protox` and `prost-reflect`, always built in.
   An error in a `.proto` file has their words, not those of `protoc`.
+- **A BLUE header with a data size or start out of range** (a damaged file): the data goes to the
+  end of the file. In C++ the conversion to a whole number is undefined, and the result depends
+  on the processor.
+- **The simulator** makes the noise of I before that of Q. C++ leaves the order to the compiler:
+  gcc on x86 takes Q first.
 - **Binary numbers in a format file** (`match.type = u8 @ 4 == 0b1`) are an error on every
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.

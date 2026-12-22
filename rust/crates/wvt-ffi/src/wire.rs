@@ -61,7 +61,7 @@ macro_rules! wire_int {
         }
     )* };
 }
-wire_int!(u8, i32, u32, i64, u64, usize);
+wire_int!(u8, u16, i32, u32, i64, u64, usize);
 
 impl Wire for BString {
     fn put(&self, o: &mut Vec<u8>) {
@@ -169,6 +169,7 @@ macro_rules! wire_enum {
         }
     };
 }
+pub(crate) use wire_enum;
 wire_enum!(SampleFormat: Cf32, Ci16, Ci8, Cu8, Cf64, Ci32);
 wire_enum!(GenMode: Cw, Pulsed, Playback, Chain);
 wire_enum!(EdgeShape: Rect, Linear, RaisedCos, Gaussian);

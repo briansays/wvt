@@ -1,6 +1,7 @@
 //! The functions that C++ can call, by number. The numbers are the same as in
 //! `rust/cpp/wvt_rust.h`.
 use crate::dsp_ops;
+use crate::net_abi;
 use crate::net_ops;
 use crate::siggen_ops;
 use crate::wire::{In, Wire};
@@ -126,6 +127,8 @@ pub fn call(op: u32, request: &[u8]) -> Result<Vec<u8>, Failure> {
         }
         90..=99 => siggen_ops::call(op, &mut i).ok_or(Failure::BadRequest)?.put(&mut o),
         100..=119 => net_ops::call(op, &mut i).ok_or(Failure::BadRequest)?.put(&mut o),
+        129 => net_abi::names(&mut o),
+        130..=149 => net_abi::call(op, &mut i, &mut o).ok_or(Failure::BadRequest)??,
         // The first samples of the simulator, for the comparison with C++.
         120 => {
             let (rate, anchor, fc) = (arg!(f64), arg!(f64), arg!(f64));

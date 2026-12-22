@@ -92,21 +92,23 @@ void item(A& a, T& v) {
     if constexpr (std::is_same_v<T, bool>) {
         uint8_t x = v;
         a.bytes(&x, 1);
-        v = x != 0;
+        if constexpr (A::reading) v = x != 0;
     } else if constexpr (std::is_integral_v<T> || std::is_enum_v<T>) {
         int64_t x;  // little-endian: every system that wvt runs on
         if constexpr (std::is_same_v<T, char>) x = (uint8_t)v;  // `char` has a sign on some systems
         else x = (int64_t)v;
         a.bytes(&x, 8);
-        v = (T)x;
+        if constexpr (A::reading) v = (T)x;
     } else if constexpr (std::is_floating_point_v<T>) {
         double x = v;
         uint64_t bits;
         memcpy(&bits, &x, 8);
         if (std::isnan(x)) bits = 0x7ff8ull << 48;  // one NaN: equal messages have equal bytes
         a.bytes(&bits, 8);
-        memcpy(&x, &bits, 8);
-        v = (T)x;
+        if constexpr (A::reading) {
+            memcpy(&x, &bits, 8);
+            v = (T)x;
+        }
     } else if constexpr (std::is_array_v<T>) {
         for (auto& x : v) item(a, x);
     } else if constexpr (std::is_same_v<T, std::string>) {
@@ -136,7 +138,7 @@ template <class A>
 void fields(A& a, JsonValue& v) {
     uint8_t t = (uint8_t)v.type;
     a.bytes(&t, 1);
-    v.type = (JsonValue::Type)t;
+    if constexpr (A::reading) v.type = (JsonValue::Type)t;
     switch (v.type) {
         case JsonValue::Type::Null: break;
         case JsonValue::Type::Bool: item(a, v.b); break;
@@ -147,7 +149,7 @@ void fields(A& a, JsonValue& v) {
     }
 }
 
-// Writing does not change the values.
+// Writing does not change the values: other threads can read them at the same time.
 template <class... T>
 void Enc::all(const T&... v) { (item(*this, const_cast<T&>(v)), ...); }
 template <class... T>

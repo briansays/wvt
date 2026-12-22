@@ -283,8 +283,12 @@ void blueFiles() {
             if (!blue::parseHeader(p, s.size(), h1, err)) return r = err, false;
             return r = pack(h1), true;
         }, Op::BlueParseHeader, pack(s));
+        // The bridge has one NaN, so the header gets that one too.
+        wire::Dec(pack(h1)).all(h1);
         const uint64_t size = below(5000);
-        COMPARE_VALUE("dataEnd", s, blue::dataEnd(h1, size), Op::BlueDataEnd, pack(h1, size));
+        // Out of this range the conversion to a whole number is undefined in C++.
+        const auto whole = [](double v) { return v >= 0 && v < 9e18; };
+        if (whole(h1.dataStart) && whole(h1.dataSize)) COMPARE_VALUE("dataEnd", s, blue::dataEnd(h1, size), Op::BlueDataEnd, pack(h1, size));
         const auto head = blue::serializeHeader(h1);
         COMPARE_VALUE("serializeHeader", s, std::string(head.begin(), head.end()), Op::BlueSerializeHeader, pack(h1));
         const std::string ext = s.size() > 1024 ? s.substr(1024) : s;
@@ -293,6 +297,7 @@ void blueFiles() {
         std::string err;
         const bool ok = blue::parseKeywords((const uint8_t*)ext.data(), ext.size(), be, keys, err);
         compare("parseKeywords", ext, [&](std::string& r) { return r = pack(ok ? std::string() : err, keys), true; }, Op::BlueParseKeywords, pack(ext, be));
+        wire::Dec(pack(keys)).all(keys);
         const auto text = blue::serializeKeywords(keys);
         COMPARE_VALUE("serializeKeywords", ext, std::string(text.begin(), text.end()), Op::BlueSerializeKeywords, pack(keys));
         for (const auto& key : keys) {

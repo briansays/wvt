@@ -433,6 +433,10 @@ pub enum Event {
     NewStream,
 }
 impl Tracker {
+    /// Goes on from a stream ID and the index of the next sample.
+    pub fn at(at: Option<(u32, u64)>) -> Self {
+        Tracker { at }
+    }
     pub fn next(&mut self, h: &Header) -> Event {
         let event = match self.at {
             None => Event::First,
