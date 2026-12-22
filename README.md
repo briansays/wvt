@@ -7,7 +7,9 @@
 
 </div>
 
-A desktop tool to examine raw IQ recordings from software-defined radios, for Linux (X11), macOS and Windows.
+<img src="assets/screenshot.png"> 
+
+`wvt` is a desktop tool to examine IQ recordings from software-defined radios, for Linux, macOS and Windows.
 
 `wvt` streams from an RTL-SDR v3, USRP (B200 family, N3xx, X3xx, X4xx), Signal Hound or Epiq (third party libraries required, not provided), and records the   stream to SigMF or raw IQ files. It can send the stream over ZMQ to another `wvt` or to other programs such as GNU Radio, and receive samples over ZMQ from them. 
 
