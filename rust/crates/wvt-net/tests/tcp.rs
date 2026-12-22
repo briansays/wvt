@@ -189,7 +189,8 @@ fn server_and_subscribers() {
         quit.store(true, Relaxed);
     });
     drop(srv);
-    let e = Client::connect(&to, 1000 * MS).err().unwrap();
+    // Windows tries for 2 seconds before it says that the port is closed.
+    let e = Client::connect(&to, 5000 * MS).err().unwrap();
     assert!(e.refused && e.text.starts_with(&format!("cannot connect to {to}: ")), "{e:?}");
 }
 

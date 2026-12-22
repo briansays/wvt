@@ -85,7 +85,8 @@ fn names() {
 fn files() {
     let t = tempfile::tempdir().unwrap();
     let dir = os::from_path(t.path());
-    let at = |name: &str| os::join(&dir, name);
+    // Part by part: Windows has another separator.
+    let at = |name: &str| name.split('/').fold(dir.clone(), os::join);
     let write = |name: &str, b: &[u8]| std::fs::write(os::to_path(&at(name)), b).unwrap();
     std::fs::create_dir(t.path().join("caps")).unwrap();
     let rec = at("caps/rec_915MHz.cs16");
