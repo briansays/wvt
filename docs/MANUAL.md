@@ -26,13 +26,15 @@ wvt has these other functions:
 - **GPU processing:** wvt can do the signal processing on an NVIDIA GPU (CUDA) or an Apple GPU
   (Metal).
 
-This manual has four parts:
+This manual has five parts:
 
 1. [Getting started](#part-1-getting-started): install the packages, build wvt and open your
    first recording. The [Build reference](#build-reference) gives all the build settings.
-2. [Front end](#part-2-front-end): the window and each tool in it.
-3. [Back end](#part-3-back-end): the log, the configuration file and the command line.
-4. [In the weeds](#part-4-in-the-weeds): the signal processing, the analysis calculations, the
+2. [Walkthroughs](#part-2-walkthroughs): seven tasks from start to end, with pictures. Start here if
+   you are new to wvt.
+3. [Front end](#part-3-front-end): the window and each tool in it.
+4. [Back end](#part-4-back-end): the log, the configuration file and the command line.
+5. [In the weeds](#part-5-in-the-weeds): the signal processing, the analysis calculations, the
    GPU, file sessions and the ZMQ message formats.
 
 ## Part 1: Getting started
@@ -221,6 +223,8 @@ To examine the FM signal with the channel filter on and a short view, type:
 ```sh
 ./build/wvt out.sigmf-meta --chan 300k:150k --view 0.5:0.505
 ```
+
+For a guided tour of this recording, refer to [Walkthrough 1](#walkthrough-1-explore-a-recording).
 
 To pan, drag a plot. To zoom, turn the mouse wheel. For all the controls, refer to
 [Mouse and keyboard](#mouse-and-keyboard), or select **Help → Keyboard and mouse** in the window.
@@ -1082,7 +1086,344 @@ sphinx-build -W -b html docs build/docs
 Open `build/docs/index.html` in a browser. The `-W` option makes each warning an error. CI uses
 the same command.
 
-## Part 2: Front end
+The pictures of this manual are in `assets/manual/`. A script makes them with the headless window, in
+approximately 10 s. Run it again when the window changes:
+
+```sh
+pip install numpy pillow
+python3 tools/manual/make_screenshots.py --wvt build/wvt
+```
+
+To make only some of the pictures, add their names, for example `layout walk-live`.
+
+## Part 2: Walkthroughs
+
+Each walkthrough does one task from start to end, with pictures. The numbers in the text are the
+numbers in the orange circles. You need no radio: the recordings come from wvt and its tools.
+
+| Walkthrough | You learn to |
+|---|---|
+| [1. Explore a recording](#walkthrough-1-explore-a-recording) | Read the waterfall, select one signal and measure it |
+| [2. Listen to a signal](#walkthrough-2-listen-to-a-signal) | Demodulate a channel and save it as a WAV file |
+| [3. Find and decode a burst](#walkthrough-3-find-and-decode-a-burst) | Find signals, find the symbol rate and get the bits |
+| [4. Make and measure a pulse train](#walkthrough-4-make-and-measure-a-pulse-train) | Use the signal generator and the pulse analysis |
+| [5. Export one signal](#walkthrough-5-export-one-signal) | Write one signal to its own small file |
+| [6. Remove a signal](#walkthrough-6-remove-a-signal) | Suppress a signal and keep the others |
+| [7. Watch and record a live stream](#walkthrough-7-watch-and-record-a-live-stream) | Stream, detect signals and record |
+
+Before you start, make the test recording. Walkthroughs 1, 2, 3, 5 and 6 use it:
+
+```sh
+./build/iqgen out.sigmf-data --fmt ci16
+```
+
+The commands in this part use `wvt`. If wvt is not installed, type `./build/wvt`.
+
+### Walkthrough 1: Explore a recording
+
+In this walkthrough, you identify the signals in a recording. Then you measure the modulation of
+one of them.
+
+#### Look at the full recording
+
+Open the recording:
+
+```sh
+wvt out.sigmf-meta
+```
+
+![The full test recording, with a number on each signal in the waterfall](../assets/manual/walk-explore-1.png)
+
+On the waterfall, the frequency goes from left to right and the time goes down. The shape of a
+signal tells you much about it:
+
+| Number | What you see | What it is |
+|---|---|---|
+| 1 | A narrow line with short horizontal flashes | PM. The flashes are the 90° phase steps |
+| 2 | A strong, narrow line | AM with a low tone. At this scale, the sidebands are too near to see |
+| 3 | A weak, narrow line | A CW tone |
+| 4 | A wide band | FM. The width shows the deviation |
+| 5 | Two short lines, again and again | 2-FSK bursts, one each 250 ms |
+| 6 | A diagonal line | A chirp. Its frequency increases with time |
+
+The time plots on the right show the full band now. With six signals in the band, they are not
+useful. The next step corrects this.
+
+#### Select one signal
+
+1. Tick **Channel** (or press `C`). Set **Offset** to `300k` and **BW** to `150k`.
+2. In the navigation row, set **Span** to `5m` and **Start** to `500m`. Press Enter after each
+   value.
+
+![The FM signal in the channel filter, with a view of 5 ms](../assets/manual/walk-explore-2.png)
+
+- **(1)** The channel settings select the FM signal. The time plots now show only this signal.
+- **(2)** The white box shows how small the view is, compared with the full recording.
+- **(3)** At 5 ms, the wide band becomes a wave. The cyan lines are the channel.
+- **(4)** The FM readout shows `pk dev 50.23 kHz`: the peak deviation. The trace is a clean sine.
+
+The AM plot is almost flat, because FM has a constant envelope.
+
+To do this directly from the command line, type:
+
+```sh
+wvt out.sigmf-meta --chan 300k:150k --view 0.5:0.505
+```
+
+#### Measure the tone
+
+1. Press `T` to show the time markers.
+2. Drag **T1** to a peak of the FM trace **(1)**.
+3. Drag **T2** to the next peak **(2)**.
+
+![The time markers on two peaks of the FM trace](../assets/manual/walk-explore-3.png)
+
+The status bar **(3)** shows `dT=1 ms (1/dT=1 kHz)`. Thus the modulation is a 1 kHz tone with a
+deviation of 50 kHz. These are the values of the signal in the table of
+[Make a test recording](#make-a-test-recording).
+
+**Try it:** Move the channel to −250 kHz and set **BW** to `10k`. The AM plot then shows a 400 Hz
+tone.
+
+### Walkthrough 2: Listen to a signal
+
+The AM signal at −250 kHz has a 400 Hz tone. In this walkthrough, you play it.
+
+1. Open `out.sigmf-meta`. Tick **Channel** and set **Offset** to `-250k`.
+2. Select **Tools → Audio** (or press `Ctrl+D`).
+3. Set **Mode** to **AM**. wvt sets the channel bandwidth to 10 kHz.
+4. Set a low **Volume**, then click **Play**.
+
+![The Audio window plays the AM signal](../assets/manual/walk-audio.png)
+
+- **(1)** The channel is on the AM signal. The audio follows it: **Follow viewer channel** is on.
+- **(2)** The demodulator.
+- **(3)** The part of the recording to play. **From view start** plays to the end of the file.
+- **(4)** The green playhead shows the position. Drag it to go to a different time.
+- **(5)** **Save WAV** writes the same range to a WAV file.
+
+To write the WAV file without a window, type:
+
+```sh
+wvt out.sigmf-meta --chan -250k:10k --audio am --audio-out am.wav
+```
+
+**Try it:** Ctrl+click the FM signal at +300 kHz while the audio plays, and set **Mode** to **WFM**.
+You then hear a 1 kHz tone.
+
+### Walkthrough 3: Find and decode a burst
+
+In this walkthrough, wvt finds the signals for you. Then you change one FSK burst to bits.
+
+#### Find the signals
+
+1. Open `out.sigmf-meta`. Make sure that **Channel** is off.
+2. Select **Tools → Analysis** (or press `Ctrl+Y`), and open the **Detection** tab.
+
+![Detection with the default threshold finds 169 signals](../assets/manual/walk-burst-1.png)
+
+wvt finds 169 signals, but the recording has only 13: four continuous signals, eight bursts and
+one chirp. The small boxes are around 99.4 MHz. They are the flashes of the PM signal, each one a
+little over the threshold.
+
+3. Set **Over the noise** to `20` **(1)** and press Enter.
+
+![Detection with a threshold of 20 dB finds 13 signals](../assets/manual/walk-burst-2.png)
+
+Now the line **(2)** shows 13 signals. Each row of the table is a real signal. When a list is too
+long, increase the threshold first. If short signals stay, set **Min duration**.
+
+#### Find the symbol rate
+
+1. Click row 7 **(3)**, the burst at 499.712 ms. The viewer shows it.
+2. Click **Symbols**, in the row of buttons over the table.
+
+![The Symbols tab with one FSK burst](../assets/manual/walk-burst-3.png)
+
+- **(1)** wvt set the region to the time of the burst, and the channel to its band.
+- **(2)** The estimate is 5 kBd. The line is 35 dB over the median: this is a sure result. A value
+  of a few dB is not.
+- **(3)** **Use in Demodulation** is for the next step.
+- **(4)** The red dots are the symbols. They are in the center of each level, thus the timing is
+  correct. The large values at the left are noise, from before the burst starts.
+- **(5)** The eye is open: two clear levels, at +20 kHz and −20 kHz.
+
+#### Get the bits
+
+Click **Use in Demodulation**.
+
+![The Demodulation tab shows the bits of the burst](../assets/manual/walk-burst-4.png)
+
+- **(1)** Make sure that **Mode** is `2-FSK`. In the picture, **Rate** is empty and wvt estimates it.
+- **(2)** 302 symbols. A burst of 60 ms at 5 kBd has 300. The other two are noise at the ends of
+  the region, because the region is a little longer than the burst.
+- **(3)** The bits. **Copy bits** copies them, and **Save bits** writes them to a file.
+- **(4)** All the decision values are near one of two levels. If many points are between the
+  levels, do not trust the bits.
+
+The bits of the test recording are random. For a real protocol, set **Bits as** to **Raster** to
+find the frames. Refer to [The bit raster](#the-bit-raster).
+
+To get the bits from the command line, type:
+
+```sh
+wvt out.sigmf-meta --chan 650k:80k --view 0.5:0.56 --analyze demod --analyze-out -
+```
+
+### Walkthrough 4: Make and measure a pulse train
+
+In this walkthrough, you make a radar signal with known values. Then you measure it, and compare
+the results with the values that you set.
+
+#### Make the pulses
+
+1. Start `wvt` without a file, and select **Tools → Signal generator** (or press `Ctrl+G`).
+2. Set the values in the picture.
+
+![The Signal Generator with the settings of the pulse train](../assets/manual/walk-pulse-1.png)
+
+- **(1)** The rate is 10 MS/s, the center is 100 MHz and the offset is 0 Hz.
+- **(2)** The mode is **Pulsed**.
+- **(3)** One pulse of 50 µs each 1 ms. wvt calculates the PRF and the duty cycle.
+- **(4)** Each pulse is a chirp of 2 MHz.
+- **(5)** The preview shows the result while you type.
+
+3. Open **Impairments**, tick **Noise** and set the SNR to 30 dB. A signal without noise is not
+   realistic.
+4. Scroll down to the file settings. Set **Samples** to `ci16` and **Length** to 50 ms.
+5. Click **Generate file**, then click **Open in viewer**.
+
+This command makes the same file. The name of the file gets the date and the time:
+
+```sh
+wvt --gen pulsed -c 100M -r 10M --offset 0 --pri 1m --pw 50u --lfm up:2M --snr 30 \
+    --gen-duration 50m --gen-sample ci16 --gen-out radar
+```
+
+#### Measure the pulses
+
+Press `Ctrl+Y` and open the **Pulses** tab.
+
+![The Pulses tab with the measured pulses](../assets/manual/walk-pulse-2.png)
+
+- **(1)** The summary: the mean width is 50 µs, the mean PRI is 1 ms, and the PRI is fixed.
+- **(2)** The chirp is 40 GHz/s. Multiply it by the width: 40 GHz/s × 50 µs = 2 MHz.
+- **(3)** All the pulses, one on top of the other. They have one shape and flat tops.
+
+All the values agree with the generator. The file has 50 pulses, but the table has 49. The first
+pulse starts at the first sample. Its leading edge is not in the recording, thus wvt does not
+measure it.
+
+The **PRI histogram** looks wide, but look at its axis: each label is 1 ms. The differences are
+much smaller than one sample.
+
+**Try it:** Set **PRI pattern** to **Stagger** in the generator, and make the file again. The
+**Pulses** tab then shows each PRI.
+
+### Walkthrough 5: Export one signal
+
+A recording of the full band is large. In this walkthrough, you write 200 ms of the FM signal to
+its own file.
+
+1. Open `out.sigmf-meta`. Tick **Channel**, and set **Offset** to `300k` and **BW** to `150k`.
+2. Set **Start** to `900m` and **Span** to `200m`.
+3. Select **File → Export region…** (or press `Ctrl+E`).
+4. Click **Channel** **(2)** to use the channel and the view.
+
+![The Export region window and the region on the waterfall](../assets/manual/walk-export.png)
+
+- **(1)** The yellow box on the waterfall is the region. You can drag it, or drag its edges.
+- **(2)** **Fill from** selects where the region comes from.
+- **(3)** The band. Tick **Full band** to copy all the frequencies.
+- **(4)** The output: the rate decreases from 2 MS/s to 200 kS/s, and the file is 320 kB. The full
+  recording is 16 MB.
+- **(5)** Click **Export** to write the file.
+
+Open the new file. The FM signal is now at the center, and the other signals are gone. The SigMF
+metadata keeps the correct center frequency, 100.3 MHz.
+
+This command writes the same region:
+
+```sh
+wvt out.sigmf-meta --extract 0.9:1.1 --extract-band 100.225M:100.375M --extract-out fm
+```
+
+### Walkthrough 6: Remove a signal
+
+In this walkthrough, the FSK bursts are interference. You remove them, and you keep the other
+signals.
+
+1. Open `out.sigmf-meta` and select **Tools → Suppression** (or press `Ctrl+U`).
+2. Open **Detection settings** **(1)** and set **Over the noise** to `20`.
+3. Tick **Center frequency** **(2)**, and type `100.6M` and `100.7M`.
+4. Select **Suppress** and set the attenuation to 60 dB **(3)**.
+
+![The Suppression window with the eight bursts selected](../assets/manual/walk-suppress.png)
+
+- **(4)** 13 signals detected, 8 matched and 8 suppressed. The matches are tinted in the table.
+  The next line shows the result. `In the boxes: -45.7 dB` is how much the bursts decreased.
+  `Outside: +0.00 dB` shows that the other signals did not change.
+- **(5)** The **After** picture. The label `rendered` tells you that this is the real result, not
+  the quick estimate.
+
+5. Click **Export...**, make sure that the file name is correct, and click **Export**.
+
+```{warning}
+Look at the **After** picture before you export. If the box of a match crosses other signals, wvt
+also attenuates them in the box. For example, select the chirp in this recording with a
+**Bandwidth** rule from `1M` to `2M`. The FM, AM and PM signals then also decrease, for the 0.4 s
+of the chirp. Refer to the limits in
+[How the suppression works](#how-the-suppression-works).
+```
+
+To do this from the command line, write the settings to `bursts.json`:
+
+```json
+{
+  "detect": {"threshold_db": 20},
+  "rules": {"freq_hz": {"lo": 100.6e6, "hi": 100.7e6}},
+  "attenuation_db": 60
+}
+```
+
+Then type:
+
+```sh
+wvt out.sigmf-meta --extract-out clean --suppress bursts.json
+```
+
+### Walkthrough 7: Watch and record a live stream
+
+The simulator is a device in wvt that needs no hardware. Use it to learn the live view. With an
+SDR, the steps are the same.
+
+1. Set **Source** to **Device** **(1)**.
+2. In **Device**, select **wvt simulator**. Set **Center freq** to `100M` and **Sample rate** to
+   `2.4M`.
+3. Click **Start**. The button then changes to **Stop** **(2)**.
+4. Tick **Detect** **(3)**.
+
+![The live view of the simulator, with a box on each signal](../assets/manual/walk-live.png)
+
+- **(3)** The text shows how many signals are on now.
+- **(4)** Each box is a signal. A thick, bright box is a signal that is on now, or that was on a
+  moment ago. Move the pointer to a box to see its values.
+- **(5)** **Record** starts and stops a recording. The path is at the left, under the device.
+
+5. Click **Record**, wait some seconds, and click it again.
+6. Click **Open recording**. wvt stops the device and opens the file. Continue as in
+   [Walkthrough 1](#walkthrough-1-explore-a-recording).
+
+To start with the same settings, or to record 5 s without a window, type:
+
+```sh
+wvt --device sim -c 100M -r 2.4M --live-detect
+wvt --device sim -c 100M -r 2.4M --record cap --record-duration 5 --no-gui
+```
+
+For a real SDR, refer to [Prepare the device](#prepare-the-device).
+
+## Part 3: Front end
 
 ### The file viewer
 
@@ -1228,16 +1569,20 @@ new end. The status bar then shows a warning. To see the new length, open the fi
 
 #### Screen layout
 
-| Area | Contents |
-|---|---|
-| **Menu bar** | The **File**, **View**, **Tools** and **Help** menus. Refer to [Menus](#menus). On the right: **TX ON**, **REC**, a running audio or export, and the **Source** (File or Device) |
-| **File row** | The file path, **Format**, sample rate, center frequency, segment (start and end time to load), and file size |
-| **Navigation row** | Buttons to go to the start or the end, and to move back or forward by 10 % or by one page. Zoom in, zoom out and zoom all. The span presets, the span and the start time. **Go to** has a sample index, *Add bookmark* and the bookmarks |
-| **Overview strip** | The power over the full file or segment. The white box is the current view. Drag the box to move the view. Drag its edges to change the view size. Click a different point to go there. You can hide the strip in the **View** menu. wvt also hides it when the window is short |
-| **Scrollbar** | Moves the view through the file. Drag the thumb, click the track to move one page, or turn the mouse wheel |
-| **Left** | The waterfall settings: FFT size, window, dB range or auto. The ⚙ button has the overlap, averaging, rows, columns, colormap and peak hold. Below the settings are the spectrum of the current view, the waterfall, and its color bar |
-| **Right** | The channel settings: on or off, offset, bandwidth, and *to peak*. The ⚙ button has the taps, decimation, squelch, maximum points and plot height. Below the settings are the I/Q, AM, FM and PM plots, which you can scroll. Each plot header has a show checkbox, a ⚙ button for the plot options, and the measurement readout. Thus no text covers the traces |
-| **Status bar** | The **Snapshot...** button (refer to [Plot snapshots](#plot-snapshots)). The values at the pointer: time, sample number, frequency, dB, AM, FM and PM. The marker ΔT, 1/ΔT and ΔF, and the point markers (P2 minus P1). `GPU <model>` or `CPU`, the renderer, and `computing... NN%` while wvt calculates the plots (the percentage done) |
+![The wvt window with a number on each area](../assets/manual/layout.png)
+
+The numbers in the picture are the numbers in the first column.
+
+| No. | Area | Contents |
+|---|---|---|
+| 1 | **Menu bar** | The **File**, **View**, **Tools** and **Help** menus. Refer to [Menus](#menus). On the right: **TX ON**, **REC**, a running audio or export, and the **Source** (File or Device) |
+| 2 | **File row** | The file path, **Format**, sample rate, center frequency, segment (start and end time to load), and file size |
+| 3 | **Navigation row** | Buttons to go to the start or the end, and to move back or forward by 10 % or by one page. Zoom in, zoom out and zoom all. The span presets, the span and the start time. **Go to** has a sample index, *Add bookmark* and the bookmarks |
+| 4 | **Overview strip** | The power over the full file or segment. The white box is the current view. Drag the box to move the view. Drag its edges to change the view size. Click a different point to go there. You can hide the strip in the **View** menu. wvt also hides it when the window is short |
+| 5 | **Scrollbar** | Moves the view through the file. Drag the thumb, click the track to move one page, or turn the mouse wheel |
+| 6, 7 | **Left** | The waterfall settings: FFT size, window, dB range or auto. The ⚙ button has the overlap, averaging, rows, columns, colormap and peak hold. Below the settings are the spectrum of the current view, the waterfall, and its color bar |
+| 8, 9 | **Right** | The channel settings: on or off, offset, bandwidth, and *to peak*. The ⚙ button has the taps, decimation, squelch, maximum points and plot height. Below the settings are the I/Q, AM, FM and PM plots, which you can scroll. Each plot header has a show checkbox, a ⚙ button for the plot options, and the measurement readout. Thus no text covers the traces |
+| 10 | **Status bar** | The **Snapshot...** button (refer to [Plot snapshots](#plot-snapshots)). The values at the pointer: time, sample number, frequency, dB, AM, FM and PM. The marker ΔT, 1/ΔT and ΔF, and the point markers (P2 minus P1). `GPU <model>` or `CPU`, the renderer, and `computing... NN%` while wvt calculates the plots (the percentage done) |
 
 #### Menus
 
@@ -1323,6 +1668,11 @@ between two pulse edges, the time between two pulses, or the change in frequency
 - To move a marker, drag it. On a time plot, it moves along the trace.
 - To remove the markers, press `Shift+M`, or use **View → Clear point markers**. **View → Point
   markers** shows or hides them.
+
+In this picture, P1 and P2 are on the two levels of an FSK signal. The label at P2 and the status bar
+show `dFM=-39.904 kHz`: the distance between the two frequencies.
+
+![P1 and P2 on two levels of the FM trace of an FSK signal](../assets/manual/points.png)
 
 The status bar shows P2 minus P1 for each value that the two markers have in common. The label at
 P2 shows the same values:
@@ -1464,6 +1814,8 @@ The export window writes a time range of the file, and as an option a frequency 
 SigMF, BLUE or raw file.
 
 #### Open the export window
+
+For an example with pictures, refer to [Walkthrough 5](#walkthrough-5-export-one-signal).
 
 Do one of these steps:
 
@@ -1627,6 +1979,8 @@ The **Measurements** tab shows these values for the region, and the spectrum tha
 | **I/Q phase imbalance** | The angle between I and Q, relative to 90 degrees |
 | **RBW** | The resolution bandwidth of the spectrum |
 
+![The Measurements tab with a QPSK signal](../assets/manual/analysis-measure.png)
+
 **FFT size** and **Window** set the spectrum. The plot shows the spectrum, the occupied band, the
 noise floor and the carrier.
 
@@ -1659,6 +2013,12 @@ horizontal axis is the frequency, the vertical axis is the power, and the color 
 the FFTs in each cell. The fractions at one frequency add up to 1. Hold the pointer on a cell to see
 its value.
 
+In this picture of the test recording, the green band is the noise. The average trace (light blue) is
+higher than the noise, because the chirp crosses the full band. The density shows that the chirp is
+at each frequency for a very short time only.
+
+![The persistence spectrum of the test recording](../assets/manual/analysis-spectrum.png)
+
 Use it to find what the average and the maximum hide:
 
 - A signal that is on for a short time. The average hides it, and the maximum does not show how often
@@ -1683,6 +2043,11 @@ The **Histograms** tab shows the distribution of the values of the samples.
 | **Bins** | The number of histogram bins |
 | **Log counts** | A logarithmic count axis. Use it to see small counts |
 
+This picture shows a 2-FSK burst. The FM histogram has two peaks, one for each frequency. The CCDF is
+almost vertical, because the envelope is constant.
+
+![The FM histogram and the CCDF of a 2-FSK burst](../assets/manual/analysis-histogram.png)
+
 The right plot is the CCDF of the power. It shows the probability that the power is more than the
 mean power by the value on the horizontal axis. The gray line is the CCDF of Gaussian noise, for
 comparison. The line over the plots shows the CCDF at 1 %, 0.1 % and 0.01 %, and the peak.
@@ -1705,10 +2070,17 @@ The **Constellation** tab shows the samples on the I/Q plane.
 | **Symbols only** | Show one point at each symbol center. This uses the rate and the timing of the **Symbols** tab. Open that tab first |
 | **Density** | Show the number of points in each cell, in color. Off: show each point (up to 20000 points) |
 
+This picture shows a QPSK signal at 25 dB SNR. The four bright points are the symbols, and the area
+between them is the path from symbol to symbol. **Symbols only** hides these paths.
+
+![The density constellation of a QPSK signal](../assets/manual/analysis-constellation.png)
+
 The line over the plot shows the offset that wvt removed, the RMS magnitude and the deviation of
 the magnitude.
 
 #### Pulse analysis
+
+For an example with pictures, refer to [Walkthrough 4](#walkthrough-4-make-and-measure-a-pulse-train).
 
 The **Pulses** tab finds the pulses in the region and measures each pulse.
 
@@ -1759,6 +2131,10 @@ The **Correlation** tab has two modes.
 as a function of the lag, and the table shows the strongest lags. A peak at a lag shows a signal
 that repeats after that time, for example the PRI, a frame length or a preamble. Click a lag to
 copy it.
+
+This picture shows a pulse train with a PRI of 1 ms: there is a peak at each multiple of 1 ms.
+
+![The autocorrelation of a pulse train](../assets/manual/analysis-correlation.png)
 
 **Find a template** finds each part of the file that has the same shape as a template signal:
 
@@ -1824,6 +2200,11 @@ as a line at alpha equal to the rate. wvt uses the FFT accumulation method (FAM)
 | **Max blocks** | The maximum number of channelizer blocks. More blocks give a finer alpha resolution and use more samples |
 | **Range** | The dB range of the plots |
 
+This picture shows a QPSK signal at 100 kBd. The symbol rate is the narrow line at 99.98 kHz in the
+cyclic profile. The other values in the list are not lines: they are part of the wide center.
+
+![The spectral correlation of a QPSK signal](../assets/manual/analysis-cyclo.png)
+
 The top plot shows the spectral correlation as a function of alpha and frequency, in dB relative
 to the peak at alpha = 0. The bottom plot is the cyclic profile: the maximum over the frequency for
 each alpha. The line over the plots shows the strongest cycle frequencies.
@@ -1867,6 +2248,11 @@ The plot at the bottom shows the error of each symbol over time:
 - The viewer shows the selected symbol and 10 symbols on each side. The result stays. Click
   **Update** to calculate the result of the new region.
 
+This picture shows a QPSK signal with an EVM of 5.3 % RMS. The error is the same for the full time,
+thus it is noise and not interference.
+
+![The Demodulation tab with a QPSK signal and its EVM](../assets/manual/analysis-qpsk.png)
+
 A short error shows interference. A magnitude error that changes slowly shows a fade or a level that
 changes.
 
@@ -1903,6 +2289,8 @@ protocol that you do not know.
 Example: a recording with frames of 96 bits. Each frame starts with a preamble of 16 bits
 (`1010...`), the sync word `0x2dd4`, a counter of 8 bits and 56 bits of data.
 
+![The bit raster of frames of 96 bits with the sync word in orange](../assets/manual/analysis-raster.png)
+
 1. Select the region and the channel, set **Mode** to `2-FSK`, and set **Bits as** to **Raster**.
 2. **Repeats** shows `96 (38 %)`: 38 % of the bits are the same in each frame (the preamble, the
    sync word, and the high bits of the counter). Click it.
@@ -1913,6 +2301,8 @@ Example: a recording with frames of 96 bits. Each frame starts with a preamble o
    Each row then starts at the preamble.
 
 #### Signal detection
+
+For an example with pictures, refer to [Walkthrough 3](#walkthrough-3-find-and-decode-a-burst).
 
 The **Detection** tab finds the signals in the region and lists them, each with its time and its
 band. Use it on a wide recording to see what it contains. Then select a signal and tune the
@@ -1998,6 +2388,11 @@ in dBc. The curve does not contain the spurs, but the integrated phase error doe
 A longer region gives smaller offsets. The smallest offset is approximately 24 to 48 divided by
 the length of the region. For example, a region of 1 s starts at 24 Hz to 48 Hz.
 
+This picture shows a carrier from the signal generator with a linewidth of 1 Hz. The curve decreases
+by 20 dB for each decade.
+
+![The phase noise of a carrier](../assets/manual/analysis-phasenoise.png)
+
 The result has these limits:
 
 - The result contains the phase noise of the receiver. Thus a receiver can hide the noise of a good
@@ -2038,6 +2433,12 @@ The list at the right gives the points, the strongest first. A point is a cell t
 the 8 cells around it, 12 dB over the median cell, and within **Range** of the strongest cell. The
 level is relative to the reference: 0 dB is an echo with the size of the reference pulse. Click a
 point in the list to show it on the map. Put the pointer on the map to see the level of a cell.
+
+This picture shows the direct signal at 0 s and three echoes. The echo at 40 µs does not move. The
+echoes at 65 µs and 100 µs move: their Doppler frequencies are 900 Hz and −1.4 kHz. The other points,
+near the direct signal, are its range sidelobes.
+
+![The range-Doppler map of a pulse train with three echoes](../assets/manual/analysis-rangedoppler.png)
 
 **Meters and m/s** uses the equations of a monostatic radar: the range is c × delay / 2, and the
 speed is c × Doppler / (2 × fc). fc is the center frequency of the channel, thus the center
@@ -2173,6 +2574,8 @@ shows the result, and **Export...** writes a copy of the recording with the sign
 The window works in File mode only.
 
 #### Open the Suppression window
+
+For an example with pictures, refer to [Walkthrough 6](#walkthrough-6-remove-a-signal).
 
 Select **Tools → Suppression**, or press `Ctrl+U`. To open it from the command line with saved
 settings, use `--suppress FILE.json`. Refer to
@@ -2459,7 +2862,9 @@ Limits:
 - A box (or a shape) is to the time of one row and the width of one bin of the scan. Use **Margin** to cover
   the edges of a signal that are under the threshold.
 - Where a match and another signal overlap in time and in frequency, the suppression also
-  attenuates the other signal in the overlap. The **After** picture shows this.
+  attenuates the other signal in the overlap. The **After** picture shows this. This is also true
+  with **Signal shape**: the shape has all the cells over the threshold in the box, also the cells
+  of a different signal that goes through the box.
 - The time resolution of the suppression is about one STFT window, and its frequency resolution
   is about two bins, of the box's own STFT size.
 
@@ -2538,6 +2943,8 @@ The audio window demodulates one channel (AM, NFM, WFM, USB, LSB or CW) and play
 speakers. It plays a recording or the live stream, and it writes WAV files.
 
 #### Open the audio window
+
+For an example with pictures, refer to [Walkthrough 2](#walkthrough-2-listen-to-a-signal).
 
 Do one of these steps:
 
@@ -2781,6 +3188,8 @@ it analyzes.
 :::
 
 #### Start a stream
+
+For an example with pictures, refer to [Walkthrough 7](#walkthrough-7-watch-and-record-a-live-stream).
 
 1. In the **Source** drop-down on the right of the menu bar, select **Device**.
 2. Select the device. wvt looks for devices in the background, on USB and on the network. Until
@@ -3365,6 +3774,8 @@ time or as a chain. The generator writes its waveforms to files, shows them in t
 
 #### Open the generator
 
+For an example with pictures, refer to [Walkthrough 4](#walkthrough-4-make-and-measure-a-pulse-train).
+
 Do one of these steps:
 
 - Select **Tools → Signal generator**.
@@ -3741,7 +4152,7 @@ wvt --chain ~/caps/demo.wvtchain.json --gen-out ~/caps/demo --gen-pulses 10 --ge
 
 The self-check `build/siggen_check` tests the generator without hardware.
 
-## Part 3: Back end
+## Part 4: Back end
 
 ### Logging
 
@@ -4200,7 +4611,7 @@ The chapter of each function has the full table of its options:
 | `DISPLAY` | The X server (Linux, and the macOS build with `WVT_MACOS_WINDOW=x11`). The macOS app does not use it |
 | `UHD_IMAGES_DIR` | The UHD FPGA and firmware images. Refer to [USRP FPGA images](#usrp-fpga-images) for the macOS app |
 
-## Part 4: In the weeds
+## Part 5: In the weeds
 
 ### Signal processing
 

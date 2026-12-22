@@ -1474,7 +1474,14 @@ else()
   set(_wvt_examples_dir ${CMAKE_INSTALL_DOCDIR}/examples)
 endif()
 install(TARGETS wvt iqgen RUNTIME DESTINATION ${_wvt_bin_dir})
-install(FILES README.md LICENSE docs/MANUAL.md DESTINATION ${_wvt_doc_dir})
+install(FILES README.md LICENSE DESTINATION ${_wvt_doc_dir})
+# The manual and its pictures: in a package, the pictures are in manual/ next to MANUAL.md.
+install(DIRECTORY assets/manual DESTINATION ${_wvt_doc_dir} FILES_MATCHING PATTERN "*.png")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/docs/MANUAL.md)
+file(READ ${CMAKE_SOURCE_DIR}/docs/MANUAL.md _wvt_manual)
+string(REPLACE "](../assets/manual/" "](manual/" _wvt_manual "${_wvt_manual}")
+file(WRITE ${CMAKE_BINARY_DIR}/package/MANUAL.md "${_wvt_manual}")
+install(FILES ${CMAKE_BINARY_DIR}/package/MANUAL.md DESTINATION ${_wvt_doc_dir})
 install(FILES config/README.md config/wvt.conf.example config/protobuf_iq.proto config/zmq_example_header.ini
   config/zmq_gnuradio_sub_cf32.ini config/zmq_protobuf_iq.ini config/zmq_raw_pull_ci16.ini config/zmq_wvt_ci16.ini
   DESTINATION ${_wvt_examples_dir})
