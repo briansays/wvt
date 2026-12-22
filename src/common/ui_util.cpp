@@ -174,7 +174,8 @@ void spacedTicks(int axis, double lo, double hi, double offset, ImPlotFormatter 
     }
     // A plot so narrow that no value of this step fits: one label, at the
     // round value nearest the middle. Without it ImPlot puts its own, which overlap.
-    for (double s = step; n == 0 && s > span * 1e-6; s /= 10) {
+    for (int k = 0; n == 0 && k < 7; ++k) {  // the step, then 1/10 of it, down to 1e-6 of it
+        const double s = step * std::pow(10.0, -k);
         const double v = std::round(((lo + hi) / 2 - offset) / s) * s + offset;
         if (v >= lo + margin && v <= hi - margin) ticks[n++] = v;
     }
