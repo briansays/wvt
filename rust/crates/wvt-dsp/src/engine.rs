@@ -30,7 +30,7 @@ pub fn never() -> bool {
 /// `a * b + c`, fused where that is one fast instruction (the C++ compilers do
 /// the same).
 #[inline(always)]
-pub(crate) fn madd(a: f32, b: f32, c: f32) -> f32 {
+pub fn madd(a: f32, b: f32, c: f32) -> f32 {
     if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
         a.mul_add(b, c)
     } else {

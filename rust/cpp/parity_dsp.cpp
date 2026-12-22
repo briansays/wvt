@@ -5,6 +5,7 @@
 //
 //   parity_dsp [--seconds S] [--seed N] [GROUP...]
 //   parity_dsp --bench MILLION_SAMPLES    the times on one large recording
+//   parity_dsp --bench 8 audio            only the rows of the audio
 //
 // The order in which std::sort leaves equal elements is not compared: the C++
 // detection is built with stable sorts here (rust/cmake/WvtRust.cmake).
@@ -24,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/audio_dsp.h"
 #include "common/os.h"
 #include "dsp/analysis.h"
 #include "dsp/detect.h"
@@ -1406,9 +1408,109 @@ void options() {
     });
 }
 
+// The demodulated audio, in blocks, while the settings change.
+struct AudioStep {
+    AudioParams p;
+    double trim = 0;
+    bool reset = false;
+    int64_t n = 0;
+};
+long excused = 0, values = 0;
+void audioOf(const Input& in, const std::vector<AudioStep>& steps, int64_t s0, bool bench = false) {
+    Column args{(double)steps.size(), (double)s0};
+    double gain = 1;
+    for (const auto& s : steps) {
+        const AudioParams& p = s.p;
+        args.insert(args.end(), {(double)p.mode, p.offset, p.bw, (double)p.agc, p.gainDb, (double)p.deemph, p.bfo, (double)p.squelch, p.squelchDb, s.trim, (double)s.reset, (double)s.n});
+        gain = std::max(gain, std::pow(10.0, p.gainDb / 20));
+    }
+    // Again with last-bit changes of the samples. At the start of a stream the signal is
+    // almost 0, and samples in a row can be exactly opposite: rounding decides between a
+    // step of +pi and -pi, and FM audio needs a while to get over the difference.
+    const auto again = [&](Columns& got) -> std::string {
+        std::vector<float> y[9];
+        std::mt19937 bits(5);
+        for (size_t k = 0; k < std::size(y); ++k) {
+            AudioDemod d(in.src.fs);
+            int64_t at = s0;
+            for (const auto& s : steps) {
+                std::vector<cf> x((size_t)s.n);
+                in.src.file->read(in.src.fp, at, s.n, x.data());
+                at += s.n;
+                if (k)
+                    for (cf& v : x) v = cf(v.real() * (1 + 1.2e-7f * (float)((int)(bits() % 3) - 1)), v.imag() * (1 + 1.2e-7f * (float)((int)(bits() % 3) - 1)));
+                d.setParams(s.p);
+                d.setRatioTrim(s.trim);
+                if (s.reset) d.reset();
+                d.process(x.data(), x.size(), y[k]);
+            }
+        }
+        if (got.empty() || got[0].size() != y[0].size()) return {};
+        double moved = 0;  // it decays slowly: the DC block and the de-emphasis
+        for (size_t i = 0; i < y[0].size(); ++i) {
+            moved *= 0.999;
+            for (const auto& v : y) moved = std::max(moved, std::fabs((double)v[i] - y[0][i]));
+            const double off = std::fabs(got[0][i] - y[0][i]);
+            if (off > 2e-5 * gain && off < 30 * moved) got[0][i] = y[0][i], ++excused;
+        }
+        values += (long)y[0].size();
+        return {};
+    };
+    compare("audio", in, args, [&](Expect& e) {
+        AudioDemod d(in.src.fs);
+        std::vector<float> y;
+        Column power, rate, open, count;
+        double secs = 0;
+        int64_t at = s0;
+        for (const auto& s : steps) {
+            d.setParams(s.p);
+            d.setRatioTrim(s.trim);
+            if (s.reset) d.reset();
+            std::vector<cf> x((size_t)s.n);
+            in.src.file->read(in.src.fp, at, s.n, x.data());
+            at += s.n;
+            timed(e, [&] { return d.process(x.data(), x.size(), y), 0; });
+            secs += e.secs;
+            power.push_back(d.channelDb());
+            rate.push_back(d.ifRate());
+            open.push_back(d.squelchOpen());
+            count.push_back((double)y.size());
+        }
+        e.secs = secs;
+        e.add(column(y), within(2e-5 * gain, 1e-4, 1e-3));
+        e.add(power, within(1e-3));
+        e.add(rate, kExact);
+        e.add(open, kExact);
+        e.add(count, kExact);
+    }, bench ? nullptr : std::function<std::string(Columns&)>(again));
+}
+void audios() {
+    const Input& in = someRecording();
+    const auto change = [&](AudioStep& s) {
+        s.p.mode = (int)below((size_t)AudioMode::Count);
+        s.p.bw = chance(50) ? audioModeDefaultBw((AudioMode)s.p.mode) : logUniform(100, 0.6 * in.src.fs);
+        s.p.deemph = (int)below((size_t)Deemphasis::Count);
+    };
+    std::vector<AudioStep> steps(1 + below(6));
+    for (size_t k = 0; k < steps.size(); ++k) {
+        AudioStep& s = steps[k];
+        if (k) s = steps[k - 1];
+        if (!k || chance(15)) change(s);
+        if (!k || chance(20)) s.p.offset = uniform(-0.5, 0.5) * in.src.fs;
+        if (chance(20)) s.p.agc = !s.p.agc;
+        if (chance(20)) s.p.gainDb = uniform(-30, 30);
+        if (chance(20)) s.p.bfo = uniform(0, 3000);
+        if (chance(25)) s.p.squelch = !s.p.squelch, s.p.squelchDb = uniform(-80, 0);
+        if (chance(20)) s.trim = uniform(-0.005, 0.005);
+        s.reset = chance(5);
+        s.n = 1 + (int64_t)below(60000);
+    }
+    audioOf(in, steps, (int64_t)below(50000));
+}
+
 // --------------------------------------------------------------------------
 // The times on a large recording: the best of 5 runs of each.
-int bench(int64_t million) {
+int bench(int64_t million, bool onlyAudio) {
     const int64_t n = million * 1'000'000;
     rng.seed(1);
     Input part = recording(1'000'000, SampleFormat::CI16, 0.02);
@@ -1427,6 +1529,7 @@ int bench(int64_t million) {
     printf("%lld M samples of ci16, 100 MS/s. Milliseconds, the best of 5\n%-34s %9s %9s %7s\n", (long long)million, "", "C++", "Rust", "ratio");
     bool slower = false;
     auto row = [&](const char* what, const std::function<void()>& f) {
+        if (onlyAudio && std::string(what).rfind("audio", 0) != 0) return;
         double c = INFINITY, r = INFINITY;
         for (int i = 0; i < 5; ++i) {
             cppTime = rustTime = 0;
@@ -1491,6 +1594,27 @@ int bench(int64_t million) {
     search.kind = AnaKind::Correlation;
     search.reg.src = in.src;
     row("analysis, template search, 32 M", [&] { analysisOf(in, search, "template=10u:30u,search=0:0.32", false); });
+    // The audio of a radio's stream: 5 s at 10 MS/s in blocks of 10 ms.
+    Input radio = in;
+    radio.src.fs = 10e6;
+    for (int m = 0; m < (int)AudioMode::Count; ++m) {
+        AudioStep a;
+        a.p.mode = m;
+        a.p.bw = audioModeDefaultBw((AudioMode)m);
+        a.p.offset = 1.1e6;
+        a.n = 100'000;
+        row((std::string("audio, 5 s at 10 MS/s, ") + audioModeName((AudioMode)m)).c_str(), [&] { audioOf(radio, std::vector<AudioStep>(500, a), 0, true); });
+    }
+    // The same at 1 MS/s, where the channel filter takes most of the time.
+    radio.src.fs = 1e6;
+    for (const auto& [m, bw] : {std::pair{AudioMode::WFM, 200e3}, {AudioMode::NFM, 12.5e3}, {AudioMode::AM, 500e3}, {AudioMode::NFM, 60e3}}) {
+        AudioStep a;
+        a.p.mode = (int)m;
+        a.p.bw = bw;
+        a.p.offset = 1.1e5;
+        a.n = 10'000;
+        row((std::string("audio, 8 s at 1 MS/s, ") + audioModeName(m) + " " + std::to_string((int)(bw / 1e3)) + " kHz").c_str(), [&] { audioOf(radio, std::vector<AudioStep>(800, a), 0, true); });
+    }
     if (slower) printf("Rust is slower in at least one row (more than 5 %%)\n");
     return different ? 1 : 0;
 }
@@ -1500,7 +1624,7 @@ int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, void (*)()>> groups{{"filter", filters}, {"peak", peaks}, {"segment", segments},
         {"waterfall", waterfalls}, {"demod", demods}, {"channel", channels}, {"groups", groupings}, {"live", lives},
         {"suppress", suppressions}, {"scan", scans}, {"settings", settings}, {"extract", extracts}, {"name", names},
-        {"analysis", analyses}, {"option", options}, {"raster", helpers}};
+        {"analysis", analyses}, {"option", options}, {"raster", helpers}, {"audio", audios}};
     std::vector<std::string> only;
     uint64_t seed = 1;
     int64_t million = 0;
@@ -1517,7 +1641,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     int failed = 0;
-    if (million > 0) failed = bench(million);
+    if (million > 0) failed = bench(million, only == std::vector<std::string>{"audio"});
     else
         for (const auto& [name, run] : groups) {
             if (!only.empty() && std::find(only.begin(), only.end(), name) == only.end()) continue;
@@ -1530,6 +1654,8 @@ int main(int argc, char** argv) {
             failed += different > 0;
             printf("  [%s] %s: %ld comparisons, %ld different; %.0f ms in C++, %.0f ms in Rust\n", different ? "FAIL" : " ok ", name.c_str(),
                    compared, different, cppTime * 1e3, rustTime * 1e3);
+            if (excused) printf("         %ld of %ld audio values differ, where C++ itself moves after a last-bit change\n", excused, values);
+            excused = 0;
             fflush(stdout);
         }
     os::removeTree(tmpDir);

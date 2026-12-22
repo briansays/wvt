@@ -97,13 +97,13 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/suppress.cpp" CONTENT "${_text
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/suppress.cpp")
 list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/suppress.cpp")
 add_executable(parity_dsp "${_rust_dir}/cpp/parity_dsp.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
-  src/dsp/dsp.cpp src/dsp/engine.cpp src/dsp/measure.cpp src/dsp/analysis.cpp src/dsp/analysis_json.cpp
+  src/audio/audio_dsp.cpp src/dsp/dsp.cpp src/dsp/engine.cpp src/dsp/measure.cpp src/dsp/analysis.cpp src/dsp/analysis_json.cpp
   src/dsp/suppress_scan.cpp src/dsp/extract.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp ${_parity_stable}
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(parity_dsp PRIVATE src "${_rust_dir}/cpp")
 target_link_libraries(parity_dsp PRIVATE wvt_rust wvt_gpu wvt_os imgui_implot Threads::Threads)
 target_compile_options(parity_dsp PRIVATE ${WVT_WARNINGS})
-foreach(_g filter peak segment waterfall demod channel groups live suppress scan settings extract name analysis option raster)
+foreach(_g filter peak segment waterfall demod channel groups live suppress scan settings extract name analysis option raster audio)
   add_test(NAME parity_dsp_${_g} COMMAND parity_dsp ${_g})
 endforeach()
 

@@ -5,6 +5,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
+use wvt_audio::demod::{AudioDemod, AudioMode, AudioParams, Deemphasis};
 use wvt_dsp::detect::{self, DetectGrid, DetectGroup, GroupError, GroupParams};
 use wvt_dsp::engine::*;
 use wvt_dsp::extract::{self, ExtractConfig, ExtractJob, Outcome};
@@ -325,6 +326,39 @@ pub fn run(
             }
             let ends = vec![s.outcome.is_done().into(), s.samples as f64, s.bytes as f64, s.suppressed as f64];
             (vec![plan, vec![p.exists.into()], ends, vec![s.clipped as f64]], t)
+        }
+        "audio" => {
+            let (steps, mut at) = (a.u(), a.i());
+            let params = |a: &mut Args| AudioParams {
+                mode: a.pick(&AudioMode::ALL),
+                offset: a.f(),
+                bw: a.f(),
+                agc: a.b(),
+                gain_db: a.f(),
+                deemphasis: a.pick(&Deemphasis::ALL),
+                bfo: a.f(),
+                squelch: a.b(),
+                squelch_db: a.f(),
+            };
+            let mut d = None;
+            let (mut y, mut state, mut t) = (Vec::new(), Vec::new(), 0.0);
+            let file = src.file.as_ref().expect("a recording");
+            for _ in 0..steps {
+                let p = params(a);
+                let d = d.get_or_insert_with(|| AudioDemod::new(fs, 48000.0, &p));
+                d.set_params(&p);
+                d.set_ratio_trim(a.f());
+                if a.b() {
+                    d.reset();
+                }
+                let mut x = vec![[0f32; 2]; a.u()];
+                file.read(&fp, at, &mut x);
+                at += x.len() as i64;
+                t += timed!(d.process(&x, &mut y)).1;
+                state.push([d.channel_db().into(), d.if_rate(), d.squelch_open().into(), y.len() as f64]);
+            }
+            let column = |k: usize| state.iter().map(|s| s[k]).collect();
+            (vec![wide(&y), column(0), column(1), column(2), column(3)], t)
         }
         "analysis" => crate::analysis_ops::run(src, text, a)?,
         "options" => (crate::analysis_ops::options(src, text)?, 0.0),

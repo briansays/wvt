@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 bstr = { version = "1.12", default-features = false, features = ["std"] }
+cpal = "0.18"
 libc = "0.2"
 memmap2 = "0.9"
 num-complex = { version = "0.4", default-features = false, features = ["std"] }
@@ -19,6 +20,7 @@ png = "0.18"
 regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode-perl"] }
 rustfft = "6"
 tempfile = "3"
+wvt-audio = { path = "crates/wvt-audio", default-features = false }
 wvt-common = { path = "crates/wvt-common" }
 wvt-dsp = { path = "crates/wvt-dsp" }
 wvt-io = { path = "crates/wvt-io" }

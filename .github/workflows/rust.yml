@@ -5,9 +5,9 @@ name: rust
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/siggen/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/siggen/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -16,6 +16,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
 
 defaults:
   run:
@@ -29,6 +32,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - &alsa
+        name: Install the headers of the sound card library
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libasound2-dev pkg-config
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: The rust-version of Cargo.toml still builds
@@ -48,14 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - *alsa
       - run: cargo test --workspace --locked
 
   bridge:
     name: The C++ program with the Rust modules
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable
