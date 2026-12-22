@@ -15,7 +15,6 @@
 #include "io/recorder.h"
 
 namespace {
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
 
 double nowSec() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

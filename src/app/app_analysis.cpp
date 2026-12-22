@@ -20,7 +20,6 @@
 #include "io/sigmf_annotate.h"
 
 namespace {
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
 const ImVec4 kColA(0.6f, 0.85f, 1.f, 1.f);
 const ImVec4 kColB(0.9f, 0.4f, 0.3f, 0.8f);
 const ImVec4 kColC(0.5f, 0.9f, 0.5f, 0.8f);
@@ -549,7 +548,9 @@ void App::drawAnalysisWindow() {
     if (!anOpen_ || liveMode_) return;
     const float fs = ImGui::GetFontSize();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(ImVec2(fs * 62, fs * 42), ImGuiCond_FirstUseEver);
+    // At most the screen less the window's offset, so that nothing opens off the screen.
+    ImGui::SetNextWindowSize(ImVec2(std::min(fs * 62, vp->WorkSize.x - fs * 5), std::min(fs * 42, vp->WorkSize.y - fs * 5)),
+                             ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + fs * 4, vp->WorkPos.y + fs * 4), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Analysis###analysis", &anOpen_, ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
@@ -606,7 +607,9 @@ void App::drawAnalysisWindow() {
 
     // --- the tabs ---
     int shown = -1;
-    if (ImGui::BeginTabBar("##antabs")) {
+    // Whole tab names, with scroll arrows when they do not fit: a shortened
+    // name shows in full only under the mouse.
+    if (ImGui::BeginTabBar("##antabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (int k = 0; k < kAnaKinds; ++k) {
             const ImGuiTabItemFlags fl = anTabWant_ == k ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(anaKindLabel((AnaKind)k), nullptr, fl)) {
@@ -768,6 +771,7 @@ void App::drawAnMeasure(const AnaRes* r) {
         ImPlot::SetupAxes("Frequency", "dBFS");
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
         if (!m.f.empty()) ImPlot::SetupAxesLimits(m.f.front(), m.f.back(), lo, hi, cond);
+        setupSpacedTicksSI(ImAxis_X1, "Hz");
         ImPlot::SetNextLineStyle(kColA);
         ImPlot::PlotLine("Spectrum", m.f.data(), m.psdDb.data(), (int)m.f.size());
         // Shaded down to the lowest bin. Not -INFINITY: ImPlot makes that the
@@ -847,6 +851,7 @@ void App::drawAnSpectrum(const AnaRes* r) {
         ImPlot::SetupAxes("Frequency", "dBFS in one bin");
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
         if (!s.f.empty()) ImPlot::SetupAxesLimits(s.f.front(), s.f.back(), lo, hi, cond);
+        setupSpacedTicksSI(ImAxis_X1, "Hz");
         const int n = (int)s.f.size();
         if (p.density) drawDensity(anTex_[4], r, s.density);
         if (anSpecMax_) {
@@ -899,6 +904,7 @@ void App::drawAnHistogram(const AnaRes* r) {
         ImPlot::SetupAxes(histQtyName((HistQty)anHistQty_), "Count", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
         if (anHistLog_) ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)units[anHistQty_]);
+        setupSpacedTicksSI(ImAxis_X1, units[anHistQty_]);
         const int n = (int)g.counts.size();
         const double bw = (g.hi - g.lo) / std::max(1, n);
         std::vector<double> x(n), y(n);
@@ -1019,6 +1025,13 @@ void App::drawAnPulses(const AnaRes* r) {
     if (pr.priGroups.size() == 1) groups = "fixed PRI";
     else if (pr.priGroups.size() > 1 && pr.priGroups.size() <= 8) groups = std::to_string(pr.priGroups.size()) + " PRIs (stagger)";
     else if (pr.priGroups.size() > 8) groups = "varying PRI (jitter)";
+    if (pr.pulses.empty()) {
+        // Not "0 pulses ... mean PRI 0 s": zeros that read as a measurement.
+        ImGui::Text("No pulses over the threshold (%s).", dbText(pr.thresholdDb, "dBFS").c_str());
+        ImGui::TextDisabled("Lower %s, or select a region with pulses in it.",
+                            p.autoThreshold ? "Over the noise" : "the threshold");
+        return;
+    }
     ImGui::Text("%zu pulses%s.  Noise %s, threshold %s.  Mean width %s, mean PRI %s (PRF %s), duty cycle %.3g %%%s%s",
                 pr.pulses.size(), pr.truncated ? " (the first only)" : "", dbText(pr.noiseDb, "dBFS").c_str(),
                 dbText(pr.thresholdDb, "dBFS").c_str(), fmtSI(pr.meanWidth, "s", 4).c_str(),
@@ -1052,10 +1065,10 @@ void App::drawAnPulses(const AnaRes* r) {
     const float w = ImGui::GetContentRegionAvail().x;
     const float sp = ImGui::GetStyle().ItemSpacing.x;
     if (ImGui::BeginTable("##anptab", 9,
-                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                          ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                               ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                           ImVec2(w * 0.55f, h))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupScrollFreeze(1, 1);
         for (const char* c : {"#", "TOA", "Width", "PRI", "Peak", "Frequency", "Chirp", "Rise", "Fall"}) ImGui::TableSetupColumn(c);
         ImGui::TableHeadersRow();
         ImGuiListClipper clip;
@@ -1097,6 +1110,7 @@ void App::drawAnPulses(const AnaRes* r) {
     if (ImPlot::BeginPlot("Pulses aligned on the leading edge##anpov", ImVec2(w * 0.45f - sp, ph), ImPlotFlags_NoLegend)) {
         ImPlot::SetupAxes("Time from the TOA", "dBFS", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+        setupSpacedTicksSI(ImAxis_X1, "s");
         const double floor = pr.noiseDb - 10;
         for (size_t i = 0; i < pr.overlayDb.size(); ++i) {
             const auto& row = pr.overlayDb[i];
@@ -1114,6 +1128,7 @@ void App::drawAnPulses(const AnaRes* r) {
     if (ImPlot::BeginPlot("PRI histogram##anpri", ImVec2(w * 0.45f - sp, ph), ImPlotFlags_NoLegend)) {
         ImPlot::SetupAxes("PRI", "Count", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+        setupSpacedTicksSI(ImAxis_X1, "s");
         std::vector<double> pri;
         for (const Pulse& u : pr.pulses)
             if (std::isfinite(u.pri)) pri.push_back(u.pri);
@@ -1203,6 +1218,7 @@ void App::drawAnCorrelation(const AnaRes* r) {
         ImPlot::SetupAxes(c.search ? "Time" : "Lag", c.search ? "Score" : "|R| / R(0)", ImPlotAxisFlags_AutoFit, 0);
         ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1.05, ImPlotCond_Always);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+        setupSpacedTicksSI(ImAxis_X1, "s");
         ImPlot::SetNextLineStyle(kColA);
         ImPlot::PlotLine("##c", c.x.data(), c.y.data(), (int)c.x.size());
         if (c.search) {
@@ -1317,6 +1333,7 @@ void App::drawAnSymbols(const AnaRes* r) {
     if (ImPlot::BeginPlot("##anstrace", ImVec2(w * 0.62f, th), ImPlotFlags_NoLegend)) {
         ImPlot::SetupAxes("Time from the region start", symTraceName((SymTrace)r->req.sym.trace), 0, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+        setupSpacedTicksSI(ImAxis_X1, "s");
         const double T = s.rate > 0 ? 1 / s.rate : 0;
         if (T > 0) ImPlot::SetupAxisLimits(ImAxis_X1, 0, std::min<double>(40 * T, s.traceT.empty() ? 1 : s.traceT.back()), ImPlotCond_Once);
         ImPlot::SetupFinish();
@@ -1371,6 +1388,7 @@ void App::drawAnSymbols(const AnaRes* r) {
     if (ImPlot::BeginPlot("Symbol clock line##anline", ImVec2(w * 0.5f - sp / 2, th), ImPlotFlags_NoLegend)) {
         ImPlot::SetupAxes("Rate", "dB", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Bd");
+        setupSpacedTicksSI(ImAxis_X1, "Bd");
         ImPlot::SetNextLineStyle(kColA);
         ImPlot::PlotLine("##l", s.lineF.data(), s.lineDb.data(), (int)s.lineF.size());
         double e[1] = {s.estRate};
@@ -1384,6 +1402,7 @@ void App::drawAnSymbols(const AnaRes* r) {
     if (ImPlot::BeginPlot(title, ImVec2(-1, th), ImPlotFlags_NoLegend)) {
         ImPlot::SetupAxes("Frequency from the channel center", "dB", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
+        setupSpacedTicksSI(ImAxis_X1, "Hz");
         ImPlot::SetNextLineStyle(kColA);
         ImPlot::PlotLine("##p", s.powF.data(), s.powDb.data(), (int)s.powF.size());
         double e[1] = {s.powPeakHz};
@@ -1469,6 +1488,7 @@ void App::drawAnCyclo(const AnaRes* r) {
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
         ImPlot::SetupAxisFormat(ImAxis_Y1, formatValueSI, (void*)"Hz");
         ImPlot::SetupAxesLimits(c.aLo, c.aHi, c.fLo, c.fHi, ImPlotCond_Once);
+        setupSpacedTicksSI(ImAxis_X1, "Hz");
         if (c.na > 0) {
             analysisTexture(2, &c, c.db, c.na, c.nf, false, (float)-anCycloRange_, 0.f);
             ImPlot::PlotImage("##scd", anTex_[2].id, ImPlotPoint(c.aLo, c.fLo), ImPlotPoint(c.aHi, c.fHi));
@@ -1481,6 +1501,7 @@ void App::drawAnCyclo(const AnaRes* r) {
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
         ImPlot::SetupAxisLimits(ImAxis_X1, c.aLo, c.aHi, ImPlotCond_Once);
         ImPlot::SetupAxisLimits(ImAxis_Y1, -anCycloRange_, 3, ImPlotCond_Always);
+        setupSpacedTicksSI(ImAxis_X1, "Hz");
         ImPlot::SetNextLineStyle(kColA);
         ImPlot::PlotLine("##prof", c.alpha.data(), c.profileDb.data(), (int)c.alpha.size());
         std::vector<double> px, py;
@@ -1580,6 +1601,7 @@ void App::drawAnRangeDoppler(const AnaRes* r) {
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)(m ? "m/s" : "Hz"));
         ImPlot::SetupAxisFormat(ImAxis_Y1, formatValueSI, (void*)(m ? "m" : "s"));
         ImPlot::SetupAxesLimits(x0, x1, y0, y1, fit ? ImPlotCond_Always : ImPlotCond_Once);
+        setupSpacedTicksSI(ImAxis_X1, m ? "m/s" : "Hz");
         if (d.imgW > 0 && d.imgH > 0) {
             analysisTexture(6, r, d.img, d.imgW, d.imgH, false, (float)(d.peakDb - r->req.rdop.rangeDb), (float)d.peakDb);
             // the texture's first row is the shortest delay: at the bottom
@@ -1690,6 +1712,7 @@ void App::drawAnPhaseNoise(const AnaRes* r) {
         ImPlot::SetupAxes("Offset from the carrier", "dBc/Hz (spurs: dBc)");
         ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Log10);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
+        setupSpacedTicksSI(ImAxis_X1, "Hz");
         double lo = 1e9, hi = -1e9;
         for (double v : o.l) lo = std::min(lo, v), hi = std::max(hi, v);
         for (const PhaseSpur& d : o.spurs) lo = std::min(lo, d.dbc), hi = std::max(hi, d.dbc);
@@ -2144,6 +2167,7 @@ void App::drawSymbolError(const AnaRes& r, float w, float h) {
         ImPlot::SetupAxes(nullptr, anErrShow_ == 2 ? "Degrees" : "%", 0, ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
         ImPlot::SetupAxisLimits(ImAxis_X1, d.symT.front(), std::max(d.symT.back(), d.symT.front() + 1e-12), fit ? ImPlotCond_Always : ImPlotCond_Once);
+        setupSpacedTicksSI(ImAxis_X1, "s");
         // The symbols in view. Few: a dot for each one. Many: the largest error in each of 2000 groups.
         const ImPlotRect lim = ImPlot::GetPlotLimits();
         const auto a = (size_t)(std::lower_bound(d.symT.begin(), d.symT.end(), lim.X.Min) - d.symT.begin());
@@ -2351,10 +2375,10 @@ void App::drawAnDetect(const AnaRes* r) {
     const float w = ImGui::GetContentRegionAvail().x;
     const float sp = ImGui::GetStyle().ItemSpacing.x;
     if (ImGui::BeginTable("##andtab", 7,
-                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                          ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                               ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                           ImVec2(w * 0.45f, h))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupScrollFreeze(1, 1);
         for (const char* c : {"#", "Start", "Duration", "Center", "Bandwidth", "Power", "SNR"}) ImGui::TableSetupColumn(c);
         ImGui::TableHeadersRow();
         ImGuiListClipper clip;
@@ -2395,6 +2419,7 @@ void App::drawAnDetect(const AnaRes* r) {
         ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
         ImPlot::SetupAxisFormat(ImAxis_Y1, formatValueSI, (void*)"Hz");
         ImPlot::SetupAxesLimits(d.tLo, d.tHi, d.fLo, d.fHi, cond);
+        setupSpacedTicksSI(ImAxis_X1, "s");
         if (d.imgW > 0) {
             analysisTexture(3, &d, d.img, d.imgW, d.imgH, false, d.dispLo, d.dispHi);
             ImPlot::PlotImage("##dimg", anTex_[3].id, ImPlotPoint(d.tLo, d.fLo), ImPlotPoint(d.tHi, d.fHi));

@@ -14,7 +14,6 @@
 #include "common/ui_util.h"
 
 namespace {
-const ImVec4 kColErr(1.f, 0.42f, 0.36f, 1.f);
 const ImVec4 kColOk(0.45f, 0.85f, 0.50f, 1.f);
 const ImVec4 kColRegion(0.95f, 0.95f, 0.30f, 1.f);
 

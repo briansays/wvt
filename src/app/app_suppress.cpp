@@ -16,8 +16,6 @@
 #include "dsp/detect.h"
 
 namespace {
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
-const ImVec4 kColErr(1.f, 0.42f, 0.36f, 1.f);
 const ImU32 kMatchEdge = IM_COL32(255, 80, 200, 230), kMatchFill = IM_COL32(255, 80, 200, 30);
 const ImU32 kMatchFaint = IM_COL32(255, 80, 200, 90);
 const ImU32 kOtherEdge = IM_COL32(255, 255, 255, 110), kSelEdge = IM_COL32(255, 90, 90, 255);
@@ -209,10 +207,11 @@ void App::drawSuppressPicture(const char* id, bool after, float w, float h) {
     // No ImPlot menu: a right-click on a box sets the rules from its signal.
     if (!ImPlot::BeginPlot(id, ImVec2(w, h), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus)) return;
     ImPlot::SetupAxes("Time", "Frequency");
-    ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"s");
+    ImPlot::SetupAxisFormat(ImAxis_X1, formatAxisSI, &supTFmt_);
     ImPlot::SetupAxisFormat(ImAxis_Y1, formatValueSI, (void*)"Hz");
     ImPlot::SetupAxisLinks(ImAxis_X1, &supLinkT0_, &supLinkT1_);
     ImPlot::SetupAxisLinks(ImAxis_Y1, &supLinkF0_, &supLinkF1_);
+    setupSpacedTicks(ImAxis_X1, supTFmt_, 0);  // spaced by the width of the last frame
     if (d.imgW > 0) {
         // The true result when it is for these settings, else the instant estimate.
         SuppressRenderReq want;
@@ -251,7 +250,8 @@ void App::drawSuppressPicture(const char* id, bool after, float w, float h) {
         const bool sel = (int)i == supSel_;
         // On the after picture the matches are faint, so that what is left in them shows.
         const ImU32 edge = sel ? kSelEdge : m ? (after ? kMatchFaint : kMatchEdge) : kOtherEdge;
-        dl->AddRect(lo, hi, edge, 0, 0, sel ? 2.5f : m && !after ? 1.5f : 1.f);
+        // A match is wider than the others on both pictures: not told by its color only.
+        dl->AddRect(lo, hi, edge, 0, 0, sel ? 2.5f : m ? 1.5f : 1.f);
     }
     ImPlot::PopPlotClipRect();
     // A click on a box selects its signal (the smallest under the mouse); a
@@ -288,7 +288,9 @@ void App::drawSuppressWindow() {
     if (!supOpen_ || liveMode_) return;
     const float fs = ImGui::GetFontSize();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(ImVec2(fs * 64, fs * 44), ImGuiCond_FirstUseEver);
+    // At most the screen less the window's offset, so that nothing opens off the screen.
+    ImGui::SetNextWindowSize(ImVec2(std::min(fs * 64, vp->WorkSize.x - fs * 7), std::min(fs * 44, vp->WorkSize.y - fs * 6)),
+                             ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + fs * 6, vp->WorkPos.y + fs * 5), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Suppression###suppress", &supOpen_, ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
@@ -611,7 +613,7 @@ void App::drawSuppressWindow() {
     const float h = ImGui::GetContentRegionAvail().y;
     const float w = ImGui::GetContentRegionAvail().x;
     const float sp = ImGui::GetStyle().ItemSpacing.x;
-    const float listW = std::min(w * 0.45f, fs * 36);
+    const float listW = std::min(w * 0.45f, fs * 40);
     auto select = [&](int i) {
         supSel_ = i;
         supHold_ = true;
@@ -622,12 +624,15 @@ void App::drawSuppressWindow() {
     auto skOf = [&](int i) {
         return i < (int)supScan_->shapes.size() && supScan_->shapes[(size_t)i] ? supScan_->shapes[(size_t)i]->sk : NAN;
     };
-    if (ImGui::BeginTable("##supsig", 7,
-                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
-                              ImGuiTableFlags_SizingFixedFit,
+    // The rules' result is a word as well as the row's tint (WCAG 1.4.1), the
+    // word the waterfall puts on the match.
+    const char* matchWord = supSuppress_ ? "suppress" : "match";
+    if (ImGui::BeginTable("##supsig", 8,
+                          ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit,
                           ImVec2(listW, h))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        for (const char* c : {"#", "Start", "Center", "BW", "Power", "SNR", "SK"}) ImGui::TableSetupColumn(c);
+        ImGui::TableSetupScrollFreeze(1, 1);
+        for (const char* c : {"#", "Rules", "Start", "Center", "BW", "Power", "SNR", "SK"}) ImGui::TableSetupColumn(c);
         ImGui::TableHeadersRow();
         ImGuiListClipper clip;
         clip.Begin((int)d.sig.size());
@@ -651,6 +656,8 @@ void App::drawSuppressWindow() {
                                       m ? (supSuppress_ ? "Matches: suppressed" : "Matches") : "Does not match",
                                       fmtSI(u.t0, "s", 7).c_str(), fmtSI(u.t1, "s", 7).c_str(),
                                       fmtSI(u.duration(), "s", 4).c_str());
+                ImGui::TableNextColumn();
+                if (m) ImGui::TextUnformatted(matchWord);
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(fmtSI(u.t0, "s", 6).c_str());
                 ImGui::TableNextColumn();

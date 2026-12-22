@@ -30,7 +30,6 @@ const ImVec4 kColChan(0.20f, 0.90f, 0.90f, 1.f);
 const ImVec4 kColT(1.00f, 0.35f, 0.35f, 1.f);
 const ImVec4 kColF(1.00f, 0.60f, 0.90f, 1.f);
 const ImVec4 kColHover(1.f, 1.f, 1.f, 0.45f);
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
 
 float fieldW(float chars) { return ImGui::GetFontSize() * chars * 0.55f + ImGui::GetStyle().FramePadding.x * 2; }
 // The colour scale's dB min and max fields, Auto and the options button

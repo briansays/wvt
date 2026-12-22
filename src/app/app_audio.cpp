@@ -14,8 +14,6 @@
 #include "app/platform_window.h"
 
 namespace {
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
-const ImVec4 kColErr(1.f, 0.42f, 0.36f, 1.f);
 const ImVec4 kColRec(1.f, 0.32f, 0.32f, 1.f);
 const ImVec4 kColHead(0.30f, 1.00f, 0.45f, 1.f);
 const ImVec4 kColAudio(1.00f, 0.62f, 0.20f, 1.f);
