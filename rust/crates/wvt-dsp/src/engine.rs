@@ -41,7 +41,7 @@ pub(crate) fn madd(a: f32, b: f32, c: f32) -> f32 {
 /// The same in double precision. For values that are then rounded to a whole
 /// number: a half has to go the same way as in C++.
 #[inline(always)]
-pub(crate) fn madd64(a: f64, b: f64, c: f64) -> f64 {
+pub fn madd64(a: f64, b: f64, c: f64) -> f64 {
     if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
         a.mul_add(b, c)
     } else {

@@ -1,6 +1,6 @@
 [package]
 name = "wvt-siggen"
-description = "Signal generator parameters and chain files of wvt"
+description = "Signal generator of wvt"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,9 @@ publish.workspace = true
 
 [dependencies]
 bstr.workspace = true
+num-complex.workspace = true
 wvt-common.workspace = true
+wvt-dsp.workspace = true
 wvt-io.workspace = true
 
 [dev-dependencies]

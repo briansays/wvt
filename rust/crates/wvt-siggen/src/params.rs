@@ -20,6 +20,16 @@ pub enum EdgeShape {
     RaisedCos,
     Gaussian,
 }
+impl EdgeShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rect => "Rectangular",
+            Self::Linear => "Linear",
+            Self::RaisedCos => "Raised cosine",
+            Self::Gaussian => "Gaussian",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PriPattern {
@@ -27,6 +37,15 @@ pub enum PriPattern {
     Fixed,
     Stagger,
     Jitter,
+}
+impl PriPattern {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fixed => "Fixed",
+            Self::Stagger => "Stagger",
+            Self::Jitter => "Jitter",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,6 +56,17 @@ pub enum IntraMod {
     LfmDown,
     LfmTriangle,
     Barker,
+}
+impl IntraMod {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::LfmUp => "LFM up-chirp",
+            Self::LfmDown => "LFM down-chirp",
+            Self::LfmTriangle => "LFM triangle",
+            Self::Barker => "Barker code",
+        }
+    }
 }
 
 /// Sweeps (issue #28), for CW and pulsed signals. Stepped is for the
@@ -49,6 +79,17 @@ pub enum SweepShape {
     RampDown,
     Triangle,
     Stepped,
+}
+impl SweepShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::RampUp => "Ramp up",
+            Self::RampDown => "Ramp down",
+            Self::Triangle => "Triangle",
+            Self::Stepped => "Stepped",
+        }
+    }
 }
 
 pub const BARKER_LENGTHS: [i32; 7] = [2, 3, 4, 5, 7, 11, 13];
@@ -247,6 +288,20 @@ fn cmax(a: f64, b: f64) -> f64 {
     }
 }
 
+/// The value of a sweep shape at sample `k` of a period of `period` samples. `step`: the
+/// step (Hz) and the dwell (samples) of a stepped sweep.
+fn shape_at(s: SweepShape, (from, to): (f64, f64), k: i64, period: i64, (step, dwell): (f64, i64)) -> f64 {
+    let u = k as f64 / period as f64;
+    match s {
+        SweepShape::RampUp => from + (to - from) * u,
+        SweepShape::RampDown => to + (from - to) * u,
+        SweepShape::Triangle if 2 * k < period => from + (to - from) * 2.0 * u,
+        SweepShape::Triangle => to - (to - from) * (2.0 * u - 1.0),
+        SweepShape::Stepped => from + (if to >= from { step } else { -step }) * (k / dwell) as f64,
+        SweepShape::Off => from,
+    }
+}
+
 /// `v < limit` in magnitude; false for NaN.
 fn inside(v: f64, limit: f64) -> bool {
     v.abs() < limit
@@ -282,9 +337,53 @@ impl WaveformParams {
     /// One sweep period, in samples.
     pub fn sweep_samples(&self) -> i64 {
         if self.f_sweep == SweepShape::Stepped {
-            return i64::from(self.sweep_steps()).saturating_mul(((self.f_dwell * self.rate).round() as i64).max(1));
+            return i64::from(self.sweep_steps()).saturating_mul(self.dwell_samples());
         }
         ((self.sweep_period * self.rate).round() as i64).max(2)
+    }
+
+    /// Stepped sweep: samples at one frequency.
+    pub fn dwell_samples(&self) -> i64 {
+        ((self.f_dwell * self.rate).round() as i64).max(1)
+    }
+    /// The frequency offset (Hz) at sample `k` of a period.
+    pub fn sweep_offset_at(&self, k: i64) -> f64 {
+        if self.f_sweep == SweepShape::Off {
+            return self.offset;
+        }
+        let step = (self.f_step, self.dwell_samples());
+        shape_at(self.f_sweep, (self.f_from, self.f_to), k, self.sweep_samples(), step)
+    }
+    /// The level (dBFS) at sample `k` of a period.
+    pub fn sweep_level_at(&self, k: i64) -> f64 {
+        if matches!(self.a_sweep, SweepShape::Off | SweepShape::Stepped) {
+            return self.amp_db;
+        }
+        shape_at(self.a_sweep, (self.a_from, self.a_to), k, self.sweep_samples(), (0.0, 1))
+    }
+    /// The sample rate of the recording to play.
+    pub fn play_file_rate(&self) -> f64 {
+        if self.play_rate > 0.0 {
+            self.play_rate
+        } else {
+            self.rate
+        }
+    }
+    /// The playback parameters that load an item of the chain.
+    pub fn for_item(&self, c: &ChainItem) -> WaveformParams {
+        WaveformParams {
+            mode: GenMode::Playback,
+            rate: self.rate,
+            fc: self.fc,
+            play_path: c.path.clone(),
+            play_fp: c.fp,
+            play_rate: c.file_rate,
+            play_start: c.start,
+            play_len: c.len,
+            offset: c.offset,
+            amp_db: c.amp_db,
+            ..Default::default()
+        }
     }
 
     /// What is wrong with the parameters, and what is only odd. The conditions

@@ -436,8 +436,10 @@ name = "wvt-siggen"
 version = "0.1.0"
 dependencies = [
  "bstr",
+ "num-complex",
  "tempfile",
  "wvt-common",
+ "wvt-dsp",
  "wvt-io",
 ]
 

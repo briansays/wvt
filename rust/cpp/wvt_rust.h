@@ -82,6 +82,13 @@ enum class Op : uint32_t {
     Wav = 71,
     // For parity_dsp:
     Dsp = 80,
+    // For parity_siggen:
+    SiggenText = 90,
+    SiggenRun = 91,
+    SiggenLoad = 92,
+    SiggenPreview = 93,
+    SiggenFile = 94,
+    SiggenLimits = 95,
 };
 
 // Runs a function. True: `answer` is its result as a message. False: it is

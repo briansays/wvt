@@ -3,6 +3,7 @@
 pub mod analysis_ops;
 mod dsp_ops;
 mod ops;
+mod siggen_ops;
 pub mod wire;
 
 use bstr::BStr;

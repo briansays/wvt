@@ -106,3 +106,15 @@ target_compile_options(parity_dsp PRIVATE ${WVT_WARNINGS})
 foreach(_g filter peak segment waterfall demod channel groups live suppress scan settings extract name analysis option raster)
   add_test(NAME parity_dsp_${_g} COMMAND parity_dsp ${_g})
 endforeach()
+
+# The signal generator: texts, times and files are the same, samples within rounding.
+add_executable(parity_siggen "${_rust_dir}/cpp/parity_siggen.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
+  src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/device/sdr_device.cpp src/device/sdr_sim.cpp
+  src/device/sdr_siggen.cpp src/dsp/dsp.cpp src/dsp/measure.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp
+  src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
+target_include_directories(parity_siggen PRIVATE src "${_rust_dir}/cpp")
+target_link_libraries(parity_siggen PRIVATE wvt_rust wvt_os imgui_implot Threads::Threads)
+target_compile_options(parity_siggen PRIVATE ${WVT_WARNINGS})
+foreach(_g run load preview file text limits)
+  add_test(NAME parity_siggen_${_g} COMMAND parity_siggen ${_g})
+endforeach()
