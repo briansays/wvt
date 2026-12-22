@@ -22,17 +22,15 @@ Support for NVIDIA GPUs and Metal on Apple GPUs.
 Install a C++20 compiler, CMake 3.16 or later, and on Linux the X11 and OpenGL development packages.
 
 ```sh
-scripts/build.sh
+./scripts/build.sh
 ```
 
-Refer to the [Getting Started](docs/MANUAL.md#part-1-getting-started) section for more details on build requirements. 
+Refer to the [Getting Started](https://wvt.readthedocs.io/en/latest/MANUAL.html#part-1-getting-started) section for more details on build requirements. 
 
 ## Documentation
 
-Local documentation can be found in the [wvt User Manual](docs/MANUAL.md), also on [readthedocs.io](https://wvt.readthedocs.io/en/latest/)
+Comprehensive documentation and walkthroughs can be found on [readthedocs.io](https://wvt.readthedocs.io/en/latest/)
 
 ## License
 
-wvt is released under the [MIT License](LICENSE).
-
-Refer to [Third Party Notices](THIRD_PARTY_NOTICES.md) for the licenses associated wtih bundled third-party code. 
+wvt is released under the [MIT License](LICENSE). Refer to [Third Party Notices](THIRD_PARTY_NOTICES.md) for the licenses associated wtih bundled third-party code. 
