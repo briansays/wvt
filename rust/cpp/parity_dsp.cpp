@@ -581,7 +581,9 @@ void scanOf(const Input& in, const SuppressScanReq& r, const SuppressParams& p) 
             const Detection& u = d.sig[i];
             const SuppressShape& h = *s->shapes[i];
             e.add({u.t0, u.t1, u.fLo, u.fHi, (double)u.cells, (double)h.rows, (double)h.bins, h.t0, h.f0}, within(1e-12, 1e-12));
-            e.add({u.fCenter, u.powerDb, u.peakDb, u.snrDb, h.sk}, within(1e-2, 1e-9));
+            // The weights of the center are cells in single precision: a part of a bin.
+            e.add({u.fCenter}, within(1e-2 + 1e-6 * d.rbwHz, 1e-9));
+            e.add({u.powerDb, u.peakDb, u.snrDb, h.sk}, within(1e-2, 1e-9));
             e.add(column(h.on), kExact);
         }
         SuppressRenderReq q;

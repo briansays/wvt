@@ -1346,6 +1346,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wvt-cli"
+version = "0.1.0"
+dependencies = [
+ "bstr",
+ "libc",
+ "tempfile",
+ "windows-sys 0.61.2",
+ "wvt-audio",
+ "wvt-common",
+ "wvt-dsp",
+ "wvt-io",
+ "wvt-live",
+ "wvt-net",
+ "wvt-siggen",
+]
+
+[[package]]
 name = "wvt-common"
 version = "0.1.0"
 dependencies = [

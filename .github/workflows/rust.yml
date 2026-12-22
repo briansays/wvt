@@ -5,9 +5,9 @@ name: rust
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:

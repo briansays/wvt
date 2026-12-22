@@ -284,7 +284,8 @@ pub fn run(
             ];
             for (u, s) in d.signals.iter().zip(&r.shapes) {
                 c.push(vec![u.t0, u.t1, u.f_lo, u.f_hi, u.cells as f64, s.rows as f64, s.bins as f64, s.t0, s.f0]);
-                c.push(vec![u.f_center, u.power_db, u.peak_db, u.snr_db, s.sk.unwrap_or(f64::NAN)]);
+                c.push(vec![u.f_center]);
+                c.push(vec![u.power_db, u.peak_db, u.snr_db, s.sk.unwrap_or(f64::NAN)]);
                 c.push(s.on.iter().map(|&v| v.into()).collect());
             }
             let boxes = suppress::boxes(&d.signals, &suppress::Rules::default(), &r.shapes);

@@ -13,8 +13,11 @@ port, until the last module is done.
 | `crates/wvt-dsp` | `src/dsp`: FFT, filters, the engine, detection, suppression, export, analysis |
 | `crates/wvt-siggen` | `src/siggen`: waveforms, chain files, playback, previews, output to files, transmit limits |
 | `crates/wvt-audio` | `src/audio`: demodulation to audio, the sound card, playback of files and live streams, export to WAV |
+| `crates/wvt-net` | `src/net` (without the ZMQ sockets): the message of the stream, TCP, format files, Protobuf |
+| `crates/wvt-live` | `src/device` without the radios, `net/zmq_pub`: devices, the simulator, ZMQ, publisher and receiver, the live engine, recording on a signal |
+| `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
-| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, and `parity_dsp` and `parity_siggen` for the signal processing |
+| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, and `parity_net` for the messages |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
 | `fuzz/` | cargo-fuzz targets (nightly Rust) |
 
@@ -31,8 +34,9 @@ port, until the last module is done.
 
 ## State
 
-Phases 0 (the workspace and the bridge), 1 (files and parsers) and 2 (signal
-processing on the CPU, the generator and the audio) are done.
+Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
+processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
+are done.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -60,9 +64,15 @@ A change to one of these C++ files after the commit in the table must be made in
 | `dsp/analysis`, `dsp/analysis_json` | `wvt_dsp::analysis` | 7f45085 | no |
 | `audio/audio_dsp` | `wvt_audio::{demod, filter}` | 7f45085 | no |
 | `audio/audio_out`, `audio/audio_engine` | `wvt_audio::{ring, output, engine, export}` | 7f45085 | no |
+| `net/zmq_wire`, `net/stream_tcp` | `wvt_net::{wire, tcp, poll}` | ea96b97 | no |
+| `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | no |
+| `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
+| `device/sdr_device` (without the radios), `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
+| `device/live`, `device/live_signals` (without the GPU, the rows on the screen and the density) | `wvt_live::{live, signals}` | ea96b97 | no |
+| `app/cli`, `app/config`, `app/main` (without the window and the radios) | `wvt_cli` | ea96b97 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
-progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp` or `parity_siggen` cover the module, but the C++ program
+progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net` or the tests of `wvt-cli` cover the module, but the C++ program
 still runs its own.
 
 ## Commands
@@ -87,6 +97,11 @@ build-rust/parity_dsp --bench 64                                        # the ti
 build-rust/parity_dsp --bench 8 audio                                   # only the audio
 build-rust/parity_siggen --seconds 10 --seed 7 run file                 # the generator
 build-rust/parity_siggen --bench
+
+build-rust/parity_net . --seconds 10 --seed 7 message decode            # the network
+
+# wvt-rs against the C++ program: texts, files, and a stream in both directions
+WVT=../build-rust/wvt cargo test --release -p wvt-cli                    # in rust/
 
 # Fuzzing, in rust/: copy the seeds first, because cargo-fuzz adds files to the corpus
 mkdir -p fuzz/corpus/json && cp ../tools/fuzz/corpus/json/* fuzz/corpus/json/
@@ -116,7 +131,12 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   run. `parity_dsp` compares with a C++ copy that has this fixed.
 - **Cancel with boxes of different block lengths**: `Suppressor::subtractTones`
   stops at the first block that starts after the samples it needs, but a longer
-  block after that one can still reach them. Rust goes on to all of them.
+  block after that one can still reach them. Rust goes on to all of them. `parity_dsp`
+  compares with a C++ copy that has this fixed.
+- **Cancel with shapes**: a bin of the tone fit can be exactly on the edge of a cell of
+  the shape. The last bit of the edge decides whether the bin counts, and in rare cases
+  another peak is subtracted in one block. On arm64 this bit is not the same: clang makes
+  one rounding of `a + b * c`, Rust two. `parity_dsp` compiles this C++ code without it.
 - **The text report of an analysis** keeps lines of any length. C++ cuts them at
   1023 bytes: a long list of PRI groups ends in the middle of a number.
 - **A change to a recording that cannot be loaded** makes the generator silent, as
@@ -129,13 +149,25 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   device for every program on macOS. To build on Linux, this needs `libasound2-dev`
   and `pkg-config`; without the feature `output` it needs neither.
 - **A sound card that goes away** while it plays shows as an error in the statistics.
+- **Protobuf format files** use the crates `protox` and `prost-reflect`, always built in.
+  An error in a `.proto` file has their words, not those of `protoc`.
+- **A publisher that fails** closes its socket at once, not when the stream stops.
+- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
+  window, the radios (`--tx` too, but `--tx-dry-run` works) and `--gpu on`. `--help` has no
+  part about the mouse and the keys.
+- **libzmq** is built from source by the crate `zeromq-src`, with the draft API that UDP
+  needs. `WVT_ZMQ_NO_BUILD=1` leaves it out of a `cargo clippy` for another system.
+
+`wvt-rs` copies this from C++, where it looks like a mistake: `--device siggen --gen ...
+--no-gui --record` records the default waveform, not the one of the options, because only
+the window hands the waveform to the device.
 
 ## Not ported yet
 
 - Windows: the guard for a mapped file whose drive goes away
   (`EXCEPTION_IN_PAGE_ERROR`). With `WVT_WITH_RUST=ON` on Windows, such a read stops wvt.
 - Windows: the version number in `os::system_description`.
-- `common/os`: Ctrl-C, the console and the display
-  scale. They come with the modules that need them.
+- `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
-- `siggen/siggen_out`: `TxEngine` (the radio phase).
+- `siggen/siggen_out`: `TxEngine`, and the radios in `src/device` (the radio phase).
+- `device/live`: the rows on the screen, the density and the GPU (the UI phase).

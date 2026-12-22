@@ -365,6 +365,14 @@ impl StreamFormat {
     }
 }
 
+/// Whether `t` is an address where a subscriber of the built-in format can receive
+/// (zmq.address in the configuration file).
+pub fn check_builtin_address(t: &str) -> Result<(), String> {
+    match udp_address(t) {
+        Some(rest) => UdpAddress::parse(rest).map(drop),
+        None => tcp::Endpoint::parse(t.strip_prefix("tcp://").unwrap_or(t), false).map(drop),
+    }
+}
 /// An address of the built-in format, without the scheme: TCP, or `Err` for UDP.
 fn builtin_address(t: &str) -> Result<&str, &str> {
     match t.strip_prefix("tcp://") {

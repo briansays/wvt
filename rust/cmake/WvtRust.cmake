@@ -93,12 +93,26 @@ file(READ "${CMAKE_SOURCE_DIR}/src/dsp/suppress.cpp" _text)
 string(REPLACE "const double dt = hop / fs;" "const double dt = hop / fs; const std::vector<SuppressTone> first = bt;" _text "${_text}")
 string(REPLACE "bt[(size_t)i + 1].f" "first[(size_t)i + 1].f" _text "${_text}")
 string(REPLACE "bt[(size_t)i - 1].f" "first[(size_t)i - 1].f" _text "${_text}")
+# subtractTones stops at the first block that starts after the samples, but a longer block
+# behind it can still reach them. Rust subtracts all of them, and here C++ does too.
+string(REPLACE "it->c - it->L / 2 < s0 + n" "it->c - toneL_ / 2 < s0 + n" _text "${_text}")
+string(REPLACE "std::sort(" "std::stable_sort(" _text "${_text}")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/suppress.cpp" CONTENT "${_text}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/suppress.cpp")
 list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/suppress.cpp")
+# clang makes one rounding of a + b * c on arm64, Rust two. The bins of the tone fit are
+# exactly on the edges of the cells of a shape, so the last bit decides about a peak.
+file(READ "${CMAKE_SOURCE_DIR}/src/dsp/suppress_scan.cpp" _text)
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/suppress_scan.cpp" CONTENT "${_text}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/suppress_scan.cpp")
+list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/suppress_scan.cpp")
+if(NOT MSVC)
+  set_source_files_properties("${CMAKE_BINARY_DIR}/parity/suppress.cpp" "${CMAKE_BINARY_DIR}/parity/suppress_scan.cpp"
+    PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 add_executable(parity_dsp "${_rust_dir}/cpp/parity_dsp.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
   src/audio/audio_dsp.cpp src/dsp/dsp.cpp src/dsp/engine.cpp src/dsp/measure.cpp src/dsp/analysis.cpp src/dsp/analysis_json.cpp
-  src/dsp/suppress_scan.cpp src/dsp/extract.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp ${_parity_stable}
+  src/dsp/extract.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp ${_parity_stable}
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(parity_dsp PRIVATE src "${_rust_dir}/cpp")
 target_link_libraries(parity_dsp PRIVATE wvt_rust wvt_gpu wvt_os imgui_implot Threads::Threads)
@@ -131,3 +145,33 @@ target_compile_options(parity_net PRIVATE ${WVT_WARNINGS})
 foreach(_g message address tracker frames format target decode encode)
   add_test(NAME parity_net_${_g} COMMAND parity_net "${CMAKE_SOURCE_DIR}" ${_g})
 endforeach()
+
+# wvt-rs: the functions without a window. It passes the command-line checks of wvt, and
+# gives the same texts and files; each program receives the stream of the other.
+set(_cli_features "")
+if(NOT APPLE AND NOT WIN32)
+  find_path(WVT_ALSA_INCLUDE alsa/asoundlib.h)
+  find_program(WVT_PKG_CONFIG pkg-config)
+  if(NOT WVT_ALSA_INCLUDE OR NOT WVT_PKG_CONFIG)
+    set(_cli_features --no-default-features)
+  endif()
+endif()
+set(_cli_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" "WVT=$<TARGET_FILE:wvt>" "${CARGO_EXECUTABLE}")
+set(_cli_args --release --locked --package wvt-cli ${_cli_features} --manifest-path "${_rust_dir}/Cargo.toml")
+add_custom_target(wvt_rs ALL
+  COMMAND ${_cli_cargo} build ${_cli_args}
+  COMMAND ${_cli_cargo} test ${_cli_args} --test against_cpp --no-run
+  COMMENT "Building wvt-rs" USES_TERMINAL VERBATIM)
+add_dependencies(wvt_rs wvt_rust_build)
+set(_wvt_rs "${_rust_target_dir}/release/wvt-rs${CMAKE_EXECUTABLE_SUFFIX}")
+foreach(_c "blue_cli|blue_cli" "suppress_cli|suppress_cli" "live_run|live_run" "analysis_cli|analysis_run|-DMODE=cli"
+           "zmq_loopback|zmq_cli" "zmq_loopback_udp|zmq_cli|-DSCHEME=udp://")
+  string(REPLACE "|" ";" _c "${_c}")
+  list(POP_FRONT _c _name _script)
+  add_test(NAME wvt_rs_${_name} COMMAND ${CMAKE_COMMAND} "-DWVT=${_wvt_rs}" -DIQGEN=$<TARGET_FILE:iqgen> ${_c}
+    "-DDIR=${CMAKE_BINARY_DIR}/wvt_rs_${_name}" -P ${CMAKE_SOURCE_DIR}/tools/${_script}.cmake)
+endforeach()
+if(WVT_ZMQ_OK)
+  add_test(NAME wvt_rs_against_cpp COMMAND ${_cli_cargo} test ${_cli_args} --test against_cpp)
+  set_tests_properties(wvt_rs_against_cpp PROPERTIES TIMEOUT 600)
+endif()
