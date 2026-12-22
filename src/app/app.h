@@ -663,6 +663,7 @@ private:
     bool supFillOpen_ = false; // open it on this frame (a right-click in the list or on a picture)
     void drawSuppressFillPopup();
     double supLinkT0_ = 0, supLinkT1_ = 1, supLinkF0_ = 0, supLinkF1_ = 1;  // the pictures' shared axes
+    AxisFmt supTFmt_{"s", &supLinkT0_, &supLinkT1_};
     const SuppressScanRes* supFitFor_ = nullptr;
     bool exSuppress_ = false;  // the export suppresses supBoxes_
 

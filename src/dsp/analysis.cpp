@@ -927,7 +927,7 @@ bool doSearch(const AnaReq& r, const ChannelReader& rd, AnaRes& res, const Cance
     const int64_t sA = rd.outIndex(p.searchS0), sB = rd.outIndex(p.searchS1);
     const int64_t S = sB - sA;
     if (S < T) {
-        c.err = "The search range is shorter than the template.";
+        c.err = "The search range is shorter than the template. Zoom out to search more of the file, or put the time markers around a shorter template.";
         return true;
     }
     c.tmplLen = (double)T / rd.rate();
@@ -936,7 +936,7 @@ bool doSearch(const AnaReq& r, const ChannelReader& rd, AnaRes& res, const Cance
     double et = 0;
     for (const cf& v : t) et += std::norm(v);
     if (et <= 0) {
-        c.err = "The template has no signal (all zeros).";
+        c.err = "The template has no signal (all zeros). Put the time markers on the signal to find.";
         return true;
     }
     const int nf = std::clamp(nextPow2(4 * T), 1 << 14, 1 << 19);
@@ -1411,7 +1411,7 @@ bool doPhaseNoise(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t 
     }
     std::vector<cf>().swap(y);
     if (!(m2 > 0)) {
-        res.err = "There is no signal in the region.";
+        res.err = "There is no signal in the region. Select a region with the signal in it.";
         return true;
     }
     m1 /= (double)n;
@@ -1452,7 +1452,7 @@ bool doPhaseNoise(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t 
     // Outside of the channel filter there is only one sideband, or none.
     if (r.reg.chanEnable) o.fHi = std::min(o.fHi, r.reg.chanBw / 2 - std::abs(carrier));
     if (!(o.fHi > 2 * o.fLo)) {
-        res.err = "The region is too short, or the carrier is at the edge of the channel.";
+        res.err = "The region is too short, or the carrier is at the edge of the channel. Select a longer region, or put the channel's center on the carrier.";
         return true;
     }
     o.intLo = std::clamp(r.phase.intLo > 0 ? r.phase.intLo : o.fLo, o.fLo, o.fHi);

@@ -2305,13 +2305,15 @@ of each match.
 
 #### Before and after
 
-The table lists the signals in time order. The rows of the matches are tinted. Click a row to
+The table lists the signals in time order. The rows of the matches are tinted, and their
+**Rules** column says `suppress` (or `match` in **Search and highlight** mode). Click a row to
 show the signal in the file viewer. Because the view then changes, the window keeps the list
 until you click **Update**.
 
 The pictures show the spectrogram of the scope. **Show** selects both pictures side by side, the
 **Before** picture or the **After** picture. The two pictures pan and zoom together. Each match
-has a box; **Show the other signals** also shows the signals that do not match, as thin boxes.
+has a wider box; **Show the other signals** also shows the signals that do not match, as thin
+boxes.
 Click a box to select its signal.
 
 The **After** picture comes in two steps:

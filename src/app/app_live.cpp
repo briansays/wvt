@@ -18,8 +18,6 @@ namespace {
 const int kFftSizes[] = {256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536};
 
 const ImVec4 kColHover(1.f, 1.f, 1.f, 0.45f);
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
-const ImVec4 kColErr(1.f, 0.42f, 0.36f, 1.f);
 const ImVec4 kColRec(1.f, 0.32f, 0.32f, 1.f);
 
 float fieldW(float chars) { return ImGui::GetFontSize() * chars * 0.55f + ImGui::GetStyle().FramePadding.x * 2; }

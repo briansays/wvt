@@ -28,15 +28,24 @@ int formatAxisSI(double value, char* buf, int size, void* user);
 int formatValueSI(double value, char* buf, int size, void* unit);
 // Ticks for the X axis `axis` (an ImAxis) of a plot `pixels` wide, linked to
 // [*a.lo, *a.hi], in 1-2-5 steps spaced by the width of their labels. ImPlot's
-// own ticks overlap on a narrow plot or at a large UI scale. Call it after
+// own ticks overlap on a narrow plot or at a large UI scale. `pixels` <= 0:
+// the plot's width in the last frame. Call it after
 // SetupAxisFormat(axis, formatAxisSI, &a).
 void setupSpacedTicks(int axis, const AxisFmt& a, float pixels);
+// The same for an axis that is not linked, labelled by formatValueSI with
+// `unit`: spaced by the plot's width and the axis's range in the last frame.
+// Call it inside BeginPlot, after the axis's setup and limits.
+void setupSpacedTicksSI(int axis, const char* unit);
 
 // Horizontal scrollbar over [0,total] with a thumb at [start, start+span).
 // Returns true if `start` was changed.
 bool ScrollbarH(const char* id, double total, double& start, double span, float width, float height);
 
 void HelpMarker(const char* text);
+
+// The text colors of a warning and of an error, the same in every window.
+inline const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
+inline const ImVec4 kColErr(1.f, 0.42f, 0.36f, 1.f);
 
 // Tooltip that also shows over a disabled item.
 void tooltipAlways(const char* text);

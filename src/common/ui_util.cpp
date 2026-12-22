@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "implot.h"
+#include "implot_internal.h"
 
 namespace {
 struct Prefix {
@@ -135,14 +136,19 @@ int formatValueSI(double value, char* buf, int size, void* unit) {
     return snprintf(buf, size, "%s", s.c_str());
 }
 
-void setupSpacedTicks(int axis, const AxisFmt& a, float pixels) {
-    const double lo = *a.lo, hi = *a.hi, span = hi - lo;
+namespace {
+// Ticks in 1-2-5 steps over [lo, hi], spaced by the width of their labels
+// (formatted by `fmt`), at round values after `offset` is taken off.
+void spacedTicks(int axis, double lo, double hi, double offset, ImPlotFormatter fmt, void* user, float pixels) {
+    // No width given: the plot's width in the last frame (none before the first).
+    if (pixels <= 0) pixels = ImPlot::GetCurrentPlot() ? ImPlot::GetCurrentPlot()->PlotRect.GetWidth() : 0;
+    const double span = hi - lo;
     if (!(span > 0) || !std::isfinite(span) || pixels < 1) return;
-    // The widest label: the formatter gives every tick the same decimals.
+    // The widest label: the ends, the middle and a negative end cover the lengths.
     char buf[64];
     float labelW = 0;
     for (double v : {lo, hi, (lo + hi) / 2}) {
-        formatAxisSI(v, buf, sizeof buf, (void*)&a);
+        fmt(v, buf, sizeof buf, user);
         labelW = std::max(labelW, ImGui::CalcTextSize(buf).x);
     }
     const float slot = labelW + ImGui::GetFontSize() * 1.5f;  // a gap of 1.5 em between labels
@@ -160,13 +166,33 @@ void setupSpacedTicks(int axis, const AxisFmt& a, float pixels) {
     const double margin = span * (labelW * 0.5f) / pixels;
     double ticks[64];
     int n = 0;
-    const double first = std::ceil((lo + margin - a.offset) / step);
+    const double first = std::ceil((lo + margin - offset) / step);
     for (int i = 0; i < 64; ++i) {
         const double v = (first + i) * step;
-        if (v > hi - margin - a.offset + step * 1e-9) break;
-        ticks[n++] = v + a.offset;
+        if (v > hi - margin - offset + step * 1e-9) break;
+        ticks[n++] = v + offset;
     }
-    if (n >= 1) ImPlot::SetupAxisTicks((ImAxis)axis, ticks, n);
+    // A plot so narrow that no value of this step fits: one label, at the
+    // round value nearest the middle. Without it ImPlot puts its own, which overlap.
+    for (double s = step; n == 0 && s > span * 1e-6; s /= 10) {
+        const double v = std::round(((lo + hi) / 2 - offset) / s) * s + offset;
+        if (v >= lo + margin && v <= hi - margin) ticks[n++] = v;
+    }
+    if (n == 0) ticks[n++] = (lo + hi) / 2;
+    ImPlot::SetupAxisTicks((ImAxis)axis, ticks, n);
+}
+}  // namespace
+
+void setupSpacedTicks(int axis, const AxisFmt& a, float pixels) {
+    spacedTicks(axis, *a.lo, *a.hi, a.offset, formatAxisSI, (void*)&a, pixels);
+}
+
+void setupSpacedTicksSI(int axis, const char* unit) {
+    const ImPlotPlot* p = ImPlot::GetCurrentPlot();
+    if (!p) return;
+    const ImPlotAxis& ax = p->Axes[axis];
+    if (ax.Scale != ImPlotScale_Linear) return;
+    spacedTicks(axis, ax.Range.Min, ax.Range.Max, 0, formatValueSI, (void*)unit, 0);
 }
 
 bool ScrollbarH(const char* id, double total, double& start, double span, float width, float height) {

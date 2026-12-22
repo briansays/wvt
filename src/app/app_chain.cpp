@@ -12,8 +12,6 @@
 #include "common/ui_util.h"
 
 namespace {
-const ImVec4 kColWarn(1.f, 0.8f, 0.3f, 1.f);
-const ImVec4 kColErr(1.f, 0.42f, 0.36f, 1.f);
 const ImVec4 kColEnv(0.40f, 0.90f, 0.50f, 1.f);
 // Item shading in the preview, in turn.
 const ImU32 kItemCols[] = {IM_COL32(90, 160, 255, 48), IM_COL32(255, 160, 70, 48), IM_COL32(190, 120, 255, 48),
