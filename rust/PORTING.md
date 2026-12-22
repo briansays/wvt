@@ -37,7 +37,8 @@ port, until the last module is done.
 
 Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
-are done. Phase 4, the radios, is in progress: each one also needs a test with real hardware.
+are done. Phase 4, the radios, is done with simulated libraries: the tests with real
+hardware come before phase 6. Phase 5, the window, has started with a trial.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -80,6 +81,31 @@ A change to one of these C++ files after the commit in the table must be made in
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
 progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net`, `parity_radio` or the tests of `wvt-cli` cover the module, but the C++ program
 still runs its own.
+
+## The trial of the window
+
+`trial-ui/` is a throwaway: the live spectrum and waterfall with egui 0.38 and wgpu 30, in a
+workspace of its own, not in `check.sh` or on GitHub. Measured on an Apple M5 with the simulator,
+a window of 1600x950 points on a Retina display, against the C++ window:
+
+| | C++ | egui |
+|---|---|---|
+| 8192 columns, 4096 rows, 100 rows/s: main thread, of one core | 47 % at 100 fps | 12 % at 60 fps |
+| the same per frame | 4.7 ms | 2.0 ms |
+| 2048 columns, 600 rows, 30 rows/s: main thread, of one core | 6 % | 6 % |
+| memory at the large size | 689 MB | 887 MB |
+
+The C++ window also draws the menus, the settings and the color bar; the frame rate of C++ is from
+its status bar in one screenshot. The trial sends only new rows to the GPU; C++ sends the whole image.
+
+- New colors for all rows (a change of the dB range) stop the picture for 30 to 40 ms at 8192 x 4096.
+  In the port, the texture holds the levels and the shader makes the colors.
+- `trial-ui/src/plot.rs` has pan, wheel, box and axis zoom, double click, limits, linked axes, the
+  crosshair, draggable lines and Ctrl+click, tested with made-up events. Not tried: the keys, the
+  menus, boxes with handles, notes, the logarithmic axis, the density image.
+- Off-screen pictures work on Linux with no GPU and no display, with Mesa (Vulkan or OpenGL):
+  about 15 ms a frame. C++ `--headless` needs no driver at all.
+- egui 0.38 needs Rust 1.95. The other crates stay at 1.85.
 
 ## Commands
 
