@@ -27,7 +27,7 @@ Refer to the [Getting Started](docs/MANUAL.md#part-1-getting-started) section fo
 
 ## Documentation
 
-Local documentation can be found in the [wvt User Manual](docs/MANUAL.md), also avaialbe on [readthedocs.io](https://wvt.readthedocs.io/en/latest/)
+Local documentation can be found in the [wvt User Manual](docs/MANUAL.md), also on [readthedocs.io](https://wvt.readthedocs.io/en/latest/)
 
 ## License
 
