@@ -14,6 +14,7 @@ libfuzzer-sys = "0.4"
 tempfile = "3"
 wvt-common = { path = "../crates/wvt-common" }
 wvt-io = { path = "../crates/wvt-io" }
+wvt-net = { path = "../crates/wvt-net" }
 wvt-siggen = { path = "../crates/wvt-siggen" }
 
 [[bin]]
@@ -40,6 +41,27 @@ bench = false
 [[bin]]
 name = "parse_si"
 path = "fuzz_targets/parse_si.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zmq_wire"
+path = "fuzz_targets/zmq_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zmq_format"
+path = "fuzz_targets/zmq_format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_tcp"
+path = "fuzz_targets/stream_tcp.rs"
 test = false
 doc = false
 bench = false

@@ -118,3 +118,16 @@ target_compile_options(parity_siggen PRIVATE ${WVT_WARNINGS})
 foreach(_g run load preview file text limits)
   add_test(NAME parity_siggen_${_g} COMMAND parity_siggen ${_g})
 endforeach()
+
+# The network: messages, addresses and format files give the same bytes and texts.
+add_executable(parity_net "${_rust_dir}/cpp/parity_net.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
+  src/net/zmq_wire.cpp src/net/stream_tcp.cpp src/net/zmq_format.cpp src/net/zmq_format_proto.cpp
+  src/net/protobuf_wire.cpp src/net/proto_schema.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
+  src/common/paths.cpp src/common/ui_util.cpp
+  src/common/log.cpp)
+target_include_directories(parity_net PRIVATE src "${_rust_dir}/cpp")
+target_link_libraries(parity_net PRIVATE wvt_rust wvt_os wvt_protobuf imgui_implot Threads::Threads)
+target_compile_options(parity_net PRIVATE ${WVT_WARNINGS})
+foreach(_g message address tracker frames format target decode encode)
+  add_test(NAME parity_net_${_g} COMMAND parity_net "${CMAKE_SOURCE_DIR}" ${_g})
+endforeach()

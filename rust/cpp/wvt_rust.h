@@ -89,6 +89,18 @@ enum class Op : uint32_t {
     SiggenPreview = 93,
     SiggenFile = 94,
     SiggenLimits = 95,
+    // For parity_net:
+    NetMessage = 100,
+    NetInfo = 101,
+    NetAddress = 102,
+    NetTracker = 103,
+    NetFrames = 104,
+    NetFormat = 110,
+    NetTarget = 111,
+    NetLoop = 112,
+    NetDecode = 113,
+    NetEncode = 114,
+    NetScan = 115,
 };
 
 // Runs a function. True: `answer` is its result as a message. False: it is

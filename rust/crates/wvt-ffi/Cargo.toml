@@ -17,6 +17,7 @@ wvt-audio.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
 wvt-io.workspace = true
+wvt-net.workspace = true
 wvt-siggen.workspace = true
 
 [lints]

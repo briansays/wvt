@@ -1,6 +1,7 @@
 //! The functions that C++ can call, by number. The numbers are the same as in
 //! `rust/cpp/wvt_rust.h`.
 use crate::dsp_ops;
+use crate::net_ops;
 use crate::siggen_ops;
 use crate::wire::{In, Wire};
 use bstr::BString;
@@ -124,6 +125,7 @@ pub fn call(op: u32, request: &[u8]) -> Result<Vec<u8>, Failure> {
             dsp_ops::run(&name, &path, fp, fs, fc, &arg!(Vec<f64>))?.put(&mut o);
         }
         90..=99 => siggen_ops::call(op, &mut i).ok_or(Failure::BadRequest)?.put(&mut o),
+        100..=119 => net_ops::call(op, &mut i).ok_or(Failure::BadRequest)?.put(&mut o),
         _ => return Err(Failure::BadRequest),
     }
     if i.0.is_empty() {
