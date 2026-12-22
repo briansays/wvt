@@ -1,0 +1,19 @@
+[package]
+name = "wvt-siggen"
+description = "Signal generator parameters and chain files of wvt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bstr.workspace = true
+wvt-common.workspace = true
+wvt-io.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

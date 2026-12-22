@@ -1,0 +1,21 @@
+[package]
+name = "wvt-ffi"
+description = "The C ABI that lets the C++ program use the ported modules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wvt_rust"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+bstr.workspace = true
+wvt-common.workspace = true
+wvt-io.workspace = true
+wvt-siggen.workspace = true
+
+[lints]
+workspace = true

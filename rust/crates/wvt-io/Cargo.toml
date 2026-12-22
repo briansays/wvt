@@ -1,0 +1,22 @@
+[package]
+name = "wvt-io"
+description = "Recordings, sessions and other files of wvt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bstr.workspace = true
+libc.workspace = true
+memmap2.workspace = true
+png.workspace = true
+regex.workspace = true
+wvt-common.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
