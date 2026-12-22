@@ -14,5 +14,7 @@ mod skiq;
 pub mod synthetic;
 pub mod transmit;
 pub mod tx_engine;
+#[cfg(feature = "uhd")]
+mod uhd;
 #[cfg(feature = "zmq")]
 pub mod zmq;

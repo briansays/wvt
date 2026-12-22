@@ -193,6 +193,8 @@ pub fn drivers() -> &'static [&'static str] {
         "siggen",
         #[cfg(feature = "rtlsdr")]
         "rtlsdr",
+        #[cfg(feature = "uhd")]
+        "uhd",
         #[cfg(feature = "bb60")]
         "bb",
         #[cfg(feature = "skiq")]
@@ -232,6 +234,7 @@ pub fn enumerate(only: Option<&str>) -> Vec<DeviceInfo> {
 fn radio_name(driver: &str) -> Option<&'static str> {
     match driver {
         "rtlsdr" => Some("RTL-SDR"),
+        "uhd" => Some("USRP"),
         "bb" => Some("Signal Hound BB60"),
         "skiq" => Some("Sidekiq"),
         _ => None,
@@ -242,6 +245,8 @@ pub fn attached(driver: &str) -> Vec<DeviceInfo> {
     match driver {
         #[cfg(feature = "rtlsdr")]
         "rtlsdr" => crate::rtlsdr::enumerate(),
+        #[cfg(feature = "uhd")]
+        "uhd" => crate::uhd::enumerate(),
         #[cfg(feature = "bb60")]
         "bb" => crate::bb60::enumerate(),
         #[cfg(feature = "skiq")]
@@ -336,6 +341,10 @@ pub fn open(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
         let (direct, ppm) = (cfg.direct_sampling, cfg.ppm);
         log_debug!("device", "rtlsdr options: bias-tee {bias_tee}, direct sampling {direct}, ppm {ppm}");
     }
+    if cfg.driver == "uhd" {
+        let reference = if cfg.reference.is_empty() { "default".into() } else { cfg.reference.to_string() };
+        log_debug!("device", "uhd options: channel {}, reference {reference}", cfg.channel);
+    }
     if cfg.driver == "bb" {
         let reference = if cfg.ext_ref { "on" } else { "off" };
         let (level, atten, amp) = (cfg.gain, cfg.bb_atten, cfg.bb_amp);
@@ -384,6 +393,8 @@ pub fn open_driver(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
         "zmq" => receive::NetworkDevice::open(cfg).map(|d| Arc::new(d) as _),
         #[cfg(feature = "rtlsdr")]
         "rtlsdr" => crate::rtlsdr::RtlSdr::open(cfg).map(|d| Arc::new(d) as _),
+        #[cfg(feature = "uhd")]
+        "uhd" => crate::uhd::UhdRx::open(cfg).map(|d| Arc::new(d) as _),
         #[cfg(feature = "bb60")]
         "bb" => crate::bb60::Bb60::open(cfg).map(|d| Arc::new(d) as _),
         #[cfg(feature = "skiq")]

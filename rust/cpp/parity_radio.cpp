@@ -31,6 +31,10 @@
 #include "sidekiq_api.h"  // the simulator's, for skiq_sim_tx_state
 #endif
 
+#ifdef WVT_HAVE_UHD
+#include "../sim/uhd_sim.h"
+#endif
+
 namespace {
 using Clock = std::chrono::steady_clock;
 
@@ -429,6 +433,157 @@ std::function<void(Run&, bool)> skiqSession() {
 }
 #endif
 
+#ifdef WVT_HAVE_UHD
+// The receiver and the transmitter of one USRP, in any order.
+std::function<void(Run&, bool)> uhdSession() {
+    const std::string v = "WVT_UHD_SIM";
+    const bool x310 = chance(40);
+    setOrUnset(v, chance(3) ? "none" : x310 ? "X310" : "");
+    setOrUnset(v + "_FAIL",
+               chance(65) ? "" : pick<std::string>({
+        "usrp_find", "usrp_make", "usrp_get_rx_info", "usrp_get_mboard_name", "usrp_set_clock_source", "usrp_get_clock_sources",
+        "usrp_set_time_source", "usrp_set_rx_rate", "usrp_set_tx_rate", "usrp_get_rx_rates", "usrp_get_rx_antennas",
+        "usrp_get_tx_antennas", "usrp_set_rx_antenna", "usrp_set_tx_antenna", "usrp_get_rx_freq_range", "usrp_get_tx_freq_range",
+        "usrp_set_rx_freq", "usrp_set_tx_freq", "usrp_set_rx_gain", "usrp_set_tx_gain", "usrp_set_rx_agc", "usrp_get_rx_gain_range",
+        "usrp_get_tx_gain_range", "usrp_set_rx_bandwidth", "usrp_set_tx_bandwidth", "usrp_get_rx_bandwidth_range",
+        "usrp_get_rx_stream", "usrp_get_tx_stream", "rx_streamer_issue_stream_cmd", "rx_streamer_recv", "tx_streamer_send"}));
+    const std::string off = chance(80) ? "" : pick<std::string>({"TX", "once"});
+    setOrUnset(v + "_OFF", "");
+    unplugged = chance(7);
+    setOrUnset(v + "_UNPLUG", unplugged ? "0.02" : "");
+    setOrUnset(v + "_OVERRUN", "");
+
+    const auto args = [] {
+        return pick<std::string>({"", "", "", "", "", "serial=31A2B3C", "addr=192.168.40.2", "serial=9", "type=b200,serial=31A2B3C", ",x"});
+    };
+    const auto rate = [] { return pick<double>({2e6, 2e6, 2e6, 2e6, 2e6, 4e6, 10e6, 3e6, 1e5, 100e6}); };
+    const auto fc = [] { return pick<double>({100e6, 100e6, 100e6, 100.1e6, 2.4e9, 5.9e9 + 0.4, 1e6, 7e9, -5}); };
+    const auto wide = [] { return pick<double>({0, 0, 0, 1e6, 500e3}); };
+    const auto ref = [] { return pick<std::string>({"", "", "", "", "internal", "external", "gpsdo", "x"}); };
+    const auto channel = [] { return pick<int>({0, 0, 0, 0, 0, 1, 1, 2, -1}); };
+    const auto antenna = [] { return pick<std::string>({"", "", "", "TX/RX", "RX2", "J9"}); };
+    struct Op {
+        int kind;
+        double value;
+        StreamConfig rx;
+        TxConfig tx;
+    };
+    std::vector<Op> ops;
+    for (size_t k = 2 + below(8); k > 0; --k) {
+        Op o{ops.size() < 2 ? (int)below(2) : (int)below(12), 0, {}, {}};
+        if (o.kind == 4 || o.kind == 6) o.value = fc();
+        if (o.kind == 5 || o.kind == 7) o.value = pick<double>({0, 10, 30, 30.3, 61, 100, -5, 89.75, 5.1});
+        if (o.kind == 10) o.value = pick<double>({0.5, 1, 0.1, 0});
+        if (o.kind == 11) o.value = (double)below(2);
+        o.rx.driver = o.tx.driver = "uhd";
+        o.rx.args = args(), o.tx.args = args();
+        o.rx.rate = rate(), o.tx.rate = rate();
+        o.rx.fc = fc(), o.tx.fc = fc();
+        o.rx.bandwidth = wide(), o.tx.bandwidth = wide();
+        o.rx.gain = pick<double>({30, 0, 10.2, 100, -5}), o.tx.gain = pick<double>({30, 0, 10.2, 200, -5});
+        o.rx.agc = chance(20);
+        o.rx.ref = ref(), o.tx.ref = ref();
+        o.rx.channel = channel(), o.tx.channel = channel();
+        o.rx.antenna = antenna(), o.tx.antenna = antenna();
+        ops.push_back(o);
+    }
+
+    return [ops, off, v](Run& r, bool rust) {
+        std::unique_ptr<SdrDevice> rx;
+        std::unique_ptr<SdrTx> tx;
+        double phase = 0;
+        const auto list = [&] {
+            std::vector<DeviceInfo> all;
+            if (rust) rust::listRadios("uhd", all);
+            else enumerateUhd(all);
+            r.list(all);
+        };
+        const auto rxState = [&] {
+            r.state(*rx);
+            const DeviceCaps c = rx->caps();
+            std::string names;
+            for (const auto& a : c.antennas) names += " " + a;
+            for (const auto& a : c.refs) names += " " + a;
+            for (const Range& g : {c.freq, c.rate, c.bandwidth}) names += " " + num(g.min) + "-" + num(g.max);
+            r.line("caps", c.product + (c.usb ? " USB " : " ") + std::to_string(c.channels) + names);
+        };
+        const auto txState = [&] {
+            const GainRange g = tx->gainRange();
+            r.line("tx state", num(tx->centerFreq()) + " " + num(tx->sampleRate()) + " " + num(tx->gain()) + " '" + tx->description() +
+                                   "' '" + tx->antenna() + "' '" + tx->notes() + "' '" + tx->fatalError() + "' " + num(g.min) + " " +
+                                   num(g.max) + " " + num(g.step) + (g.agc ? " agc" : ""));
+        };
+        const auto wait = [&](int64_t more) {
+            const int64_t want = unplugged ? INT64_MAX : tx->stats().sent + more;
+            const auto end = Clock::now() + std::chrono::seconds(5);
+            while (tx->stats().sent < want && tx->fatalError().empty() && Clock::now() < end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        list();
+        for (const Op& o : ops) {
+            std::string err;
+            bool ok = true;
+            const std::string name = "op " + std::to_string(o.kind) + " " + num(o.value);
+            if (o.kind == 0 || o.kind == 2) {
+                if (rx) continue;
+                rx = rust ? rust::openRadio(o.rx, err) : openUhdDevice(o.rx, err);
+                r.line("open rx", rx ? "ok" : err);
+            } else if (o.kind == 1 || o.kind == 3) {
+                if (tx) continue;
+                tx = rust ? rust::openTransmitter(o.tx, err) : openUhdTx(o.tx, err);
+                r.line("open tx", tx ? "ok" : err);
+            } else if (o.kind == 11) {
+                (o.value > 0 || !tx) ? rx.reset() : tx.reset();
+            } else if ((o.kind == 4 || o.kind == 5 || o.kind == 8 || o.kind == 9) && rx) {
+                if (o.kind == 4) ok = rx->setCenterFreq(o.value, err);
+                if (o.kind == 5) ok = rx->setGain(false, o.value, err);
+                if (o.kind == 8) ok = rx->setGain(true, 0, err);
+                if (o.kind == 9) r.line("stream", stream(*rx, 16000, true, {1, 20}));
+                r.line(name, ok ? "ok" : err);
+            } else if ((o.kind == 6 || o.kind == 7 || o.kind == 10) && tx) {
+                if (o.kind == 6) ok = tx->setCenterFreq(o.value, err);
+                if (o.kind == 7) ok = tx->setGain(o.value, err);
+                if (o.kind == 10) {
+                    const double w = 2 * M_PI * 50e3 / tx->sampleRate();
+                    const float a = (float)o.value;
+                    ok = tx->start(
+                        [&phase, w, a](std::complex<float>* out, int64_t n) {
+                            for (int64_t i = 0; i < n; ++i, phase = std::fmod(phase + w, 2 * M_PI)) out[i] = std::polar(a, (float)phase);
+                        },
+                        err);
+                    wait(20000);
+                    uhd_sim_tx_state_t s{};
+                    uhd_sim_tx_state(&s);
+                    if (tx->fatalError().empty())
+                        r.line("sent", num(s.freq) + " " + num(s.rate) + " " + num(s.gain) + " outside " + std::to_string(s.outside) +
+                                           (a > 0 ? " level " + num(std::floor(s.level + 0.3)) + " offset " + num(std::round(s.offset / 1e3)) : "") +
+                                           " streamed");
+                    if (tx->fatalError().empty()) {
+                        // While it sends: a retune, perhaps to another frequency than asked, and a gain.
+                        setOrUnset(v + "_OFF", off);
+                        ok = tx->setCenterFreq(o.tx.fc, err);
+                        setOrUnset(v + "_OFF", "");
+                        r.line("retuned", (ok ? "ok" : err) + (tx->setGain(o.tx.gain, err) ? "" : err));
+                        if (rx && tx->fatalError().empty()) r.line("both", stream(*rx, 16000, true, {1, 20}));
+                        txState();
+                    }
+                    tx->stop();
+                    uhd_sim_tx_state(&s);
+                    r.line("stopped", s.burst ? "still sends" : "quiet");
+                }
+                r.line(name, ok ? "ok" : err);
+            }
+            if (rx) rxState();
+            if (tx) txState();
+        }
+        list();
+        if (ops.size() % 2) rx.reset();
+        tx.reset();
+        rx.reset();
+    };
+}
+#endif
+
 const std::vector<Driver> drivers = {
 #ifdef WVT_HAVE_RTLSDR
     {"rtlsdr", openRtlSdrDevice, rust::openRadio, enumerateRtlSdr,
@@ -438,6 +593,9 @@ const std::vector<Driver> drivers = {
 #ifdef WVT_HAVE_BB
     {"bb", openBbDevice, rust::openRadio, enumerateBb, [](std::vector<DeviceInfo>& out) { rust::listRadios("bb", out); },
      "WVT_BB_SIM", true, {100.1e6, 100e6, 7e9, -5, 868e6, 5.8e9}, bbSettings, {}},
+#endif
+#ifdef WVT_HAVE_UHD
+    {"uhd", {}, {}, {}, {}, "WVT_UHD_SIM", false, {}, {}, uhdSession},
 #endif
 #ifdef WVT_HAVE_SKIQ
     {"skiq", {}, {}, {}, {}, "WVT_SKIQ_SIM", false, {}, {}, skiqSession},

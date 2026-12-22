@@ -62,7 +62,7 @@ jobs:
       - *alsa
       - run: cargo test --workspace --locked --no-fail-fast
       - name: The radios, with simulated libraries
-        run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim --locked --test rtlsdr --test bb60
+        run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim --locked --test rtlsdr --test bb60 --test uhd
       - name: The Sidekiq, with a simulated library (its SDK is not for Windows)
         if: runner.os != 'Windows'
         run: cargo test -p wvt-live --features skiq-sim --locked --lib --test skiq
@@ -83,7 +83,7 @@ jobs:
       - name: Build
         working-directory: .
         run: |
-          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RUST=ON -DWVT_WITH_CUDA=OFF -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON -DWVT_WITH_UHD=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON
+          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RUST=ON -DWVT_WITH_CUDA=OFF -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON -DWVT_WITH_UHD=OFF -DWVT_UHD_SIM=ON -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON
           cmake --build build -j "$(nproc)"
       - name: Self-tests and the comparison with C++
         working-directory: .

@@ -637,7 +637,7 @@ fn stream_plain_format() {
 
 /// Both programs with a simulated radio: the same lists, messages and metadata. `good` are
 /// options that record, `bad` those that end with an error.
-#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim", feature = "skiq-sim"))]
+#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim", feature = "uhd-sim", feature = "skiq-sim"))]
 fn radio(p: &Pair, driver: &str, good: &[&[&str]], bad: &[&[&str]]) {
     let radios = |o: Output| {
         let text = String::from_utf8(o.stdout).unwrap();
@@ -807,5 +807,52 @@ fn transmit() {
         assert_eq!(String::from_utf8_lossy(&c.stdout), String::from_utf8_lossy(&r.stdout), "{args:?}");
         assert_eq!(said(&c), said(&r), "{args:?}");
         println!("{args:?}\n{}", text(&r));
+    }
+}
+
+#[test]
+#[cfg(feature = "uhd-sim")]
+fn usrp() {
+    let Some(cpp) = cpp() else { return };
+    let p = Pair::new(cpp);
+    p.write(
+        "wvt.conf",
+        "sdr.0.type = b205\nsdr.0.fc = 100.1e6\nsdr.0.rate = 2e6\nsdr.0.gain_db = 20\nsdr.0.port = RX2\n\
+         sdr.0.bandwidth = 1e6\nsdr.default = 0\n",
+    );
+    let uhd = |more: &[&'static str]| [&["--device", "uhd"], more].concat();
+    let good = [
+        vec![],
+        uhd(&[]),
+        vec!["--device", "uhd:serial=31A2B3C", "--antenna", "TX/RX", "--gain", "auto", "-c", "433.92M"],
+        uhd(&["--no-config", "-r", "1M", "--gain", "90"]),
+        uhd(&["--no-config"]),
+    ];
+    let bad = [
+        uhd(&["--antenna", "J9"]),
+        uhd(&["-c", "7G"]),
+        uhd(&["--usrp-channel", "1"]),
+        vec!["--device", "uhd:serial=9"],
+    ];
+    let options = |all: &[Vec<&'static str>]| all.iter().map(|o| o.clone().leak() as &[_]).collect::<Vec<_>>();
+    radio(&p, "uhd", &options(&good), &options(&bad));
+
+    let tx = ["--tx", "--gen", "cw", "-c", "100M", "-r", "1M", "--gen-duration", "0.3", "--tx-confirm"];
+    for (code, more) in [
+        (0, &["--tx-gain", "12.3"][..]),
+        (0, &["--tx-args", "type=b200", "--tx-antenna", "TX/RX"]),
+        (1, &["--tx-gain", "12.2", "--tx-max-gain", "12.2"]),
+        (1, &["--tx-antenna", "J9"]),
+        (1, &["--usrp-channel", "1"]),
+        (1, &["-c", "7G"]),
+    ] {
+        let args = [&tx[..], more].concat();
+        let said = |o: &Output| {
+            let all = String::from_utf8_lossy(&o.stderr).into_owned();
+            all.lines().map(|l| l.split(" (sent").next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let [c, r] = p.run(&args);
+        assert_eq!((c.status.code(), said(&c)), (Some(code), said(&r)), "{args:?}");
+        assert_eq!((r.status.code(), &c.stdout), (Some(code), &r.stdout), "{args:?}");
     }
 }

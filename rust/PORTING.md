@@ -68,13 +68,14 @@ A change to one of these C++ files after the commit in the table must be made in
 | `net/zmq_wire`, `net/stream_tcp` | `wvt_net::{wire, tcp, poll}` | ea96b97 | yes |
 | `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | yes: `wvt` then needs no libprotobuf |
 | `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
-| `device/sdr_device` (without `uhdDeviceInfo`), `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
+| `device/sdr_device`, `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
 | `device/live`, `device/live_signals` (without the GPU, the rows on the screen and the density) | `wvt_live::{live, signals}` | ea96b97 | no |
 | `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; not tested with a real device yet |
 | `device/sdr_bb60` | `wvt_live::bb60` | 958bab2 | yes, with the Signal Hound SDK or `WVT_BB_SIM`; not tested with a real device yet |
 | `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; not tested with a real card yet |
+| `device/sdr_uhd` | `wvt_live::uhd` | 958bab2 | yes, with UHD or `WVT_UHD_SIM`; not tested with a real USRP yet |
 | `siggen/siggen_out`: `TxEngine` | `wvt_live::tx_engine` | 958bab2 | no |
-| `app/cli`, `app/config`, `app/main` (without the window and the other radios) | `wvt_cli` | ea96b97 | no |
+| `app/cli`, `app/config`, `app/main` (without the window) | `wvt_cli` | ea96b97 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
 progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net`, `parity_radio` or the tests of `wvt-cli` cover the module, but the C++ program
@@ -113,9 +114,10 @@ build-rust/parity_net . --seconds 10 --seed 7 message decode            # the ne
 # the folder $RTLSDR_DIR), and the tests with a simulated library
 cargo build --release -p wvt-cli --features rtlsdr                      # in rust/
 BB_API_DIR=FOLDER cargo build --release -p wvt-cli --features bb60      # BB60: the folder with libbb_api
+cargo build --release -p wvt-cli --features uhd                         # USRP: UHD from pkg-config, or $UHD_DIR
 SIDEKIQ_SDK_DIR=FOLDER cargo build --release -p wvt-cli --features skiq # Sidekiq, on Linux
-cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,skiq-sim          # in rust/; no skiq-sim on Windows
-build-rust/parity_radio --seconds 10 --seed 7 rtlsdr bb skiq
+cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim  # in rust/; no skiq-sim on Windows
+build-rust/parity_radio --seconds 10 --seed 7 rtlsdr uhd bb skiq
 cmake -S . -B build-sim -DWVT_WITH_RUST=ON -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON   # wvt with a simulated RTL-SDR
 
 # wvt-rs against the C++ program: texts, files, and a stream in both directions
@@ -180,7 +182,7 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
 - **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
-  window, the USRP (also to transmit) and `--gpu on`. `--help` has no
+  window and `--gpu on`. `--help` has no
   part about the mouse and the keys. Without a window, it does not know the scale of the display:
   the default of `ui.scale` is 1, also on a Retina display.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
@@ -203,5 +205,4 @@ the window hands the waveform to the device.
 - Windows: the version number in `os::system_description`.
 - `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
-- The USRP in `src/device` (the radio phase).
 - `device/live`: the rows on the screen, the density and the GPU (the UI phase).

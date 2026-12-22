@@ -8,6 +8,8 @@ fn main() {
         rtlsdr();
         #[cfg(feature = "bb60")]
         bb60();
+        #[cfg(feature = "uhd")]
+        uhd();
         #[cfg(feature = "skiq")]
         skiq();
     }
@@ -30,7 +32,7 @@ fn main() {
 }
 
 /// Builds rust/sim/<name>.cpp with the headers in a folder.
-#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim", feature = "skiq-sim"))]
+#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim", feature = "uhd-sim", feature = "skiq-sim"))]
 fn simulator(name: &str, headers: &str) {
     for used in ["../../sim", headers] {
         println!("cargo:rerun-if-changed={used}");
@@ -58,6 +60,23 @@ fn bb60() {
     };
     println!("cargo:rustc-link-search=native={}", dir.to_string_lossy());
     println!("cargo:rustc-link-lib=bb_api");
+}
+
+/// Finds UHD, or builds the simulated one.
+#[cfg(feature = "uhd")]
+fn uhd() {
+    println!("cargo:rerun-if-env-changed=UHD_DIR");
+    #[cfg(feature = "uhd-sim")]
+    simulator("uhd_sim", "../../sim");
+    if cfg!(feature = "uhd-sim") {
+        return;
+    }
+    if let Some(dir) = std::env::var_os("UHD_DIR") {
+        println!("cargo:rustc-link-search=native={}", std::path::Path::new(&dir).join("lib").display());
+        println!("cargo:rustc-link-lib=uhd");
+    } else if let Err(e) = pkg_config::probe_library("uhd") {
+        panic!("the feature uhd needs UHD (libuhd-dev, brew install uhd, or UHD_DIR): {e}");
+    }
 }
 
 /// Builds the shim with the header of the SDK and finds libsidekiq, or builds the simulated one.

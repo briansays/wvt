@@ -1,5 +1,5 @@
 //! wvt-rs: the functions of wvt that need no window. It takes the options of wvt and gives
-//! the same files, texts and exit codes. The window, most radios and the GPU are not here
+//! the same files, texts and exit codes. The window and the GPU are not here
 //! yet: the options for them are read, and an error says so when a run needs them.
 mod cli;
 mod config;

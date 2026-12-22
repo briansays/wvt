@@ -84,6 +84,8 @@ pub trait Transmitter: Send + Sync {
 
 pub fn drivers() -> &'static [&'static str] {
     &[
+        #[cfg(feature = "uhd")]
+        "uhd",
         #[cfg(feature = "skiq")]
         "skiq",
     ]
@@ -95,6 +97,10 @@ pub fn open(cfg: &TxConfig) -> Result<Arc<dyn Transmitter>, String> {
     log_info!("tx", "opening transmitter {}:{} at {rate}, {fc}", cfg.driver, cfg.args);
     if !(cfg.rate > 0.0) {
         return Err("transmit sample rate must be positive".into());
+    }
+    #[cfg(feature = "uhd")]
+    if cfg.driver == "uhd" && cfg.rate > 500e6 {
+        return Err("USRP sample rate is limited to 500 MS/s".into());
     }
     #[cfg(feature = "skiq")]
     if cfg.driver == "skiq" && cfg.rate > 250e6 {
@@ -108,6 +114,9 @@ pub fn open_driver(cfg: &TxConfig) -> Result<Arc<dyn Transmitter>, String> {
     match cfg.driver.as_str() {
         #[cfg(feature = "skiq")]
         "skiq" => crate::skiq::SkiqTx::open(cfg).map(|t| Arc::new(t) as _),
+        #[cfg(feature = "uhd")]
+        "uhd" => crate::uhd::UhdTx::open(cfg).map(|t| Arc::new(t) as _),
+        #[cfg(not(feature = "uhd"))]
         "uhd" => Err("this wvt was built without UHD support, so it can't transmit with a USRP (see the manual: \
                       Live devices)"
             .into()),

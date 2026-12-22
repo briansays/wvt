@@ -35,8 +35,8 @@ NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"
 SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
 # The radio drivers in Rust, with their simulated libraries.
 # The SDK of the Sidekiq is not for Windows.
-RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features rtlsdr-sim,bb60-sim"
-RADIO_TESTS="-p wvt-live --features rtlsdr-sim,bb60-sim,skiq-sim --locked --lib --test rtlsdr --test bb60 --test skiq"
+RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features rtlsdr-sim,bb60-sim,uhd-sim"
+RADIO_TESTS="-p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim --locked --lib --test rtlsdr --test bb60 --test uhd --test skiq"
 
 check_rust() (
     set -ex
@@ -64,7 +64,7 @@ check_linux() {
         cargo \"+\$RUST_MIN\" check --workspace --all-targets --locked
         cargo test --workspace --locked
         cargo test $RADIO_TESTS
-        cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM -DWVT_RTLSDR_SIM=ON
+        cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM -DWVT_RTLSDR_SIM=ON -DWVT_UHD_SIM=ON
         cmake --build /build/linux -j \$JOBS -- -k 0
         xvfb-run -a ctest --test-dir /build/linux --output-on-failure"
 }
@@ -79,7 +79,7 @@ check_windows() {
         cmake --build /build/mingw -j \$JOBS -- -k 0
         cmake -G Ninja -S /src -B /build/mingw-rust -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
             -DCMAKE_BUILD_TYPE=Release $NO_RADIO -DWVT_WITH_BB=OFF -DWVT_WITH_ZMQ=OFF -DWVT_WITH_PROTOBUF=OFF \
-            -DWVT_WITH_RUST=ON -DWVT_RTLSDR_SIM=ON
+            -DWVT_WITH_RUST=ON -DWVT_RTLSDR_SIM=ON -DWVT_UHD_SIM=ON
         cmake --build /build/mingw-rust -j \$JOBS -- -k 0"
 }
 check_tidy() {

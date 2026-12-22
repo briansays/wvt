@@ -20,6 +20,9 @@ rtlsdr-sim = ["rtlsdr", "dep:cc"]
 # Signal Hound BB60 receivers. $BB_API_DIR is the folder with libbb_api.
 bb60 = []
 bb60-sim = ["bb60", "dep:cc"]
+# USRP radios, with UHD: from pkg-config, or the folder $UHD_DIR.
+uhd = ["dep:pkg-config"]
+uhd-sim = ["uhd", "dep:cc"]
 # Epiq Sidekiq cards, only on Linux. $SIDEKIQ_SDK_DIR is the folder of the SDK.
 skiq = ["dep:cc", "dep:pkg-config"]
 # Not on Windows.
@@ -52,6 +55,10 @@ required-features = ["rtlsdr-sim"]
 [[test]]
 name = "bb60"
 required-features = ["bb60-sim"]
+
+[[test]]
+name = "uhd"
+required-features = ["uhd-sim"]
 
 [[test]]
 name = "skiq"
