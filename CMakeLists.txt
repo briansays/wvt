@@ -1550,3 +1550,12 @@ if(WIN32)
   set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
   include(CPack)
 endif()
+
+# ---------------------------------------------------------------------------
+# The Rust port (rust/PORTING.md): finished Rust modules in place of their C++
+# sources. Off by default. Last, because it changes the targets above.
+# ---------------------------------------------------------------------------
+option(WVT_WITH_RUST "Use the finished modules of the Rust port (needs cargo)" OFF)
+if(WVT_WITH_RUST)
+  include(rust/cmake/WvtRust.cmake)
+endif()

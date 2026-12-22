@@ -1,0 +1,74 @@
+# WVT_WITH_RUST: build the crates in rust/ and link the finished modules in
+# place of their C++ sources (rust/PORTING.md). Included at the end of the
+# main CMakeLists.txt, when all targets exist.
+find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin")
+if(NOT CARGO_EXECUTABLE)
+  message(FATAL_ERROR "WVT_WITH_RUST=ON needs cargo (https://rustup.rs)")
+endif()
+
+set(_rust_dir "${CMAKE_SOURCE_DIR}/rust")
+set(_rust_target_dir "${CMAKE_BINARY_DIR}/rust")
+if(WIN32 AND NOT MSVC)
+  set(_rust_lib "${_rust_target_dir}/release/libwvt_rust.a")
+else()
+  set(_rust_lib "${_rust_target_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}wvt_rust${CMAKE_STATIC_LIBRARY_SUFFIX}")
+endif()
+# cargo knows what is up to date, so it runs in each build.
+add_custom_target(wvt_rust_build
+  COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}"
+          "${CARGO_EXECUTABLE}" build --release --locked --package wvt-ffi --manifest-path "${_rust_dir}/Cargo.toml"
+  BYPRODUCTS "${_rust_lib}"
+  COMMENT "Building the Rust modules" USES_TERMINAL VERBATIM)
+add_library(wvt_rust STATIC IMPORTED GLOBAL)
+set_target_properties(wvt_rust PROPERTIES IMPORTED_LOCATION "${_rust_lib}")
+add_dependencies(wvt_rust wvt_rust_build)
+# What the Rust standard library needs from the system.
+if(WIN32)
+  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp advapi32)
+elseif(NOT APPLE)
+  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+
+# The modules that Rust replaces: src/<name>.cpp becomes rust/cpp/<file>.cpp.
+set(_rust_modules src/common/json.cpp src/io/bluefile.cpp src/io/iq_file.cpp src/io/session.cpp src/io/sigmf_annotate.cpp)
+
+get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_t IN LISTS _targets)
+  get_target_property(_type ${_t} TYPE)
+  if(NOT _type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|OBJECT_LIBRARY)$")
+    continue()
+  endif()
+  get_target_property(_sources ${_t} SOURCES)
+  set(_changed FALSE)
+  foreach(_m IN LISTS _rust_modules)
+    if(_m IN_LIST _sources)
+      get_filename_component(_name ${_m} NAME)
+      list(TRANSFORM _sources REPLACE "^${_m}$" "${_rust_dir}/cpp/${_name}")
+      set(_changed TRUE)
+    endif()
+  endforeach()
+  if(_changed)
+    list(APPEND _sources "${_rust_dir}/cpp/wvt_rust.cpp")
+    if(NOT "src/common/log.cpp" IN_LIST _sources)
+      list(APPEND _sources src/common/log.cpp)
+    endif()
+    list(REMOVE_DUPLICATES _sources)
+    set_property(TARGET ${_t} PROPERTY SOURCES ${_sources})
+    target_include_directories(${_t} PRIVATE "${_rust_dir}/cpp")
+    target_link_libraries(${_t} PRIVATE wvt_rust)
+    list(APPEND _rust_users ${_t})
+  endif()
+endforeach()
+message(STATUS "wvt: Rust modules in ${_rust_users}")
+
+# The original C++ modules against the Rust ones: the same inputs, the same results.
+add_executable(parity_check "${_rust_dir}/cpp/parity_check.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
+  ${_rust_modules} src/io/recorder.cpp src/io/wav_writer.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp
+  src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/dsp/dsp.cpp src/dsp/measure.cpp
+  src/common/ui_util.cpp src/common/log.cpp)
+target_include_directories(parity_check PRIVATE src "${_rust_dir}/cpp")
+target_link_libraries(parity_check PRIVATE wvt_rust wvt_os imgui_implot Threads::Threads)
+target_compile_options(parity_check PRIVATE ${WVT_WARNINGS})
+foreach(_g json numbers blue meta annotations session chain params samples recorder)
+  add_test(NAME parity_${_g} COMMAND parity_check "${CMAKE_SOURCE_DIR}/tools/fuzz/corpus" ${_g})
+endforeach()
