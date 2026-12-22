@@ -19,6 +19,15 @@ pub fn fmt_g(v: f64, prec: usize) -> String {
     }
 }
 
+/// `printf("%.{prec}f", v)`.
+pub fn fmt_f(v: f64, prec: usize) -> String {
+    if v.is_finite() {
+        format!("{v:.prec$}")
+    } else {
+        non_finite(v)
+    }
+}
+
 fn non_finite(v: f64) -> String {
     let s = if v.is_nan() { "nan" } else { "inf" };
     if v.is_sign_negative() && !v.is_nan() {

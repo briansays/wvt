@@ -67,6 +67,11 @@ impl DensityGrid {
         let levels = ((Self::HI - Self::LO) / step).ceil() as usize;
         DensityGrid { cols, levels, step, total: 0.0, unit: 1.0, w: vec![0.0; levels * cols] }
     }
+    /// Without counts.
+    pub fn clear(&mut self) {
+        self.w.fill(0.0);
+        (self.total, self.unit) = (0.0, 1.0);
+    }
     pub fn cols(&self) -> usize {
         self.cols
     }

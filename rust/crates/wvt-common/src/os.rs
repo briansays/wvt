@@ -492,7 +492,7 @@ mod tests {
         std::fs::write(to_path(&a), b"x").unwrap();
         std::fs::write(to_path(&b), b"x").unwrap();
         assert!(same_file(&a, &a));
-        assert!(same_file(&a, &join(&join(&dir, "."), "a.bin")), "another path to it");
+        assert!(same_file(&a, &join(join(&dir, "."), "a.bin")), "another path to it");
         assert!(!same_file(&a, &b), "the same bytes in another file");
         assert!(!same_file(&a, &join(&dir, "none")) && !same_file(&join(&dir, "none"), &join(&dir, "none")));
         assert!(free_bytes(&dir).is_some_and(|n| n > 0));

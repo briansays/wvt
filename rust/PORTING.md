@@ -10,7 +10,7 @@ port, until the last module is done.
 |---|---|
 | `crates/wvt-common` | `src/common`: JSON, number text, time, paths and files, log, sample ring |
 | `crates/wvt-io` | `src/io`: sample formats, mapped files, BLUE, SigMF, sessions, recorder, WAV, snapshots |
-| `crates/wvt-dsp` | `src/dsp`: FFT, filters, the engine, detection, suppression, export |
+| `crates/wvt-dsp` | `src/dsp`: FFT, filters, the engine, detection, suppression, export, analysis |
 | `crates/wvt-siggen` | `src/siggen`, so far the parameters, their check, and the chain files |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
 | `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, and `parity_dsp` for the signal processing |
@@ -31,8 +31,8 @@ port, until the last module is done.
 ## State
 
 Phases 0 (the workspace and the bridge) and 1 (files and parsers) are done.
-Phase 2 (signal processing on the CPU) is in progress: `dsp/analysis`, the
-generator and the audio are still to come.
+Phase 2 (signal processing on the CPU) is in progress: the generator and the
+audio are still to come.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -53,9 +53,10 @@ A change to one of these C++ files after the commit in the table must be made in
 | `siggen/siggen` (parameters, chain files) | `wvt_siggen::{params, chain}` | 7f45085 | no |
 | `dsp/dsp`, `dsp/density`, `dsp/measure` | `wvt_dsp::{fft, filter, parallel, density, measure}` | 7f45085 | no |
 | `dsp/engine` (without the GPU paths) | `wvt_dsp::{engine, worker}` | 7f45085 | no |
-| `dsp/detect` (without `detectRegion`), `dsp/live_detect` | `wvt_dsp::{detect, live_detect}` | 7f45085 | no |
+| `dsp/detect`, `dsp/live_detect` | `wvt_dsp::{detect, live_detect}` | 7f45085 | no |
 | `dsp/suppress`, `dsp/suppress_scan` | `wvt_dsp::suppress` | 7f45085 | no |
 | `dsp/extract` (without the GPU path) | `wvt_dsp::extract` | 7f45085 | no |
+| `dsp/analysis`, `dsp/analysis_json` | `wvt_dsp::analysis` | 7f45085 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
 progress and the snapshots) `parity_check` or `parity_dsp` cover the module, but the C++ program
@@ -107,6 +108,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Cancel with boxes of different block lengths**: `Suppressor::subtractTones`
   stops at the first block that starts after the samples it needs, but a longer
   block after that one can still reach them. Rust goes on to all of them.
+- **The text report of an analysis** keeps lines of any length. C++ cuts them at
+  1023 bytes: a long list of PRI groups ends in the middle of a number.
 
 ## Not ported yet
 

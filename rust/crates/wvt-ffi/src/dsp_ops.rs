@@ -40,7 +40,7 @@ impl Args<'_> {
     fn pick<T: Copy>(&mut self, all: &[T]) -> T {
         all[self.u()]
     }
-    fn column(&mut self) -> Vec<f64> {
+    pub fn column(&mut self) -> Vec<f64> {
         let n = self.u();
         (0..n).map(|_| self.f()).collect()
     }
@@ -326,6 +326,10 @@ pub fn run(
             let ends = vec![s.outcome.is_done().into(), s.samples as f64, s.bytes as f64, s.suppressed as f64];
             (vec![plan, vec![p.exists.into()], ends, vec![s.clipped as f64]], t)
         }
+        "analysis" => crate::analysis_ops::run(src, text, a)?,
+        "options" => (crate::analysis_ops::options(src, text)?, 0.0),
+        "raster" => (crate::analysis_ops::raster(text, a), 0.0),
+        "detect_region" => (crate::analysis_ops::region(src, a), 0.0),
         "default_path" => {
             let p = extract::default_path(text.as_bytes(), a.f(), a.f(), a.f());
             return Err(p.to_string());

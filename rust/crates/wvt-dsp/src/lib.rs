@@ -1,4 +1,5 @@
 //! The Rust port of `src/dsp`.
+pub mod analysis;
 pub mod density;
 pub mod detect;
 pub mod engine;

@@ -13,8 +13,9 @@ use crate::fft::Fft;
 use crate::filter::{make_window, window_enbw, window_norm, WindowType};
 use crate::parallel::{parallel_chunks, parallel_map};
 
+/// Not a number stays not a number.
 pub(crate) fn db(p: f64) -> f64 {
-    10.0 * p.max(1e-30).log10()
+    10.0 * (if p < 1e-30 { 1e-30 } else { p }).log10()
 }
 
 /// The value at fraction `q` (0 to 1) of `v`, which is sorted in part.
