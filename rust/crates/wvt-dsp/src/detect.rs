@@ -2,13 +2,18 @@
 //! tested on a made-up spectrogram: `noise_floor` for the threshold, `groups`
 //! that links the cells over it into signals, `measure` for the time, band,
 //! power and SNR of each one, and `image`, the picture of the spectrogram.
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use wvt_common::progress::Progress;
+use wvt_io::format::Cf32;
 use wvt_io::meta::SigmfAnnotation;
 
-use crate::engine::madd64;
-use crate::filter::WindowType;
+use crate::engine::{madd64, norm, CancelFn};
+use crate::fft::Fft;
+use crate::filter::{make_window, window_enbw, window_norm, WindowType};
 use crate::parallel::{parallel_chunks, parallel_map};
 
-fn db(p: f64) -> f64 {
+pub(crate) fn db(p: f64) -> f64 {
     10.0 * p.max(1e-30).log10()
 }
 
@@ -101,6 +106,139 @@ impl DetectGrid {
     pub fn row_mut(&mut self, r: usize) -> &mut [f64] {
         &mut self.cell[r * self.nfft..][..self.nfft]
     }
+}
+
+/// How a time range is cut into the rows of a spectrogram: `ffts_per_row` FFTs of
+/// `nfft` points at a hop of nfft / 2 for each row.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Layout {
+    pub nfft: usize,
+    pub window: WindowType,
+    pub hop: i64,
+    pub ffts_per_row: i64,
+    /// FFTs.
+    pub frames: i64,
+    pub rows: i64,
+}
+impl Layout {
+    /// For `n` samples at `rate`. `Err` when they are fewer than one FFT.
+    /// Automatic: at least 4 FFTs in a row when there are enough of them, so that
+    /// the noise in a cell seldom crosses the threshold. The grid is at most 8 M
+    /// cells.
+    pub fn new(p: &DetectParams, n: i64, rate: f64) -> Result<Layout, String> {
+        let nfft = p.nfft.clamp(64, 1 << 16).next_power_of_two();
+        if n < nfft as i64 {
+            let e = "The region is shorter than the FFT size. Select a longer region or a smaller FFT size.";
+            return Err(e.into());
+        }
+        let hop = nfft as i64 / 2;
+        let frames = (n - nfft as i64) / hop + 1;
+        let max_rows = p.max_rows.clamp(16, ((8 << 20) / nfft as i64).max(16));
+        let per_row = if p.resolution_s > 0.0 {
+            ((p.resolution_s * rate / hop as f64).round() as i64).max(1)
+        } else {
+            (frames / 16).clamp(1, 4)
+        };
+        let ffts_per_row = per_row.max((frames + max_rows - 1) / max_rows);
+        let rows = (frames + ffts_per_row - 1) / ffts_per_row;
+        Ok(Layout { nfft, window: p.window, hop, ffts_per_row, frames, rows })
+    }
+    /// The FFTs in row `r`: the last row can have fewer.
+    pub fn ffts_in(&self, r: i64) -> i64 {
+        self.ffts_per_row.min(self.frames - r * self.ffts_per_row)
+    }
+    /// The samples from one row to the next.
+    pub fn row_samples(&self) -> i64 {
+        self.ffts_per_row * self.hop
+    }
+}
+
+/// Fills a slice with the samples from the given one on. False when cancelled.
+pub(crate) type ReadFn<'a> = &'a mut dyn FnMut(i64, &mut [Cf32]) -> bool;
+
+/// The spectrogram from sample `s0` on: the mean power of each bin in each row,
+/// scaled so that a full-scale tone in one bin reads 1. With `squares`, also the
+/// mean of the square of that power (for the spectral kurtosis; else an empty
+/// grid). `progress` counts FFTs.
+pub(crate) fn spectrogram(
+    l: &Layout,
+    s0: i64,
+    read: ReadFn,
+    squares: bool,
+    cancelled: CancelFn,
+    progress: Option<&Progress>,
+) -> Option<[DetectGrid; 2]> {
+    let nfft = l.nfft;
+    let cells = l.rows as usize * nfft;
+    let mut grids = [cells, if squares { cells } else { 0 }].map(|n| DetectGrid { nfft, cell: vec![0.0; n] });
+    let w = make_window(l.window, nfft);
+    let scale = window_norm(&w);
+    let fft = Fft::get(nfft);
+    let per_block = ((1 << 21) / l.hop).max(1);
+    if let Some(p) = progress {
+        p.reset(l.frames);
+    }
+    let mut y = Vec::new();
+    for first in (0..l.frames).step_by(per_block as usize) {
+        let count = per_block.min(l.frames - first);
+        y.resize(((count - 1) * l.hop) as usize + nfft, [0f32; 2]);
+        if !read(s0 + first * l.hop, &mut y) {
+            return None;
+        }
+        let aborted = AtomicBool::new(false);
+        // Each thread adds up its FFTs in rows of its own.
+        let row_of = |f: usize| (first + f as i64) / l.ffts_per_row;
+        let parts = parallel_map(count as usize, 16, |range| {
+            let row0 = row_of(range.start);
+            let len = (row_of(range.end - 1) - row0 + 1) as usize * nfft;
+            let mut sums = [vec![0f64; len], vec![0f64; if squares { len } else { 0 }]];
+            let mut x = vec![[0f32; 2]; nfft];
+            for f in range {
+                if f & 63 == 0 && cancelled() {
+                    aborted.store(true, Relaxed);
+                    break;
+                }
+                for ((x, y), w) in x.iter_mut().zip(&y[f * l.hop as usize..]).zip(&w) {
+                    *x = [y[0] * w, y[1] * w];
+                }
+                fft.forward(&mut x);
+                let shifted = x[nfft / 2..].iter().chain(&x[..nfft / 2]).map(|&v| f64::from(norm(v)) * scale);
+                let at = (row_of(f) - row0) as usize * nfft;
+                let [sum, sum4] = &mut sums;
+                let row = &mut sum[at..][..nfft];
+                if squares {
+                    for ((a, b), v) in row.iter_mut().zip(&mut sum4[at..][..nfft]).zip(shifted) {
+                        *a += v;
+                        *b += v * v;
+                    }
+                } else {
+                    row.iter_mut().zip(shifted).for_each(|(a, v)| *a += v);
+                }
+            }
+            (row0 as usize * nfft, sums)
+        });
+        if aborted.into_inner() {
+            return None;
+        }
+        for (at, sums) in &parts {
+            for (g, s) in grids.iter_mut().zip(sums).filter(|(_, s)| !s.is_empty()) {
+                g.cell[*at..][..s.len()].iter_mut().zip(s).for_each(|(a, b)| *a += b);
+            }
+        }
+        if let Some(p) = progress {
+            p.add(count);
+        }
+        if cancelled() {
+            return None;
+        }
+    }
+    for g in &mut grids {
+        for (r, row) in g.cell.chunks_exact_mut(nfft).enumerate() {
+            let c = 1.0 / l.ffts_in(r as i64) as f64;
+            row.iter_mut().for_each(|v| *v *= c);
+        }
+    }
+    Some(grids)
 }
 
 /// The noise floor (linear, one bin) of bins \[ka, kb) of a grid whose rows each
@@ -595,6 +733,104 @@ pub fn image(g: &DetectGrid) -> Image {
         row.iter_mut().enumerate().for_each(|(x, o)| *o = cols[x * h + h - 1 - y]);
     }
     Image { w, h, px }
+}
+
+/// The signals of a region, with the picture of its spectrogram.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetectRes {
+    /// In time order.
+    pub signals: Vec<Detection>,
+    /// There are more than `max_signals`.
+    pub truncated: bool,
+    /// dBFS in one bin.
+    pub noise_db: f64,
+    pub threshold_db: f64,
+    pub rbw_hz: f64,
+    pub row_s: f64,
+    pub layout: Layout,
+    /// The band that was searched (absolute Hz).
+    pub search: (f64, f64),
+    pub image: Image,
+    /// Its extent (s, absolute Hz).
+    pub time: (f64, f64),
+    pub freq: (f64, f64),
+    /// A color range for it.
+    pub display: (f32, f32),
+}
+
+/// How the samples and bins of a region map to time and frequency.
+pub(crate) struct Region<'a> {
+    /// Samples.
+    pub n: i64,
+    pub rate: f64,
+    pub center: f64,
+    /// The searched bins: \[ka, kb).
+    pub bins: (usize, usize),
+    /// The time (s) of a sample, counted from the start of the region.
+    pub time: &'a dyn Fn(i64) -> f64,
+}
+impl Region<'_> {
+    /// The lower edge of bin `k` (absolute Hz).
+    pub fn bin_lo(&self, l: &Layout, k: usize) -> f64 {
+        self.center + (k as f64 - (l.nfft / 2) as f64 - 0.5) * self.rate / l.nfft as f64
+    }
+}
+
+/// From the spectrogram to the signals: the threshold over the noise floor, the
+/// cells over it linked into signals, their numbers, and the picture. `None` when
+/// cancelled.
+pub(crate) fn find(
+    grid: &DetectGrid,
+    l: &Layout,
+    p: &DetectParams,
+    region: &Region,
+    cancelled: CancelFn,
+) -> Option<Result<DetectRes, String>> {
+    let bin_hz = region.rate / l.nfft as f64;
+    let enbw = window_enbw(l.window, l.nfft);
+    let row_s = l.row_samples() as f64 / region.rate;
+    let (ka, kb) = region.bins;
+    let noise_db = db(noise_floor(grid, ka, kb, l.ffts_per_row));
+    let threshold_db = if p.auto_threshold { noise_db + p.threshold_db } else { p.threshold_db };
+    if cancelled() {
+        return None;
+    }
+    let auto = GroupParams::default();
+    let gp = GroupParams {
+        ka,
+        kb,
+        thr: 10f64.powf(threshold_db / 10.0),
+        gap_rows: if p.gap_s > 0.0 { (p.gap_s / row_s).round() as i64 } else { auto.gap_rows },
+        gap_bins: if p.gap_hz > 0.0 { (p.gap_hz / bin_hz).round().min(l.nfft as f64) as i32 } else { auto.gap_bins },
+        ..auto
+    };
+    let found = match groups(grid, &gp, cancelled) {
+        Ok(g) => g,
+        Err(GroupError::TooManyCells) => {
+            return Some(Err("Too many cells are over the threshold. Raise the threshold.".into()))
+        }
+        Err(GroupError::Cancelled) => return None,
+    };
+    let row_time = |r: i64| (region.time)(region.n.min(r * l.row_samples()));
+    let noise_lin = 10f64.powf(noise_db / 10.0);
+    let scale = Scale { center: region.center, bin_hz, enbw, noise_lin, row_time: &row_time };
+    let (signals, truncated) = measure(&found, l.nfft, &scale, p);
+    let image = image(grid);
+    let bright = percentile(&mut image.px.iter().map(|&v| v.into()).collect::<Vec<f64>>(), 0.999);
+    Some(Ok(DetectRes {
+        signals,
+        truncated,
+        noise_db,
+        threshold_db,
+        rbw_hz: enbw * bin_hz,
+        row_s,
+        layout: *l,
+        search: (region.bin_lo(l, ka), region.bin_lo(l, kb)),
+        image,
+        time: (row_time(0), (region.time)(l.rows * l.row_samples())),
+        freq: (region.bin_lo(l, 0), region.bin_lo(l, l.nfft)),
+        display: ((noise_db - 5.0) as f32, (threshold_db + 20.0).max(bright) as f32),
+    }))
 }
 
 /// The core:generator of the annotations that wvt writes for detected signals.

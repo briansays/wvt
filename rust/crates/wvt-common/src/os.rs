@@ -178,6 +178,82 @@ pub fn user_config_dir() -> BString {
     })
 }
 
+/// Whether two paths are the same file (also through links). False when one of
+/// them does not exist.
+pub fn same_file(a: &[u8], b: &[u8]) -> bool {
+    #[cfg(unix)]
+    let id = |p: &[u8]| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(to_path(p)).ok().map(|m| (m.dev(), m.ino()))
+    };
+    #[cfg(windows)]
+    let id = win::file_id;
+    id(a).is_some_and(|i| Some(i) == id(b))
+}
+
+/// The bytes that this user can still write in the folder `dir`.
+pub fn free_bytes(dir: &[u8]) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let dir = std::ffi::CString::new(dir).ok()?;
+        let mut v = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: dir ends with a 0, and v has room for the result.
+        if unsafe { libc::statvfs(dir.as_ptr(), v.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: statvfs filled it.
+        let v = unsafe { v.assume_init() };
+        #[allow(clippy::unnecessary_cast)] // the types differ between the systems
+        Some(v.f_bavail as u64 * v.f_frsize as u64)
+    }
+    #[cfg(windows)]
+    win::free_bytes(dir)
+}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use std::ptr::null_mut;
+
+    /// BY_HANDLE_FILE_INFORMATION
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileInfo {
+        attributes: u32,
+        times: [u32; 6],
+        volume: u32,
+        size: [u32; 2],
+        links: u32,
+        index: [u32; 2],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(file: *mut c_void, info: *mut FileInfo) -> i32;
+        fn GetDiskFreeSpaceExW(dir: *const u16, free: *mut u64, total: *mut u64, all_free: *mut u64) -> i32;
+    }
+
+    pub fn file_id(p: &[u8]) -> Option<(u32, [u32; 2])> {
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // folders too
+        let f = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(super::to_path(p))
+            .ok()?;
+        let mut i = FileInfo::default();
+        // SAFETY: the handle is open, and i has the layout of the result.
+        let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle().cast(), &mut i) } != 0;
+        ok.then_some((i.volume, i.index))
+    }
+    pub fn free_bytes(dir: &[u8]) -> Option<u64> {
+        let dir: Vec<u16> = super::to_path(dir).as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0;
+        // SAFETY: dir ends with a 0; the two results that are not needed can be null.
+        let ok = unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, null_mut(), null_mut()) } != 0;
+        ok.then_some(free)
+    }
+}
+
 /// The folder of the running program, with links resolved.
 pub fn executable_dir() -> Option<BString> {
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
@@ -406,6 +482,21 @@ mod tests {
         make_dirs(&join(&dir, "a/b")).unwrap();
         let e = make_dirs(&join(&w, "x")).unwrap_err();
         assert!(e.starts_with("cannot create directory '") && !e.contains("os error"), "{e}");
+    }
+
+    #[test]
+    fn same_file_and_free_space() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = from_path(d.path());
+        let (a, b) = (join(&dir, "a.bin"), join(&dir, "b.bin"));
+        std::fs::write(to_path(&a), b"x").unwrap();
+        std::fs::write(to_path(&b), b"x").unwrap();
+        assert!(same_file(&a, &a));
+        assert!(same_file(&a, &join(&join(&dir, "."), "a.bin")), "another path to it");
+        assert!(!same_file(&a, &b), "the same bytes in another file");
+        assert!(!same_file(&a, &join(&dir, "none")) && !same_file(&join(&dir, "none"), &join(&dir, "none")));
+        assert!(free_bytes(&dir).is_some_and(|n| n > 0));
+        assert_eq!(free_bytes(&join(&dir, "none")), None);
     }
 
     #[test]

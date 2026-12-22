@@ -26,8 +26,10 @@
 #include "common/os.h"
 #include "dsp/detect.h"
 #include "dsp/engine.h"
+#include "dsp/extract.h"
 #include "dsp/live_detect.h"
 #include "dsp/measure.h"
+#include "dsp/suppress.h"
 #include "wvt_rust.h"
 
 namespace {
@@ -115,12 +117,12 @@ std::string difference(const Expect& e, const Columns& got) {
     return {};
 }
 
-void compare(const char* name, const Input& in, const Column& args, const std::function<void(Expect&)>& cpp) {
+void compare(const std::string& name, const Input& in, const Column& args, const std::function<void(Expect&)>& cpp) {
     Expect e;
     cpp(e);
     std::pair<Columns, double> got;
     wire::Enc q;
-    q.all(std::string(name), in.path, in.src.fp, in.src.fs, in.src.fc, args);
+    q.all(name, in.path, in.src.fp, in.src.fs, in.src.fc, args);
     std::string answer, diff;
     if (rust::callRaw(rust::Op::Dsp, q.b, answer)) {
         wire::Dec(answer).all(got.first, got.second);
@@ -132,7 +134,7 @@ void compare(const char* name, const Input& in, const Column& args, const std::f
     cppTime += e.secs;
     rustTime += got.second;
     if (diff.empty() || ++different > 5) return;
-    printf("  [FAIL] %s: %s\n    %s\n    settings:", group.c_str(), name, diff.c_str());
+    printf("  [FAIL] %s: %s\n    %s\n    settings:", group.c_str(), name.c_str(), diff.c_str());
     for (size_t i = 0; i < std::min<size_t>(args.size(), 24); ++i) printf(" %.10g", args[i]);
     printf("\n");
 }
@@ -469,6 +471,266 @@ void lives() {
 }
 
 // --------------------------------------------------------------------------
+// Suppression and export
+// --------------------------------------------------------------------------
+SuppressParams suppressParams() {
+    SuppressParams p;
+    p.method = (int)below(3);
+    p.attenuationDb = pick({0.0, 20.0, 40.0, 40.0, 200.0});
+    p.noiseFill = chance(30);
+    if (chance(40)) p.nfft = 64 << below(8);
+    p.shaped = chance(70);
+    p.interpolate = chance(40);
+    return p;
+}
+// Margins and ramps that fit the rate.
+void soften(SuppressParams& p, double fs) {
+    if (chance(30)) p.marginS = uniform(0, 500) / fs;
+    if (chance(30)) p.marginHz = uniform(0, 0.05) * fs;
+    if (chance(30)) p.rampS = uniform(1, 2000) / fs;
+    if (chance(30)) p.rampHz = uniform(1e-3, 0.05) * fs;
+}
+void add(Column& a, const SuppressParams& p) {
+    for (const double v : {(double)p.method, p.attenuationDb, p.marginS, p.marginHz, p.rampS, p.rampHz, (double)p.noiseFill, (double)p.nfft,
+                           (double)p.shaped, (double)p.interpolate})
+        a.push_back(v);
+}
+std::vector<SuppressBox> someBoxes(const Source& src, int64_t s0, int64_t s1) {
+    std::vector<SuppressBox> out;
+    for (size_t k = 1 + below(4); k > 0; --k) {
+        SuppressBox b;
+        const double n = logUniform(50, 1e5), bw = logUniform(1e-3, 1) * src.fs;
+        b.t0 = uniform((double)s0 - 1000, (double)s1) / src.fs;
+        b.t1 = b.t0 + n / src.fs;
+        b.fLo = src.fc + uniform(-0.5, 0.5) * src.fs - bw / 2;
+        b.fHi = b.fLo + bw;
+        if (chance(20)) b.fLo = src.fc - src.fs / 2, b.fHi = src.fc + src.fs / 2, b.t1 = b.t0 + uniform(20, 3000) / src.fs;
+        out.push_back(b);
+    }
+    return out;
+}
+void add(Column& a, const std::vector<SuppressBox>& boxes) {
+    a.push_back((double)boxes.size());
+    for (const SuppressBox& b : boxes) a.insert(a.end(), {b.t0, b.t1, b.fLo, b.fHi});
+}
+void suppressOf(const Input& in, const SuppressParams& p, const std::vector<SuppressBox>& boxes, int64_t s0, int64_t n) {
+    Column args;
+    add(args, p);
+    add(args, boxes);
+    args.insert(args.end(), {(double)s0, (double)n});
+    compare("suppress", in, args, [&](Expect& e) {
+        std::vector<cf> y((size_t)n);
+        std::unique_ptr<Suppressor> s;
+        timed(e, [&] {
+            s = std::make_unique<Suppressor>(in.src, boxes, p, never);
+            return s->read(s0, n, y.data(), never);
+        });
+        e.add({(double)s->nfft(), (double)s->touches(s0, n), (double)s->boxesIn(s0, s0 + n)}, kExact);
+        e.add({(double)s->framesChanged()}, kExact);
+        Column c, f, a, i, q;
+        for (const SuppressTone& t : s->tones()) c.push_back((double)t.c), f.push_back(t.f), a.push_back(std::hypot(t.re, t.im));
+        e.add(c, kExact);
+        e.add(f, within(1e-5 * in.src.fs, 0, 0.02));
+        e.add(a, within(1e-4, 0, 0.02));
+        for (const cf& v : y) i.push_back(v.real()), q.push_back(v.imag());
+        e.add(i, within(1e-5, 1e-5));
+        e.add(q, within(1e-5, 1e-5));
+    });
+}
+void suppressions() {
+    const Input& in = someRecording();
+    int64_t s0, s1;
+    range(in, s0, s1);
+    SuppressParams p = suppressParams();
+    soften(p, in.src.fs);
+    suppressOf(in, p, someBoxes(in.src, s0, s1), s0, s1 - s0);
+}
+
+void scanOf(const Input& in, const SuppressScanReq& r, const SuppressParams& p) {
+    Column args{(double)r.s0, (double)r.s1, r.bandLo, r.bandHi, (double)r.detect.nfft, (double)r.detect.window, r.detect.resolutionS,
+                r.detect.thresholdDb, r.detect.gapS, r.detect.gapHz};
+    add(args, p);
+    compare("scan", in, args, [&](Expect& e) {
+        const auto s = timed(e, [&] { return suppressScan(r, never); });
+        if (!s->err.empty()) {
+            e.error = s->err;
+            return;
+        }
+        const DetectRes& d = s->detect;
+        e.add({(double)d.nfft, (double)d.fftsPerRow, (double)d.rows, (double)d.sig.size()}, kExact);
+        e.add({d.tLo, d.tHi, d.fLo, d.fHi, d.searchLo, d.searchHi, d.rbwHz, d.rowS}, within(1e-12, 1e-12));
+        e.add({d.noiseDb, d.thresholdDb, d.dispLo, d.dispHi}, within(1e-2));
+        e.add(column(d.img), kDb);
+        for (size_t i = 0; i < d.sig.size(); ++i) {
+            const Detection& u = d.sig[i];
+            const SuppressShape& h = *s->shapes[i];
+            e.add({u.t0, u.t1, u.fLo, u.fHi, (double)u.cells, (double)h.rows, (double)h.bins, h.t0, h.f0}, within(1e-12, 1e-12));
+            e.add({u.fCenter, u.powerDb, u.peakDb, u.snrDb, h.sk}, within(1e-2, 1e-9));
+            e.add(column(h.on), kExact);
+        }
+        SuppressRenderReq q;
+        q.scan = r;
+        q.geom = s->geom;
+        q.boxes = suppressBoxes(d.sig, {}, s->shapes);
+        q.params = p;
+        std::vector<float> after;
+        suppressPreview(d, suppressMask(q.boxes, p, in.src.fs), p, after);
+        e.add(column(after), kDb);
+        const double scanned = e.secs;
+        const auto o = timed(e, [&] { return suppressRender(q, never); });
+        e.secs += scanned;
+        e.add(column(o->img), Limit{0.05, 0, 80, 1e-3});
+        // The edges of the boxes are on the grid of the bins: a whole line of cells
+        // can be on either side of the limit.
+        e.add({(double)o->inCells, (double)o->outCells}, within(64, 0.02));
+        e.add({o->inChangeDb, o->inOverNoiseDb, o->outChangeDb, o->outMaxDb, o->noiseDb}, within(0.05));
+    });
+}
+void scans() {
+    const Input& in = someRecording();
+    SuppressScanReq r;
+    r.src = in.src;
+    range(in, r.s0, r.s1);
+    if (chance(5)) r.s1 = r.s0 + 100;
+    if (chance(40)) {
+        r.bandLo = in.src.fc + uniform(-0.6, 0.4) * in.src.fs;
+        r.bandHi = r.bandLo + uniform(0, 0.8) * in.src.fs;
+    }
+    r.detect.nfft = 64 << below(7);
+    r.detect.window = (int)below((size_t)WindowType::Count);
+    r.detect.resolutionS = chance(30) ? uniform(0, 5000) / in.src.fs : 0;
+    // Far from the noise: a cell at the threshold can go either way.
+    r.detect.thresholdDb = uniform(14, 30);
+    if (chance(30)) r.detect.gapS = uniform(0, 5000) / in.src.fs;
+    if (chance(30)) r.detect.gapHz = uniform(0, 0.02) * in.src.fs;
+    SuppressParams p = suppressParams();
+    soften(p, in.src.fs);
+    scanOf(in, r, p);
+}
+
+// The settings as text: written by C++, some with a part changed.
+void settings() {
+    DetectParams d;
+    SuppressRules r;
+    SuppressParams p = suppressParams();
+    soften(p, 1e6);
+    d.nfft = 64 << below(9);
+    d.window = (int)below((size_t)WindowType::Count);
+    d.autoThreshold = chance(50);
+    d.thresholdDb = uniform(-100, 30);
+    d.minBwHz = pick({0.0, uniform(0, 1e5)});
+    for (SuppressRange* g : {&r.freq, &r.bw, &r.dur, &r.power, &r.snr, &r.time, &r.sk})
+        if (chance(50)) *g = {true, uniform(-10, 10), uniform(8, 20)};
+    std::string text = suppressToJson(d, r, p);
+    if (chance(60)) {
+        // Another value in place of one of the values.
+        std::vector<size_t> at;
+        for (size_t i = 0; i + 1 < text.size(); ++i)
+            if (text[i] == ':') at.push_back(i + 2);
+        const size_t a = at[below(at.size())], b = text.find_first_of(",}", a);
+        text.replace(a, b - a, pick<const char*>({"-1", "0", "1000", "1e999", "null", "true", "\"auto\"", "\"full\"", "\"x\"", "[]", "{}", "2048.5", "1e301"}));
+    } else if (chance(20)) {
+        text.replace(text.find("\"rules\": {") + 10, 0, "\"colour\": 1, ");
+    }
+    compare("settings " + text, {}, {}, [&](Expect& e) {
+        JsonValue v;
+        DetectParams dd;
+        SuppressRules rr;
+        SuppressParams pp;
+        e.error.clear();
+        if (parseJson(text, v, e.error) && suppressFromJson(v, dd, rr, pp, e.error)) e.error = suppressToJson(dd, rr, pp);
+    });
+}
+
+std::string contents(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+void failure(const std::string& what) {
+    if (++different <= 5) printf("  [FAIL] %s: %s\n", group.c_str(), what.c_str());
+}
+void extracts() {
+    const Input& in = someRecording();
+    ExtractConfig c;
+    c.src = in.src;
+    range(in, c.s0, c.s1);
+    const int64_t n = in.src.file->numSamples(in.src.fp);
+    if (chance(90)) c.s0 = std::max<int64_t>(c.s0, 0), c.s1 = std::min(c.s1, n);
+    if (chance(10)) c.limit0 = (int64_t)below(1000), c.limit1 = n - (int64_t)below(1000);
+    c.fullBand = chance(50);
+    const double lo = uniform(-0.55, 0.4), bw = logUniform(1e-3, 1);
+    c.fLo = in.src.fc + lo * in.src.fs;
+    c.fHi = c.fLo + std::min(bw, chance(90) ? 0.5 - lo : 2) * in.src.fs;
+    c.ci16 = chance(50);
+    c.container = (FileContainer)below(3);
+    c.blue.framed = chance(50);
+    c.blue.frame = 1 + (int)below(5000);
+    c.sourceStart = chance(50) ? 1.7e9 + uniform(0, 1e6) : 0;
+    c.overwrite = true;
+    c.suppressParams = suppressParams();
+    soften(c.suppressParams, in.src.fs);
+    // Cancel is compared in the group suppress.
+    if (c.suppressParams.method == (int)SuppressMethod::Cancel) c.suppressParams.method = 0;
+    if (chance(c.fullBand ? 50 : 5)) c.suppress = someBoxes(in.src, c.s0, c.s1);
+    // The same name in two folders, so that the metadata is the same.
+    const std::string name = pick<const char*>({"out", "out.cf32", "out.tmp", "OUT.SIGMF-DATA"});
+    const std::string rustDir = os::joinPath(tmpDir, "rust"), cppDir = os::joinPath(tmpDir, "cpp");
+    std::filesystem::create_directories(rustDir);
+    std::filesystem::create_directories(cppDir);
+    c.path = os::joinPath(cppDir, name);
+    Column args{(double)c.s0, (double)c.s1, (double)c.limit0, (double)c.limit1, (double)!c.fullBand, c.fLo, c.fHi, (double)c.ci16, (double)c.container,
+                (double)(c.blue.framed ? c.blue.frame : 0), (double)c.overwrite, c.sourceStart};
+    add(args, c.suppressParams);
+    add(args, c.suppress);
+    ExtractPlan p;
+    compare("extract " + os::joinPath(rustDir, name), in, args, [&](Expect& e) {
+        p = planExtract(c);
+        ExtractJob job;
+        if (!p.err.empty() || !job.start(c, e.error)) {
+            e.error = p.err.empty() ? e.error : p.err;
+            return;
+        }
+        const auto s = timed(e, [&] {
+            while (job.status().active) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            return job.status();
+        });
+        e.error = s.error;
+        e.add({p.bw, p.center, p.offset, (double)p.decim, (double)p.taps, p.cutoff, p.rate, p.bytes}, kExact);
+        e.add({(double)p.exists}, kExact);
+        e.add({(double)s.done, (double)s.samples, (double)s.bytes, (double)s.suppressed}, kExact);
+        e.add({(double)s.clipped}, within(2, 1e-3));
+    });
+    if (!p.err.empty()) return;
+    // The files: the same bytes in a copy; values that a filter or an FFT changed may
+    // differ in their last bits.
+    auto rustPath = [&](const std::string& f) { return os::joinPath(rustDir, os::baseName(f)); };
+    if (!p.metaPath.empty() && contents(p.metaPath) != contents(rustPath(p.metaPath))) failure("the metadata differs");
+    const std::string a = contents(p.dataPath), b = contents(rustPath(p.dataPath));
+    if (a.size() != b.size()) return failure("the data files have other sizes");
+    if (a == b) return;
+    if (c.fullBand && c.suppress.empty()) return failure("the copies differ");
+    FormatParams fp;
+    applyMeta(guessMeta(p.dataPath), fp);
+    fp.fmt = fileSampleFormat(c.container, p.fmt);
+    std::string err;
+    const auto fa = IqFile::open(p.dataPath, err), fb = IqFile::open(rustPath(p.dataPath), err);
+    std::vector<cf> x((size_t)p.samples), y((size_t)p.samples);
+    fa->read(fp, 0, p.samples, x.data());
+    fb->read(fp, 0, p.samples, y.data());
+    float most = 0;
+    for (size_t i = 0; i < x.size(); ++i) most = std::max(most, std::abs(x[i] - y[i]));
+    // One step of the integer formats.
+    const float step = fp.fmt == SampleFormat::CI8 || fp.fmt == SampleFormat::CU8 ? 1.0f / 127 : 1.0f / 32768;
+    if (most > step * 1.5f) failure("the samples differ by " + std::to_string(most));
+}
+void names() {
+    const std::string name = std::string("/d/") + pick<const char*>({"", "x", "a_", "100MHz"}) + pick<const char*>({"_2.4MSps", "_1e6sps", " 48 kS/s", ""}) +
+                             pick<const char*>({"_915MHz", "_2.4 GHz", "_5hz", ""}) + pick<const char*>({".cs16", ".CF32", ".sigmf-data", ".txt", ""});
+    const double t0 = uniform(0, 10), fc = pick({0.0, 100e6, uniform(0, 6e9)}), fs = pick({1e6, 999999.0, logUniform(10, 1e9)});
+    compare("default_path " + name, {}, {t0, fc, fs}, [&](Expect& e) { e.error = defaultExtractPath(name, t0, fc, fs); });
+}
+
+// --------------------------------------------------------------------------
 // The times on a large recording: the best of 5 runs of each.
 int bench(int64_t million) {
     const int64_t n = million * 1'000'000;
@@ -523,6 +785,20 @@ int bench(int64_t million) {
     OverviewReq o;
     o.src = in.src;
     row("overview", [&] { overviewOf(in, o); });
+    // On 8 M samples: a carrier, a burst in each million, and a wide one.
+    std::vector<SuppressBox> boxes{{0, 0.08, 1e6, 1.2e6, nullptr}, {0.04, 0.0401, -5e7, 5e7, nullptr}};
+    for (int i = 0; i < 8; ++i) boxes.push_back({0.01 * i + 0.002, 0.01 * i + 0.006, -2e7, -1.5e7, nullptr});
+    for (int m = 0; m < 3; ++m) {
+        SuppressParams p;
+        p.method = m;
+        p.interpolate = m == 2;
+        row((std::string("suppress, 8 M, ") + suppressMethodName((SuppressMethod)m)).c_str(), [&] { suppressOf(in, p, boxes, 0, 8'000'000); });
+    }
+    SuppressScanReq s;
+    s.src = in.src;
+    s.s1 = std::min<int64_t>(n, 16'000'000);
+    s.detect.thresholdDb = 20;
+    row("suppression scan and render, 16 M", [&] { scanOf(in, s, {}); });
     if (slower) printf("Rust is slower in at least one row (more than 5 %%)\n");
     return different ? 1 : 0;
 }
@@ -530,7 +806,8 @@ int bench(int64_t million) {
 
 int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, void (*)()>> groups{{"filter", filters}, {"peak", peaks}, {"segment", segments},
-        {"waterfall", waterfalls}, {"demod", demods}, {"channel", channels}, {"groups", groupings}, {"live", lives}};
+        {"waterfall", waterfalls}, {"demod", demods}, {"channel", channels}, {"groups", groupings}, {"live", lives},
+        {"suppress", suppressions}, {"scan", scans}, {"settings", settings}, {"extract", extracts}, {"name", names}};
     std::vector<std::string> only;
     uint64_t seed = 1;
     int64_t million = 0;

@@ -86,12 +86,23 @@ foreach(_f detect live_detect)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/${_f}.cpp")
   list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/${_f}.cpp")
 endforeach()
+# The second pass of the tone fit reads the frequencies of the neighbours while
+# other threads refine them, so its result changes from run to run. Rust takes the
+# frequencies of the first pass, and here C++ does too.
+file(READ "${CMAKE_SOURCE_DIR}/src/dsp/suppress.cpp" _text)
+string(REPLACE "const double dt = hop / fs;" "const double dt = hop / fs; const std::vector<SuppressTone> first = bt;" _text "${_text}")
+string(REPLACE "bt[(size_t)i + 1].f" "first[(size_t)i + 1].f" _text "${_text}")
+string(REPLACE "bt[(size_t)i - 1].f" "first[(size_t)i - 1].f" _text "${_text}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/parity/suppress.cpp" CONTENT "${_text}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dsp/suppress.cpp")
+list(APPEND _parity_stable "${CMAKE_BINARY_DIR}/parity/suppress.cpp")
 add_executable(parity_dsp "${_rust_dir}/cpp/parity_dsp.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
-  src/dsp/dsp.cpp src/dsp/engine.cpp src/dsp/measure.cpp ${_parity_stable}
+  src/dsp/dsp.cpp src/dsp/engine.cpp src/dsp/measure.cpp src/dsp/analysis.cpp
+  src/dsp/suppress_scan.cpp src/dsp/extract.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp ${_parity_stable}
   src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(parity_dsp PRIVATE src "${_rust_dir}/cpp")
 target_link_libraries(parity_dsp PRIVATE wvt_rust wvt_gpu wvt_os imgui_implot Threads::Threads)
 target_compile_options(parity_dsp PRIVATE ${WVT_WARNINGS})
-foreach(_g filter peak segment waterfall demod channel groups live)
+foreach(_g filter peak segment waterfall demod channel groups live suppress scan settings extract name)
   add_test(NAME parity_dsp_${_g} COMMAND parity_dsp ${_g})
 endforeach()

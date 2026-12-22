@@ -10,9 +10,10 @@ port, until the last module is done.
 |---|---|
 | `crates/wvt-common` | `src/common`: JSON, number text, time, paths and files, log, sample ring |
 | `crates/wvt-io` | `src/io`: sample formats, mapped files, BLUE, SigMF, sessions, recorder, WAV, snapshots |
+| `crates/wvt-dsp` | `src/dsp`: FFT, filters, the engine, detection, suppression, export |
 | `crates/wvt-siggen` | `src/siggen`, so far the parameters, their check, and the chain files |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
-| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, and `parity_check` |
+| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, and `parity_dsp` for the signal processing |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
 | `fuzz/` | cargo-fuzz targets (nightly Rust) |
 
@@ -22,11 +23,16 @@ port, until the last module is done.
 2. `parity_check` finds no difference between C++ and Rust on the same inputs:
    results, error texts, log lines and output files, byte for byte.
 3. If other C++ code uses it: `ctest` passes with `-DWVT_WITH_RUST=ON`.
-4. The table below names the C++ commit that it was ported from.
+4. Signal processing: `parity_dsp` finds no difference over its limits (those of
+   single-precision rounding; whole numbers must be the same), and
+   `parity_dsp --bench 64` shows no row slower than C++.
+5. The table below names the C++ commit that it was ported from.
 
 ## State
 
 Phases 0 (the workspace and the bridge) and 1 (files and parsers) are done.
+Phase 2 (signal processing on the CPU) is in progress: `dsp/analysis`, the
+generator and the audio are still to come.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -45,9 +51,14 @@ A change to one of these C++ files after the commit in the table must be made in
 | `io/wav_writer` | `wvt_io::wav` | 7f45085 | no |
 | `io/snapshot` | `wvt_io::snapshot` | 7f45085 | no |
 | `siggen/siggen` (parameters, chain files) | `wvt_siggen::{params, chain}` | 7f45085 | no |
+| `dsp/dsp`, `dsp/density`, `dsp/measure` | `wvt_dsp::{fft, filter, parallel, density, measure}` | 7f45085 | no |
+| `dsp/engine` (without the GPU paths) | `wvt_dsp::{engine, worker}` | 7f45085 | no |
+| `dsp/detect` (without `detectRegion`), `dsp/live_detect` | `wvt_dsp::{detect, live_detect}` | 7f45085 | no |
+| `dsp/suppress`, `dsp/suppress_scan` | `wvt_dsp::suppress` | 7f45085 | no |
+| `dsp/extract` (without the GPU path) | `wvt_dsp::extract` | 7f45085 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
-progress and the snapshots) `parity_check` cover the module, but the C++ program
+progress and the snapshots) `parity_check` or `parity_dsp` cover the module, but the C++ program
 still runs its own.
 
 ## Commands
@@ -64,6 +75,8 @@ cmake --build build-rust
 ctest --test-dir build-rust
 build-rust/parity_check tools/fuzz/corpus --seconds 20 --seed 7        # longer, other inputs
 build-rust/parity_check tools/fuzz/corpus --seconds 20 chain session   # some groups
+build-rust/parity_dsp --seconds 10 --seed 7 suppress scan               # signal processing
+build-rust/parity_dsp --bench 64                                        # the times, alone on the computer
 
 # Fuzzing, in rust/: copy the seeds first, because cargo-fuzz adds files to the corpus
 mkdir -p fuzz/corpus/json && cp ../tools/fuzz/corpus/json/* fuzz/corpus/json/
@@ -82,12 +95,25 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Values that C++ leaves undefined**: numbers in a date that are too long for
   an `int`, and sweeps with more samples than 64 bits hold. Rust clips them.
 
+- **The FFT** is vDSP on macOS, as in C++: `rustfft` is 1.2 to 2.1 times slower
+  there from 1024 points up. Other systems use `rustfft` in place of the radix-2
+  FFT in `dsp/dsp.cpp`.
+- **Equal elements keep their order** in Rust sorts. `std::sort` leaves them in any
+  order, and the tracks of the detection can depend on it.
+- **Cancel (suppression)** takes the chirp rate of a block from the frequencies of
+  the first pass. In C++, the second pass (`Suppressor::fitTones`) changes these
+  frequencies while other threads read them, so its result can change from run to
+  run. `parity_dsp` compares with a C++ copy that has this fixed.
+- **Cancel with boxes of different block lengths**: `Suppressor::subtractTones`
+  stops at the first block that starts after the samples it needs, but a longer
+  block after that one can still reach them. Rust goes on to all of them.
+
 ## Not ported yet
 
 - Windows: the guard for a mapped file whose drive goes away
   (`EXCEPTION_IN_PAGE_ERROR`). With `WVT_WITH_RUST=ON` on Windows, such a read stops wvt.
 - Windows: the version number in `os::system_description`.
-- `common/os`: free space, "the same file", Ctrl-C, the console and the display
+- `common/os`: Ctrl-C, the console and the display
   scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
 - `siggen`: the generator and the playback cache (the DSP phase).

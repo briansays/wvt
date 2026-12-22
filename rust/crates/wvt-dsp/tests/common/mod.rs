@@ -38,3 +38,29 @@ impl Rng {
 pub fn near(a: f64, b: f64, tol: f64, what: &str) {
     assert!((a - b).abs() <= tol, "{what}: {a} is not within {tol} of {b}");
 }
+
+/// Writes a recording and opens it.
+pub fn recording(
+    path: &std::path::Path,
+    x: &[wvt_dsp::Cf32],
+    fmt: wvt_io::format::SampleFormat,
+    fs: f64,
+    fc: f64,
+) -> wvt_dsp::engine::Source {
+    let mut raw = Vec::new();
+    wvt_io::format::encode(fmt, x, &mut raw);
+    std::fs::write(path, raw).unwrap();
+    open(path, fmt, fs, fc)
+}
+pub fn open(path: &std::path::Path, fmt: wvt_io::format::SampleFormat, fs: f64, fc: f64) -> wvt_dsp::engine::Source {
+    let file = wvt_io::iq_file::IqFile::open(path.to_str().unwrap().as_bytes()).unwrap();
+    let fp = wvt_io::format::FormatParams { fmt, ..Default::default() };
+    wvt_dsp::engine::Source { file: Some(std::sync::Arc::new(file)), fp, fs, fc }
+}
+/// All the samples of a file.
+pub fn samples(src: &wvt_dsp::engine::Source) -> Vec<wvt_dsp::Cf32> {
+    let file = src.file.as_ref().unwrap();
+    let mut y = vec![[0f32; 2]; file.num_samples(&src.fp) as usize];
+    file.read(&src.fp, 0, &mut y);
+    y
+}

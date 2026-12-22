@@ -7,10 +7,13 @@ use std::time::Instant;
 
 use wvt_dsp::detect::{self, DetectGrid, DetectGroup, GroupError, GroupParams};
 use wvt_dsp::engine::*;
+use wvt_dsp::extract::{self, ExtractConfig, ExtractJob, Outcome};
 use wvt_dsp::filter::{design_lowpass, make_window, moving_average, WindowType};
 use wvt_dsp::live_detect::{LiveDetectParams, LiveDetector};
 use wvt_dsp::measure::{nearest_index, peak_band, snap_index};
+use wvt_dsp::suppress::{self, Method, RenderReq, ScanReq, Settings, Suppressor};
 use wvt_dsp::Cf32;
+use wvt_io::container::{BlueLayout, FileContainer};
 use wvt_io::format::FormatParams;
 use wvt_io::iq_file::IqFile;
 
@@ -41,6 +44,26 @@ impl Args<'_> {
         let n = self.u();
         (0..n).map(|_| self.f()).collect()
     }
+    fn suppress_params(&mut self) -> suppress::Params {
+        suppress::Params {
+            method: self.pick(&Method::ALL),
+            attenuation_db: self.f(),
+            margin_s: self.f(),
+            margin_hz: self.f(),
+            ramp_s: self.f(),
+            ramp_hz: self.f(),
+            noise_fill: self.b(),
+            nfft: self.u(),
+            shaped: self.b(),
+            interpolate: self.b(),
+        }
+    }
+    fn boxes(&mut self) -> Vec<suppress::Box> {
+        let n = self.u();
+        (0..n)
+            .map(|_| suppress::Box { t0: self.f(), t1: self.f(), f_lo: self.f(), f_hi: self.f(), shape: None })
+            .collect()
+    }
     pub fn channel(&mut self) -> Option<Channel> {
         let on = self.b();
         let c = Channel { offset: self.f(), bw: self.f(), taps: self.u(), decim: self.u() };
@@ -55,7 +78,7 @@ pub fn parts(v: &[Cf32]) -> [Vec<f64>; 2] {
     [0, 1].map(|k| v.iter().map(|x| x[k].into()).collect())
 }
 
-/// Runs `name`. The answer: its columns, and the seconds that it took.
+/// Runs `name` (with a text after a space, for some). The answer: its columns, and the seconds that it took.
 pub fn run(
     name: &str,
     path: &[u8],
@@ -64,14 +87,14 @@ pub fn run(
     fc: f64,
     args: &[f64],
 ) -> Result<(Columns, f64), String> {
+    let (name, text) = name.split_once(' ').unwrap_or((name, ""));
     let file = if path.is_empty() { None } else { Some(Arc::new(IqFile::open(path)?)) };
     let src = Source { file, fp, fs, fc };
     let mut a = Args(args.iter());
     let a = &mut a;
-    let start;
     macro_rules! timed {
         ($e:expr) => {{
-            start = Instant::now();
+            let start = Instant::now();
             let r = black_box($e);
             (r, start.elapsed().as_secs_f64())
         }};
@@ -212,6 +235,100 @@ pub fn run(
                 }));
             }
             (c, 0.0)
+        }
+        "settings" => {
+            let v = wvt_common::json::parse(text.as_bytes())?;
+            return Err(Settings::default().with_json(&v)?.to_json());
+        }
+        "suppress" => {
+            let (p, boxes) = (a.suppress_params(), a.boxes());
+            let (s0, n) = (a.i(), a.u());
+            let mut y = vec![[0f32; 2]; n];
+            let (s, t) = timed!({
+                let s = Suppressor::new(&src, &boxes, &p, &never);
+                let _ = s.read(s0, &mut y, &never);
+                s
+            });
+            let n = n as i64;
+            let info = vec![s.nfft() as f64, s.touches(s0, n).into(), s.boxes_in(s0, s0 + n) as f64];
+            let tones = |f: &dyn Fn(&suppress::Tone) -> f64| s.tones().iter().map(f).collect::<Vec<_>>();
+            let mut c = vec![info, vec![s.frames_changed() as f64]];
+            c.push(tones(&|t| t.c as f64));
+            c.push(tones(&|t| t.f));
+            c.push(tones(&|t| t.a.norm()));
+            c.extend(parts(&y));
+            (c, t)
+        }
+        "scan" => {
+            let mut q = ScanReq { src, s0: a.i(), s1: a.i(), ..Default::default() };
+            q.band = Some((a.f(), a.f())).filter(|b| b.1 > b.0);
+            q.detect.nfft = a.u();
+            q.detect.window = a.window();
+            q.detect.resolution_s = a.f();
+            q.detect.threshold_db = a.f();
+            q.detect.gap_s = a.f();
+            q.detect.gap_hz = a.f();
+            let p = a.suppress_params();
+            let (r, t) = timed!(suppress::scan(&q, &never, None));
+            let r = r.expect("not cancelled")?;
+            let d = &r.detect;
+            let mut c = vec![
+                vec![d.layout.nfft as f64, d.layout.ffts_per_row as f64, d.layout.rows as f64, d.signals.len() as f64],
+                vec![d.time.0, d.time.1, d.freq.0, d.freq.1, d.search.0, d.search.1, d.rbw_hz, d.row_s],
+                vec![d.noise_db, d.threshold_db, d.display.0.into(), d.display.1.into()],
+                wide(&d.image.px),
+            ];
+            for (u, s) in d.signals.iter().zip(&r.shapes) {
+                c.push(vec![u.t0, u.t1, u.f_lo, u.f_hi, u.cells as f64, s.rows as f64, s.bins as f64, s.t0, s.f0]);
+                c.push(vec![u.f_center, u.power_db, u.peak_db, u.snr_db, s.sk.unwrap_or(f64::NAN)]);
+                c.push(s.on.iter().map(|&v| v.into()).collect());
+            }
+            let boxes = suppress::boxes(&d.signals, &suppress::Rules::default(), &r.shapes);
+            let mask = suppress::Mask::new(&boxes, &p, fs);
+            c.push(wide(&suppress::preview(d, &mask, &p)));
+            let rq = RenderReq { layout: d.layout, scan: q, boxes, params: p };
+            let (rr, t2) = timed!(suppress::render(&rq, &never, None));
+            let rr = rr.expect("not cancelled")?;
+            c.push(wide(&rr.image.px));
+            c.push(vec![rr.in_cells as f64, rr.out_cells as f64]);
+            c.push(vec![rr.in_change_db, rr.in_over_noise_db, rr.out_change_db, rr.out_max_db, rr.noise_db]);
+            (c, t + t2)
+        }
+        "extract" => {
+            let c = ExtractConfig {
+                src,
+                s0: a.i(),
+                s1: a.i(),
+                limit: Some((a.i(), a.i())).filter(|l| l.1 >= 0),
+                band: {
+                    let (on, band) = (a.b(), (a.f(), a.f()));
+                    on.then_some(band)
+                },
+                ci16: a.b(),
+                container: a.pick(&FileContainer::ALL),
+                blue: match a.i() {
+                    0 => BlueLayout::Stream,
+                    n => BlueLayout::Frames(n as i32),
+                },
+                path: text.into(),
+                overwrite: a.b(),
+                source_start: Some(a.f()).filter(|&t| t > 0.0),
+                suppress_params: a.suppress_params(),
+                suppress: a.boxes(),
+            };
+            let p = extract::plan(&c)?;
+            let plan = vec![p.bw, p.center, p.offset, p.decim as f64, p.taps as f64, p.cutoff, p.rate, p.bytes];
+            let mut job = ExtractJob::start(c)?;
+            let (s, t) = timed!(job.wait());
+            if let Outcome::Failed(e) = s.outcome {
+                return Err(e);
+            }
+            let ends = vec![s.outcome.is_done().into(), s.samples as f64, s.bytes as f64, s.suppressed as f64];
+            (vec![plan, vec![p.exists.into()], ends, vec![s.clipped as f64]], t)
+        }
+        "default_path" => {
+            let p = extract::default_path(text.as_bytes(), a.f(), a.f(), a.f());
+            return Err(p.to_string());
         }
         _ => return Err(format!("no function {name}")),
     };

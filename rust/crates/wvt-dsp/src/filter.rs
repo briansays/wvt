@@ -53,6 +53,24 @@ pub fn make_window(w: WindowType, n: usize) -> Vec<f32> {
     (0..n).map(|i| w.at(2.0 * PI * i as f64 / (n - 1) as f64) as f32).collect()
 }
 
+/// The equivalent noise bandwidth of a window of `n` points, in bins.
+pub fn window_enbw(w: WindowType, n: usize) -> f64 {
+    let v = make_window(w, n);
+    let sum: f64 = v.iter().map(|&x| f64::from(x)).sum();
+    let squares: f64 = v.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
+    if sum > 0.0 {
+        n as f64 * squares / (sum * sum)
+    } else {
+        1.0
+    }
+}
+
+/// The factor for |FFT|^2 that makes a full-scale tone in one bin read 1.
+pub(crate) fn window_norm(w: &[f32]) -> f64 {
+    let sum: f64 = w.iter().map(|&x| f64::from(x)).sum();
+    1.0 / (sum * sum).max(1e-30)
+}
+
 /// A Blackman-windowed sinc with a gain of 1 at 0 Hz. `fc` is the cutoff in
 /// cycles per sample. An even number of taps gets one more.
 pub fn design_lowpass(taps: usize, fc: f64) -> Vec<f32> {

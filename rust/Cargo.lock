@@ -398,6 +398,9 @@ dependencies = [
 name = "wvt-dsp"
 version = "0.1.0"
 dependencies = [
+ "bstr",
+ "num-complex",
+ "regex",
  "rustfft",
  "tempfile",
  "wvt-common",
