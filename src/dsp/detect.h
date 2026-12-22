@@ -60,8 +60,11 @@ enum class DetectGroupStatus { Ok, TooManyCells, Cancelled };
 // stay apart), the tracks that are one signal across a crossing, and the weak
 // parts at the edges of a strong signal. Some groups in out can be empty
 // (cells == 0): they were merged into others.
+// owner (optional): for each cell of g, the index in out of the signal that
+// has it, or -1 (under the threshold). The cells of a transient (a keying or
+// phase step) are of the signal that makes it. With status Ok only.
 DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, const std::function<bool()>& cancelled,
-                               std::vector<DetectGroup>& out);
+                               std::vector<DetectGroup>& out, std::vector<int>* owner = nullptr);
 
 // How the grid maps to time and frequency, for detectMeasure.
 struct DetectScale {

@@ -97,7 +97,7 @@ void DetectGroup::band(int& a, int& b) const {
 }
 
 DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, const std::function<bool()>& cancelled,
-                               std::vector<DetectGroup>& out) {
+                               std::vector<DetectGroup>& out, std::vector<int>* owner) {
     using Acc = DetectGroup;
     const int64_t rows = g.rows;
     const int ka = p.ka, kb = p.kb;
@@ -120,7 +120,7 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
         double vel = 0;   // bins per row
         int64_t rowsOn = 0;
         int wide = 0;     // rows in a row in which its run was much wider than its band
-        bool split = false;  // it started from the cells out of a settled track's band
+        int split = -1;   // the settled track whose cells out of its band started it, or -1
         Acc acc;
         double shift(int64_t rw) const { return vel * (double)(rw - lastRow); }
         int pa(int64_t rw) const { return (int)std::lround(a + shift(rw)); }
@@ -136,6 +136,11 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
         int s, t, j;  // overlap (bins), track, run
     };
     std::vector<Track> tracks;
+    // owner holds the track of each cell until the groups are known.
+    if (owner) owner->assign((size_t)rows * (size_t)g.nfft, -1);
+    auto own = [&](size_t track, int64_t rw, int k) {
+        if (owner) (*owner)[(size_t)rw * (size_t)g.nfft + (size_t)k] = (int)track;
+    };
     std::vector<int> active;
     std::vector<std::vector<int>> runTracks;
     std::vector<char> used;
@@ -220,7 +225,10 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
                         const int lo = std::max(cur[j].a, (int)std::lround(pa) - gapB);
                         const int hi = std::min(cur[j].b, (int)std::lround(pb) + gapB);
                         for (int k = lo; k < hi; ++k)
-                            if (row[k] > thr) tr.acc.add(rw, k, row[k]);
+                            if (row[k] > thr) {
+                                tr.acc.add(rw, k, row[k]);
+                                own(ti, rw, k);
+                            }
                         tr.a = pa;
                         tr.b = pb;
                         tr.lastRow = rw;
@@ -238,9 +246,12 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
                             nt.a = f0;
                             nt.b = f1 + 1;
                             nt.rowsOn = 1;
-                            nt.split = true;
+                            nt.split = (int)ti;
                             for (int k = f0; k <= f1; ++k)
-                                if (row[k] > thr) nt.acc.add(rw, k, row[k]);
+                                if (row[k] > thr) {
+                                    nt.acc.add(rw, k, row[k]);
+                                    own(tracks.size(), rw, k);
+                                }
                             active.push_back((int)tracks.size());
                             tracks.push_back(std::move(nt));
                             used.push_back(0);
@@ -259,7 +270,10 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
                 tr.b = cur[j].b;
                 ++tr.rowsOn;
                 for (int k = cur[j].a; k < cur[j].b; ++k)
-                    if (row[k] > thr) tr.acc.add(rw, k, row[k]);
+                    if (row[k] > thr) {
+                        tr.acc.add(rw, k, row[k]);
+                        own(ti, rw, k);
+                    }
                 continue;
             }
             // Signals that touch or cross: each one goes on along its
@@ -280,6 +294,7 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
                     }
                 }
                 tracks[(size_t)ts[best]].acc.add(rw, k, row[k]);
+                own((size_t)ts[best], rw, k);
             }
             for (int t : ts) {
                 Track& tr = tracks[(size_t)t];
@@ -300,7 +315,7 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
     // The cells out of a settled track's band that do not go on for 3 rows
     // are a transient of that signal (a keying or phase step): not a signal.
     for (Track& tr : tracks)
-        if (tr.split && tr.rowsOn < 3) tr.acc = Acc();
+        if (tr.split >= 0 && tr.rowsOn < 3) tr.acc = Acc();
     std::vector<size_t> parent(tracks.size());
     std::iota(parent.begin(), parent.end(), size_t(0));
     auto find = [&](size_t x) {
@@ -348,6 +363,9 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
         acc[(size_t)slot[root]].merge(tracks[t].acc);
     }
 
+    std::vector<int> into(acc.size());  // the group that has the cells of each group after pass 3
+    std::iota(into.begin(), into.end(), 0);
+
     // Pass 3: a weak part that flickers inside a strong signal (the side lobes
     // at its edges) is part of it: a group inside the time and band of one
     // that is 20 dB stronger and that is on in those bins in 5 % of its rows
@@ -375,10 +393,25 @@ DetectGroupStatus detectGroups(const DetectGrid& g, const DetectGroupParams& p, 
                     if (fill < 0.05 * (double)(a.k1 - a.k0 + 1) * (double)(o.r1 - o.r0 + 1)) continue;
                     o.merge(a);
                     a = Acc();
+                    into[in] = (int)ou;
                     break;
                 }
             }
         }
+    }
+    if (owner) {
+        std::vector<int> groupOf(tracks.size(), -1);
+        for (size_t t = 0; t < tracks.size(); ++t) {
+            // A transient does not count in the measurements, but its cells are
+            // of the signal that it comes from.
+            size_t u = t;
+            while (tracks[u].acc.cells == 0 && tracks[u].split >= 0) u = (size_t)tracks[u].split;
+            int i = (int)slot[find(u)];
+            while (into[(size_t)i] != i) i = into[(size_t)i];
+            groupOf[t] = i;
+        }
+        for (int& o : *owner)
+            if (o >= 0) o = groupOf[(size_t)o];
     }
     return DetectGroupStatus::Ok;
 }
@@ -406,6 +439,7 @@ void detectMeasure(const std::vector<DetectGroup>& groups, int nfft, const Detec
         d.peakDb = dB(a.peak);
         d.snrDb = dB(a.sum / (double)a.cells / s.noiseLin);
         d.cells = a.cells;
+        d.group = (int)(&a - groups.data());
         out.push_back(d);
     }
     std::sort(out.begin(), out.end(), [](const Detection& x, const Detection& y) {

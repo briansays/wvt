@@ -1369,10 +1369,10 @@ signals.
 5. Click **Export...**, make sure that the file name is correct, and click **Export**.
 
 ```{warning}
-Look at the **After** picture before you export. If the box of a match crosses other signals, wvt
-also attenuates them in the box. For example, select the chirp in this recording with a
-**Bandwidth** rule from `1M` to `2M`. The FM, AM and PM signals then also decrease, for the 0.4 s
-of the chirp. Refer to the limits in
+Look at the **After** picture before you export. Where a match crosses a different signal, wvt also
+attenuates that signal. Keep **Signal shape** on: wvt then changes only the place where they cross,
+and not the whole box. To see this, select the chirp in this recording with a **Bandwidth** rule
+from `1M` to `2M`. Refer to the limits in
 [How the suppression works](#how-the-suppression-works).
 ```
 
@@ -2850,9 +2850,11 @@ and adds random noise with the power that each bin lost. The noise is the same e
 reads the frame.
 
 With **Signal shape**, the gain mask of a match is not its box but its own cells. The scan keeps
-the cells of each signal that are over the threshold. wvt grows them by one cell (for the edges
+the cells of each signal that are over the threshold. The cells of a different signal that goes
+through the box are not in the shape. wvt grows the cells of the match by one cell (for the edges
 of the signal that are under the threshold) and by the margin, then tapers them to 0 over the
-ramp. The suppression reads the mask between the cell centers (bilinear). For a chirp, a
+ramp. **Cancel** looks for the tone only in the grown cells. The suppression reads the mask
+between the cell centers (bilinear). For a chirp, a
 frequency hopper or a carrier that drifts, the rest of the box keeps its data. The self-check
 removes a chirp of 0.3 s and 100 kHz: with its box, all the noise in the band goes; with its
 shape, the change is about 9 dB under the noise.
@@ -2862,9 +2864,9 @@ Limits:
 - A box (or a shape) is to the time of one row and the width of one bin of the scan. Use **Margin** to cover
   the edges of a signal that are under the threshold.
 - Where a match and another signal overlap in time and in frequency, the suppression also
-  attenuates the other signal in the overlap. The **After** picture shows this. This is also true
-  with **Signal shape**: the shape has all the cells over the threshold in the box, also the cells
-  of a different signal that goes through the box.
+  attenuates the other signal in the overlap. The **After** picture shows this. With **Signal
+  shape**, the overlap is only the place where the two signals cross. Without it, the overlap is
+  the whole box.
 - The time resolution of the suppression is about one STFT window, and its frequency resolution
   is about two bins, of the box's own STFT size.
 

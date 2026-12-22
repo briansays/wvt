@@ -770,6 +770,94 @@ void testShape(const std::string& dir) {
           fmt("the mask: %.3f on the chirp, 1 at 40 kHz from it", m.gain(t, fOn)));
 }
 
+// A chirp (-200 to +200 kHz, 0.1 to 0.4 s) that crosses a carrier at +50 kHz and
+// noise 20 kHz wide at -100 kHz, both on all the time (issue #167): the
+// suppression of the chirp leaves the two others as they are, away from the
+// places where the chirp crosses them.
+void testCrossing(const std::string& dir) {
+    printf("a chirp that crosses other signals\n");
+    constexpr double f0 = -200e3, f1 = 200e3, fTone = 50e3, fBand = -100e3;
+    const double rate = (f1 - f0) / (kCh1 - kCh0);
+    const int64_t n = (int64_t)(kDur * kFs);
+    auto chirp = [&](double t) {
+        const double u = t - kCh0;
+        return std::polar(1.0, 2 * M_PI * (f0 * u + 0.5 * rate * u * u));
+    };
+    // The noise band: 20 kHz of white noise, made of 400 tones 50 Hz apart with random phases.
+    std::mt19937_64 rng(167);
+    Gauss g(0, kNoise);
+    std::vector<std::complex<double>> tone, step;
+    for (int i = 0; i < 400; ++i) {
+        tone.push_back(std::polar(0.05 / std::sqrt(400.0), 2 * M_PI * (double)(rng() >> 11) / 9007199254740992.0));
+        step.push_back(std::polar(1.0, 2 * M_PI * (fBand - 10e3 + 50.0 * i + 13.0) / kFs));
+    }
+    std::vector<cf> x((size_t)n), alone((size_t)n);  // alone: the chirp and the noise only
+    for (int64_t i = 0; i < n; ++i) {
+        const double t = i / kFs, e = std::min(t - kCh0, kCh1 - t);
+        std::complex<double> v(g(rng), g(rng));
+        if (e > 0) v += 0.05 * (e >= 2e-3 ? 1.0 : 0.5 - 0.5 * std::cos(M_PI * e / 2e-3)) * chirp(t);
+        alone[(size_t)i] = cf((float)v.real(), (float)v.imag());
+        v += 0.1 * std::polar(1.0, 2 * M_PI * fTone * t);
+        for (size_t k = 0; k < tone.size(); ++k) {
+            v += tone[k];
+            tone[k] *= step[k];
+        }
+        x[(size_t)i] = cf((float)v.real(), (float)v.imag());
+    }
+    const std::string path = os::joinPath(dir, "crossing.cf32");
+    writeFile(path, x, SampleFormat::CF32);
+    SuppressScanReq q;
+    q.src = openSource(path, SampleFormat::CF32);
+    q.s0 = 0;
+    q.s1 = n;
+    auto r = suppressScan(q, [] { return false; });
+    if (!r || !r->err.empty()) {
+        check(false, "the scan runs");
+        return;
+    }
+    SuppressRules rules;
+    rules.bw = {true, 300e3, 500e3};
+    const auto boxes = suppressBoxes(r->detect.sig, rules, r->shapes);
+    check(boxes.size() == 1, fmt("the bandwidth selects the chirp alone (%.0f of %.0f signals)", (double)boxes.size(), (double)r->detect.sig.size()));
+    if (boxes.size() != 1) return;
+    // Its kurtosis is that of the chirp without the others.
+    const std::string pathA = os::joinPath(dir, "crossing_alone.cf32");
+    writeFile(pathA, alone, SampleFormat::CF32);
+    SuppressScanReq qa = q;
+    qa.src = openSource(pathA, SampleFormat::CF32);
+    auto ra = suppressScan(qa, [] { return false; });
+    const double skA = ra && ra->shapes.size() == 1 ? ra->shapes[0]->sk : NAN, sk = boxes[0].shape ? boxes[0].shape->sk : NAN;
+    check(std::fabs(sk - skA) < 0.1, fmt("its kurtosis is its own: %.2f (%.2f for the chirp alone)", sk, skA));
+    // It crosses the noise at 0.175 s and the carrier at 0.2875 s.
+    struct Part {
+        const char* what;
+        double f, half, t0, t1;
+    };
+    const Part parts[] = {{"the carrier before the crossing", fTone, 3e3, 0.12, 0.26}, {"the carrier after it", fTone, 3e3, 0.32, 0.38},
+                          {"the noise band before the crossing", fBand, 12e3, 0.11, 0.15}, {"the noise band after it", fBand, 12e3, 0.20, 0.38}};
+    for (SuppressMethod m : {SuppressMethod::Fixed, SuppressMethod::Adaptive, SuppressMethod::Cancel}) {
+        SuppressParams p;
+        p.method = (int)m;
+        p.attenuationDb = 40;
+        const std::vector<cf> y = readAll(Suppressor(q.src, boxes, p), n);
+        const std::string name = suppressMethodName(m);
+        for (const Part& u : parts) {
+            const int64_t a = (int64_t)(u.t0 * kFs), b = (int64_t)(u.t1 * kFs);
+            const double d = dB(bandP(y, u.f - u.half, u.f + u.half, a, b)) - dB(bandP(x, u.f - u.half, u.f + u.half, a, b));
+            check(std::fabs(d) < 0.5, fmt((name + ": " + u.what + " changes by %.2f dB").c_str(), d));
+        }
+        // The chirp between the two crossings, dechirped.
+        std::complex<double> px = 0, py = 0;
+        for (int64_t i = (int64_t)(0.20 * kFs); i < (int64_t)(0.27 * kFs); ++i) {
+            const auto c = std::conj(chirp(i / kFs));
+            px += std::complex<double>(x[(size_t)i]) * c;
+            py += std::complex<double>(y[(size_t)i]) * c;
+        }
+        const double d = dB(std::norm(py)) - dB(std::norm(px));
+        check(d < -25, fmt((name + ": the chirp drops by %.1f dB").c_str(), d));
+    }
+}
+
 void testExport(const std::string& dir, const std::vector<cf>& x) {
     printf("export\n");
     for (SampleFormat f : {SampleFormat::CF32, SampleFormat::CI16}) {
@@ -850,6 +938,7 @@ int main(int argc, char** argv) {
     testSuppressor(dir, x);
     testScan(dir);
     testShape(dir);
+    testCrossing(dir);
     testCancel(dir);
     testKurtosis(dir);
     testGap(dir);

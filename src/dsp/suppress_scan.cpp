@@ -160,7 +160,8 @@ std::shared_ptr<SuppressScanRes> suppressScan(const SuppressScanReq& r, const Ca
     gp.gapRows = p.gapS > 0 ? (int64_t)std::llround(p.gapS / d.rowS) : 2;
     gp.gapBins = p.gapHz > 0 ? (int)std::min<double>(nfft, std::llround(p.gapHz / binHz)) : 3;
     std::vector<DetectGroup> groups;
-    switch (detectGroups(grid, gp, cancelled, groups)) {
+    std::vector<int> owner;
+    switch (detectGroups(grid, gp, cancelled, groups, &owner)) {
         case DetectGroupStatus::Ok: break;
         case DetectGroupStatus::TooManyCells: res->err = "Too many cells are over the threshold. Raise the threshold."; return res;
         case DetectGroupStatus::Cancelled: return nullptr;
@@ -173,7 +174,8 @@ std::shared_ptr<SuppressScanRes> suppressScan(const SuppressScanReq& r, const Ca
     sc.rowTime = [&](int64_t rw) { return (double)(r.s0 + std::min(n, rw * F * geo.hop)) / fs; };
     detectMeasure(groups, nfft, sc, p, d.sig, d.truncated);
 
-    // The shape of each signal: the cells over the threshold in its box.
+    // The shape of each signal: its own cells in its box, not those of the
+    // signals that cross the box (issue #167).
     const double rowDt = (double)(F * geo.hop) / fs;
     res->shapes.reserve(d.sig.size());
     for (const Detection& u : d.sig) {
@@ -196,8 +198,9 @@ std::shared_ptr<SuppressScanRes> suppressScan(const SuppressScanReq& r, const Ca
             const double* row = grid.row(rw);
             const double* row4 = grid4.row(rw);
             const double M = (double)std::min(F, geo.frames - rw * F);
+            const int* own = &owner[(size_t)rw * (size_t)nfft];
             for (int k = k0; k <= k1; ++k) {
-                const bool on = row[k] > gp.thr;
+                const bool on = own[k] == u.group;
                 sh->on[(size_t)(rw - ra) * sh->bins + (k - k0)] = on;
                 if (on && M >= 2 && row[k] > 0) {
                     const double V = (M + 1) / (M - 1) * (row4[k] / (row[k] * row[k]) - 1);  // M S2 / S1^2 = mean4 / mean^2
