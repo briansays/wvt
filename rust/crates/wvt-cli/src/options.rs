@@ -123,6 +123,7 @@ pub struct Options {
     pub have_tx: bool,
     pub tx: Tx,
     pub tx_dry_run: bool,
+    pub tx_confirmed: bool,
     pub tx_limits: TxLimits,
 
     pub extract_out: BString,
@@ -195,6 +196,7 @@ impl Options {
             have_tx: false,
             tx: Tx { driver: "uhd".into(), ..Default::default() },
             tx_dry_run: false,
+            tx_confirmed: false,
             tx_limits: TxLimits::default(),
             extract_out: BString::default(),
             extract: None,
@@ -1026,7 +1028,12 @@ fn generator(c: &mut Cli<Options>) {
         "show what --tx would transmit, check the limits, and exit",
         flag(|o| (o.have_tx, o.tx_dry_run) = (true, true)),
     );
-    c.add("--tx-confirm", "", "transmit without asking (needed when stdin is not a terminal)", flag(|_| ()));
+    c.add(
+        "--tx-confirm",
+        "",
+        "transmit without asking (needed when stdin is not a terminal)",
+        flag(|o| o.tx_confirmed = true),
+    );
     c.add("--tx-max-gain", "DB", "refuse a higher transmit gain, also in the GUI (env WVT_TX_MAX_GAIN)", |o, v| {
         o.tx_limits.max_gain = Some(parse_si(v).ok_or("bad value for --tx-max-gain")?);
         Ok(())

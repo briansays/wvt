@@ -13,5 +13,6 @@ pub mod signals;
 mod skiq;
 pub mod synthetic;
 pub mod transmit;
+pub mod tx_engine;
 #[cfg(feature = "zmq")]
 pub mod zmq;

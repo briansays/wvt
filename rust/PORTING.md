@@ -73,6 +73,7 @@ A change to one of these C++ files after the commit in the table must be made in
 | `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; not tested with a real device yet |
 | `device/sdr_bb60` | `wvt_live::bb60` | 958bab2 | yes, with the Signal Hound SDK or `WVT_BB_SIM`; not tested with a real device yet |
 | `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; not tested with a real card yet |
+| `siggen/siggen_out`: `TxEngine` | `wvt_live::tx_engine` | 958bab2 | no |
 | `app/cli`, `app/config`, `app/main` (without the window and the other radios) | `wvt_cli` | ea96b97 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
@@ -179,7 +180,7 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
 - **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
-  window, the USRP, `--tx` (but `--tx-dry-run` works) and `--gpu on`. `--help` has no
+  window, the USRP (also to transmit) and `--gpu on`. `--help` has no
   part about the mouse and the keys. Without a window, it does not know the scale of the display:
   the default of `ui.scale` is 1, also on a Retina display.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
@@ -202,5 +203,5 @@ the window hands the waveform to the device.
 - Windows: the version number in `os::system_description`.
 - `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
-- `siggen/siggen_out`: `TxEngine`, and the USRP in `src/device` (the radio phase).
+- The USRP in `src/device` (the radio phase).
 - `device/live`: the rows on the screen, the density and the GPU (the UI phase).

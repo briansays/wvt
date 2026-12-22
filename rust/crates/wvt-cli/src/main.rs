@@ -10,7 +10,7 @@ mod options;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use bstr::{BStr, BString, ByteSlice};
@@ -22,6 +22,7 @@ use wvt_io::recorder::{OutputName, RecordConfig};
 use wvt_live::device::{self, DeviceInfo};
 use wvt_live::publish::PublishConfig;
 use wvt_live::signals::LiveSignals;
+use wvt_live::transmit::TxConfig;
 use wvt_net::format;
 use wvt_siggen::file_job::{FileGenConfig, Length};
 use wvt_siggen::params::GenMode;
@@ -492,15 +493,43 @@ fn generate_or_transmit(o: &Options, cfg: &Config, limits: &TxLimits) -> Run {
     file_runs::generate(p, &FileGenConfig { rec, fmt: o.gen_sample, length, annotate: o.gen_annotate })
 }
 
-/// Checks the limits and shows what --tx would send. wvt-rs has no transmitter yet.
+/// Checks the limits, shows what goes out, and asks before it does.
 fn transmit(o: &Options, limits: &TxLimits) -> Run {
     let (p, tx) = (&o.gen, &o.tx);
     limits.check_gain(tx.gain).and_then(|()| limits.check_freq(p.fc, p.rate)).map_err(|e| Exit::error(2, "tx", e))?;
-    if !o.tx_dry_run {
-        return Err(Exit::error(2, "tx", "wvt-rs cannot transmit yet: use wvt, or add --tx-dry-run"));
+    let plan = tx_plan(o, tx, limits);
+    if o.tx_dry_run {
+        print(format!("--tx would transmit (dry run: no device is opened):\n{plan}"));
+        return Ok(());
     }
-    print(format!("--tx would transmit (dry run: no device is opened):\n{}", tx_plan(o, tx, limits)));
-    Ok(())
+    print(format!("wvt is about to TRANSMIT:\n{plan}"));
+    if !o.tx_confirmed {
+        if !std::io::stdin().is_terminal() {
+            let why = "stdin is not a terminal, so wvt cannot ask: add --tx-confirm to transmit from a script";
+            return Err(Exit::error(2, "tx", why));
+        }
+        print("Type yes to transmit: ");
+        let mut answer = String::new();
+        // An answer that cannot be read is not a yes.
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.as_str(), "yes\n" | "yes\r\n") {
+            log::status("tx", format_args!("not transmitting"));
+            return Err(Exit(1));
+        }
+    }
+    let external = tx.driver == "skiq" && o.dev.ext_ref && o.dev.reference.is_empty();
+    let cfg = TxConfig {
+        driver: tx.driver.to_string(),
+        args: tx.args.to_string(),
+        antenna: tx.antenna.clone(),
+        fc: p.fc,
+        rate: p.rate,
+        gain: tx.gain,
+        channel: tx.channel as i32,
+        reference: if external { "external".into() } else { o.dev.reference.clone() },
+        ..Default::default()
+    };
+    live_runs::transmit(p, &cfg, limits, o.gen_seconds)
 }
 fn tx_plan(o: &Options, tx: &Tx, limits: &TxLimits) -> String {
     let p = &o.gen;

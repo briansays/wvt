@@ -7,6 +7,10 @@ use std::sync::{Arc, Mutex};
 use util::*;
 use wvt_live::device::{self, Sink, StreamConfig};
 use wvt_live::transmit::{self, Fill, TxConfig};
+use wvt_live::tx_engine::TxEngine;
+use wvt_siggen::bus::Bus;
+use wvt_siggen::params::{GenMode, WaveformParams};
+use wvt_siggen::tx_limits::TxLimits;
 
 fn env(set: &[(&str, &str)]) -> SimEnv {
     SimEnv::new("WVT_SKIQ_SIM", set)
@@ -370,6 +374,39 @@ fn both() {
     let ends = env.calls().iter().filter(|c| *c == "exit() = 0").count();
     assert_eq!(ends, 1, "the last user closes the library");
     device::open(&config()).unwrap();
+}
+
+/// The generator's waveform goes out, inside the limits.
+#[test]
+fn engine() {
+    let _env = env(&[]);
+    let bus: &'static Bus = Box::leak(Box::default());
+    let cw = |offset| WaveformParams { mode: GenMode::Cw, offset, amp_db: -6.0, fc: 100e6, ..Default::default() };
+    bus.publish(&cw(100e3));
+    let limits = TxLimits { max_gain: Some(30.1), allow: vec![(98e6, 103e6)], none: false };
+    let tx = TxEngine::start(bus, &tx_config(), &limits).unwrap();
+    let at = |offset: f64| wait_for(3.0, || (sent().offset - offset).abs() < 1e3);
+    assert!(at(100e3), "{:?}", sent());
+    bus.publish(&cw(-300e3));
+    assert!(at(-300e3), "it follows the bus: {:?}", sent());
+
+    tx.set_center_freq(101e6).unwrap();
+    assert_eq!((sent().lo, tx.stats().fc), (101_000_000, 101e6));
+    assert!(tx.set_center_freq(102.5e6).unwrap_err().contains("not inside an allowed band"));
+    tx.set_gain(20.0).unwrap();
+    assert!(tx.set_gain(31.0).unwrap_err().contains("above the limit"));
+    let s = tx.stats();
+    assert_eq!((sent().lo, s.gain, s.finished, s.error), (101_000_000, 20.0, false, None));
+    drop(tx);
+    assert!(!sent().streaming);
+
+    // The card has steps of 0.25 dB: 30.2 becomes 30.25, above the limit.
+    let limits = TxLimits { max_gain: Some(30.2), ..Default::default() };
+    let e = TxEngine::start(bus, &TxConfig { gain: 30.2, ..tx_config() }, &limits).err().unwrap();
+    assert!(e.starts_with("transmit gain 30.25 dB is above the limit of 30.20 dB"), "{e}");
+    let tx = TxEngine::start(bus, &tx_config(), &limits).unwrap();
+    assert!(tx.set_gain(30.2).unwrap_err().starts_with("transmit gain 30.25 dB"));
+    assert_eq!(tx.stats().gain, 30.0, "the gain from before");
 }
 
 #[test]

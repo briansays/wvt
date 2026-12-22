@@ -752,3 +752,60 @@ fn sidekiq() {
     let options = |all: &[Vec<&'static str>]| all.iter().map(|o| o.clone().leak() as &[_]).collect::<Vec<_>>();
     radio(&p, "skiq", &options(&good), &options(&bad));
 }
+
+/// --tx with the simulated card: the same words, without the counts of a run.
+#[test]
+#[cfg(feature = "skiq-sim")]
+fn transmit() {
+    let Some(cpp) = cpp() else { return };
+    let p = Pair::new(cpp);
+    let recording = ["--gen", "cw", "-r", "1M", "-c", "100M", "--gen-duration", "0.1", "--gen-out", "rec"];
+    p.same(&recording);
+    for d in &p.dirs {
+        let find = |end: &str| {
+            let all = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().path());
+            all.into_iter().find(|f| f.to_str().unwrap().ends_with(end)).unwrap()
+        };
+        for end in [".sigmf-data", ".sigmf-meta"] {
+            fs::rename(find(end), d.path().join(format!("rec{end}"))).unwrap();
+        }
+    }
+    let base = ["-v", "--tx", "--tx-device", "skiq", "-c", "100M", "-r", "1M", "--gen-duration", "0.5"];
+    let chain = ["--chain-add", "rec.sigmf-data", "--chain-loops", "2"];
+    let runs: [(i32, &[&str]); 12] = [
+        (0, &["--gen", "cw", "--tx-confirm", "--tx-gain", "12.3"]),
+        (0, &["--gen", "pulsed", "--tx-confirm", "--tx-antenna", "j1 (trx a1)", "--offset", "100k"]),
+        (0, &["--tx-confirm", "--tx-args", "WVT01", "--tx-allow", "99M:101M", "--tx-max-gain", "10"]),
+        (0, &[&chain[..], &["--tx-confirm"]].concat()),
+        (2, &["--gen", "cw"]),
+        (2, &["--gen", "cw", "--tx-confirm", "--tx-allow", "200M:300M"]),
+        (2, &["--gen", "cw", "--tx-confirm", "--tx-gain", "20", "--tx-max-gain", "10"]),
+        (1, &["--gen", "cw", "--tx-confirm", "--tx-gain", "12.2", "--tx-max-gain", "12.2"]),
+        (1, &["--gen", "cw", "--tx-confirm", "--tx-antenna", "J9"]),
+        (1, &["--gen", "cw", "--tx-confirm", "--tx-args", "NOPE1"]),
+        (1, &["--gen", "cw", "--tx-confirm", "--ext-ref"]),
+        (1, &["--gen", "cw", "--tx-confirm", "-c", "7G"]),
+    ];
+    for (code, more) in runs {
+        let args = [&base[..], more].concat();
+        let [c, r] = p.run(&args);
+        let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+        let said = |o: &Output| {
+            // From the component on, and up to the counts
+            let part = |l: &str| ["tx: ", "skiq: ", "wvt: ", "main: "].iter().filter_map(|c| l.find(c)).min();
+            let line = |l: &str| part(l).map(|at| l[at..].split(" (sent").next().unwrap().to_string());
+            let all = text(o).lines().filter_map(line).collect::<Vec<_>>();
+            all.into_iter().filter(|l| !l.contains("arguments") && !l.contains("samples sent")).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (c.status.code(), r.status.code()),
+            (Some(code), Some(code)),
+            "{args:?}\n{}\n{}",
+            text(&c),
+            text(&r)
+        );
+        assert_eq!(String::from_utf8_lossy(&c.stdout), String::from_utf8_lossy(&r.stdout), "{args:?}");
+        assert_eq!(said(&c), said(&r), "{args:?}");
+        println!("{args:?}\n{}", text(&r));
+    }
+}

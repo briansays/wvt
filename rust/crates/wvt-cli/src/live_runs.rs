@@ -11,6 +11,11 @@ use wvt_live::device::StreamConfig;
 use wvt_live::live::{LiveEngine, Stats};
 use wvt_live::publish::PublishConfig;
 use wvt_live::signals::{Event, LiveSignals};
+use wvt_live::transmit::TxConfig;
+use wvt_live::tx_engine::TxEngine;
+use wvt_siggen::bus::bus;
+use wvt_siggen::params::WaveformParams;
+use wvt_siggen::tx_limits::TxLimits;
 
 use crate::interrupt::{catch, interrupted};
 use crate::{Exit, Run};
@@ -269,5 +274,64 @@ pub fn audio(dev: &StreamConfig, params: &AudioParams, out: &BStr, seconds: Opti
         Ok(())
     } else {
         Err(Exit(1))
+    }
+}
+
+/// Transmits until Ctrl+C, the end of a chain, or `seconds` (0: no limit).
+pub fn transmit(p: &WaveformParams, cfg: &TxConfig, limits: &TxLimits, seconds: f64) -> Run {
+    const TX: &str = "tx";
+    bus().publish(p);
+    let tx = TxEngine::start(bus(), cfg, limits).map_err(|e| Exit::error(1, TX, e))?;
+    catch(true);
+    let mut st = tx.stats();
+    log::status(
+        TX,
+        format_args!(
+            "TRANSMITTING {} at {} (center {}), {}, gain {} dB on {} (Ctrl+C stops)",
+            p.describe(),
+            fmt_si(st.fc + p.offset, "Hz", 9),
+            fmt_si(st.fc, "Hz", 9),
+            fmt_si(st.rate, "S/s", 6),
+            fmt_f(st.gain, 2),
+            st.description
+        ),
+    );
+    let start = Instant::now();
+    let mut ticks = 0;
+    while !interrupted() {
+        std::thread::sleep(TICK);
+        st = tx.stats();
+        if st.error.is_some() {
+            break;
+        }
+        if st.finished {
+            log::progress_end();
+            log::status(TX, format_args!("the chain finished after {} passes", st.chain_passes));
+            break;
+        }
+        let elapsed = start.elapsed().as_secs_f64();
+        if seconds > 0.0 && elapsed >= seconds {
+            break;
+        }
+        ticks += 1;
+        if ticks % PROGRESS_TICKS == 0 {
+            let (time, sent) = (fmt_si(elapsed, "s", 4), fmt_si(st.tx.sent as f64, "S", 4));
+            log::progress(TX, format_args!("TX {time}  sent {sent}  underflows {}   ", st.tx.underflows));
+        }
+    }
+    drop(tx);
+    log::progress_end();
+    log::status(
+        TX,
+        format_args!(
+            "transmitter stopped (sent {}, underflows {}, lost packets {})",
+            fmt_si(st.tx.sent as f64, "S", 4),
+            st.tx.underflows,
+            st.tx.sequence_errors
+        ),
+    );
+    match st.error {
+        Some(e) => Err(Exit::error(1, TX, format_args!("transmit error: {e}"))),
+        None => Ok(()),
     }
 }
