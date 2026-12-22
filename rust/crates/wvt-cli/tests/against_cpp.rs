@@ -21,7 +21,7 @@ fn cpp() -> Option<PathBuf> {
 
 fn command(program: &Path, dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(program);
-    // The simulated radio keeps its settings.
+    // A simulated radio keeps its settings.
     let ours = |n: &str| n.starts_with("WVT") && !n.starts_with("WVT_RTLSDR_SIM");
     for (name, _) in std::env::vars_os().filter(|(n, _)| ours(&n.to_string_lossy())) {
         c.env_remove(name);
@@ -634,8 +634,47 @@ fn stream_plain_format() {
     both_ways("", Some(Format { name: "gnuradio_sub_cf32", fc: "100000000", rate: 2_000_000 }));
 }
 
-/// Both programs with the simulated RTL-SDR of rust/sim: the same lists, messages, metadata
-/// and calls to the library.
+/// Both programs with a simulated radio: the same lists, messages and metadata. `good` are
+/// options that record, `bad` those that end with an error.
+#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim"))]
+fn radio(p: &Pair, driver: &str, good: &[&[&str]], bad: &[&[&str]]) {
+    let radios = |o: Output| {
+        let text = String::from_utf8(o.stdout).unwrap();
+        text.lines().filter(|l| l.starts_with(driver)).map(String::from).collect::<Vec<_>>()
+    };
+    let [c, r] = p.run(&["--list-devices"]).map(radios);
+    assert_eq!(c, r);
+    assert!(r.iter().any(|l| l.contains("[config sdr.0]")), "{r:?}");
+    for (k, options) in good.iter().chain(bad).enumerate() {
+        let prefix = format!("r{k}_");
+        let mut args = vec!["-v", "--no-gui", "--record", &prefix, "--record-duration", "0.2"];
+        args.extend(*options);
+        let [c, r] = p.run(&args);
+        let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(c.status.code(), r.status.code(), "{args:?}\n{}\n{}", text(&c), text(&r));
+        assert_eq!(r.status.success(), k < good.len(), "{args:?}: {}", text(&r));
+        // What the driver and the device layer say, without the time of the line
+        let device = |o: &Output| {
+            let part = |l: &str| ["device:", "main:", &format!("{driver}:")].iter().find_map(|p| l.find(p));
+            let lines = text(o);
+            let lines = lines.lines().filter(|l| !l.contains("arguments")).filter_map(|l| part(l).map(|at| &l[at..]));
+            lines.filter(|l| l.contains("device:") || l.contains(driver)).map(String::from).collect::<Vec<_>>()
+        };
+        assert_eq!(device(&c), device(&r), "{args:?}");
+        // The samples begin at another moment of the stream, so only their number is the same.
+        let files = p.files(&prefix).map(|f| {
+            let show = |(name, data): (String, Vec<u8>)| match name.ends_with("-meta") {
+                true => (name, without_times(&data)),
+                false => (name, data.len().to_string()),
+            };
+            f.into_iter().map(show).collect::<Vec<_>>()
+        });
+        assert_eq!(files[0], files[1], "{args:?}");
+        assert_eq!(files[0].len(), if k < good.len() { 2 } else { 0 }, "{args:?}");
+    }
+}
+
+/// The calls to the simulated library of rust/sim are the same too.
 #[test]
 #[cfg(feature = "rtlsdr-sim")]
 fn rtlsdr() {
@@ -649,51 +688,39 @@ fn rtlsdr() {
         "sdr.0.type = rtlsdr\nsdr.0.serial = B2\nsdr.0.fc = 433.92e6\nsdr.0.rate = 1.024e6\nsdr.0.gain_db = 20\n\
          sdr.0.ppm = 7\nsdr.0.bias_tee = on\nsdr.0.direct_sampling = i\nsdr.default = 0\n",
     );
-    let radios = |o: Output| {
-        let text = String::from_utf8(o.stdout).unwrap();
-        text.lines().filter(|l| l.starts_with("rtlsdr")).map(String::from).collect::<Vec<_>>()
-    };
-    let [c, r] = p.run(&["--list-devices"]).map(radios);
-    assert_eq!(c, r);
-    assert!(r.len() == 3 && r[1].contains("[config sdr.0]"), "{r:?}");
-
-    let record: &[&[&str]] = &[
+    let good: &[&[&str]] = &[
         &[],
         &["--device", "rtlsdr"],
         &["--device", "rtlsdr:B2", "--ppm", "-3", "--gain", "auto", "--direct-sampling", "Q"],
         &["--device", "rtlsdr:2", "-r", "3.2M", "-c", "868M", "--bias-tee", "--record-sample", "cf32"],
-        &["--device", "rtlsdr:x"],
-        &["--device", "rtlsdr", "-r", "5M"],
-        &["--device", "rtlsdr", "-c", "3G"],
     ];
-    for (k, options) in record.iter().enumerate() {
-        let prefix = format!("r{k}_");
-        let mut args = vec!["-v", "--no-gui", "--record", &prefix, "--record-duration", "0.2"];
-        args.extend(*options);
-        let [c, r] = p.run(&args);
-        let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
-        assert_eq!(c.status.code(), r.status.code(), "{args:?}\n{}\n{}", text(&c), text(&r));
-        assert_eq!(r.status.success(), k < 4, "{args:?}: {}", text(&r));
-        // What the driver and the device layer say, without the time of the line
-        let device = |o: &Output| {
-            let text = text(o);
-            let lines =
-                text.lines().filter_map(|l| l.find("device:").or(l.find("rtlsdr:")).map(|at| l[at..].to_string()));
-            lines.collect::<Vec<_>>()
-        };
-        assert_eq!(device(&c), device(&r), "{args:?}");
-        // The samples begin at another moment of the stream, so only their number is the same.
-        let files = p.files(&prefix).map(|f| {
-            let show = |(name, data): (String, Vec<u8>)| match name.ends_with("-meta") {
-                true => (name, without_times(&data)),
-                false => (name, data.len().to_string()),
-            };
-            f.into_iter().map(show).collect::<Vec<_>>()
-        });
-        assert_eq!(files[0], files[1], "{args:?}");
-        assert_eq!(files[0].len(), if k < 4 { 2 } else { 0 }, "{args:?}");
-    }
+    let bad: &[&[&str]] =
+        &[&["--device", "rtlsdr:x"], &["--device", "rtlsdr", "-r", "5M"], &["--device", "rtlsdr", "-c", "3G"]];
+    radio(&p, "rtlsdr", good, bad);
     let [c, r] = p.files(calls);
     assert_eq!(String::from_utf8_lossy(&c[0].1), String::from_utf8_lossy(&r[0].1), "the calls");
     assert!(r[0].1.windows(20).any(|w| w == b"set_freq_correction("), "{}", String::from_utf8_lossy(&r[0].1));
+}
+
+#[test]
+#[cfg(feature = "bb60-sim")]
+fn bb60() {
+    let Some(cpp) = cpp() else { return };
+    let p = Pair::new(cpp);
+    p.write(
+        "wvt.conf",
+        "sdr.0.type = bb60\nsdr.0.fc = 100.1e6\nsdr.0.rate = 2.5e6\nsdr.0.ref_level_dbm = -10\nsdr.0.atten = 20\n\
+         sdr.0.amp = 1\nsdr.0.ext_ref = on\nsdr.0.bandwidth = 1e6\nsdr.default = 0\n",
+    );
+    let bb = |more: &[&'static str]| [&["--device", "bb"], more].concat();
+    let good = [
+        vec![],
+        bb(&[]),
+        bb(&["-r", "9M", "--bandwidth", "50M", "--atten", "auto", "--bb-amp", "3"]),
+        bb(&["-r", "1.25M", "--ref-level", "-30", "-c", "2.4G", "--no-config"]),
+        bb(&["--no-config"]),
+    ];
+    let bad = [bb(&["--gain", "auto"]), bb(&["-c", "7G"]), vec!["--device", "bb:12"], vec!["--device", "bb:abc"]];
+    let options = |all: &[Vec<&'static str>]| all.iter().map(|o| o.clone().leak() as &[_]).collect::<Vec<_>>();
+    radio(&p, "bb", &options(&good), &options(&bad));
 }

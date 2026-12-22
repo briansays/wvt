@@ -18,6 +18,9 @@ sound = ["wvt-audio/output"]
 # RTL-SDR receivers (librtlsdr), and for tests the same with a simulated library.
 rtlsdr = ["wvt-live/rtlsdr"]
 rtlsdr-sim = ["rtlsdr", "wvt-live/rtlsdr-sim"]
+# Signal Hound BB60 receivers.
+bb60 = ["wvt-live/bb60"]
+bb60-sim = ["bb60", "wvt-live/bb60-sim"]
 
 [dependencies]
 bstr.workspace = true

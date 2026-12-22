@@ -164,6 +164,8 @@ pub fn drivers() -> &'static [&'static str] {
         "siggen",
         #[cfg(feature = "rtlsdr")]
         "rtlsdr",
+        #[cfg(feature = "bb60")]
+        "bb",
         "zmq",
     ]
 }
@@ -199,6 +201,7 @@ pub fn enumerate(only: Option<&str>) -> Vec<DeviceInfo> {
 fn radio_name(driver: &str) -> Option<&'static str> {
     match driver {
         "rtlsdr" => Some("RTL-SDR"),
+        "bb" => Some("Signal Hound BB60"),
         _ => None,
     }
 }
@@ -207,11 +210,14 @@ pub fn attached(driver: &str) -> Vec<DeviceInfo> {
     match driver {
         #[cfg(feature = "rtlsdr")]
         "rtlsdr" => crate::rtlsdr::enumerate(),
+        #[cfg(feature = "bb60")]
+        "bb" => crate::bb60::enumerate(),
         _ => Vec::new(),
     }
 }
 
-const BB_BASE_RATE: f64 = 40e6;
+/// The I/Q rate of a BB60 before the decimation.
+pub(crate) const BB_BASE_RATE: f64 = 40e6;
 /// The bb_api for macOS decimates by 128 at most.
 const BB_MAX_DECIMATION: u32 = if cfg!(target_os = "macos") { 128 } else { 8192 };
 
@@ -253,6 +259,30 @@ pub fn check_sample_rate(driver: &str, rate: f64) -> Result<Option<String>, Stri
     }
 }
 
+/// The rates of a driver that has only some, the highest first: the BB60 has 40 MS/s divided
+/// by a power of 2.
+pub fn supported_rates(driver: &str) -> Vec<f64> {
+    if driver != "bb" {
+        return Vec::new();
+    }
+    let n = BB_MAX_DECIMATION.ilog2();
+    (0..=n).map(|k| BB_BASE_RATE / f64::from(1 << k)).collect()
+}
+/// The nearest rate that the driver supports, on a logarithmic scale.
+pub fn snap_sample_rate(driver: &str, rate: f64) -> f64 {
+    if !(rate > 0.0) {
+        return rate;
+    }
+    let off = |r: &f64| (r / rate).ln().abs();
+    supported_rates(driver).into_iter().min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(rate)
+}
+/// The widest I/Q filter of the BB60 at a decimation.
+pub fn bb_max_bandwidth(decimation: i32) -> f64 {
+    // The bb_api manual, "I/Q Filtering and Bandwidth Limitations"
+    const TABLE: [f64; 14] = [27e6, 17.8e6, 8e6, 3.75e6, 2e6, 1e6, 500e3, 250e3, 140e3, 65e3, 30e3, 15e3, 8e3, 4e3];
+    TABLE[(decimation.max(1).ilog2() as usize).min(13)]
+}
+
 /// Opens and sets up a device; it does not stream yet.
 pub fn open(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
     log_info!(
@@ -271,6 +301,15 @@ pub fn open(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
         let bias_tee = if cfg.bias_tee { "on" } else { "off" };
         let (direct, ppm) = (cfg.direct_sampling, cfg.ppm);
         log_debug!("device", "rtlsdr options: bias-tee {bias_tee}, direct sampling {direct}, ppm {ppm}");
+    }
+    if cfg.driver == "bb" {
+        let reference = if cfg.ext_ref { "on" } else { "off" };
+        let (level, atten, amp) = (cfg.gain, cfg.bb_atten, cfg.bb_amp);
+        log_debug!(
+            "device",
+            "bb options: reference level {level:.1} dBm, attenuator {atten}, amplifier {amp}, external reference \
+             {reference}"
+        );
     }
     let warning = check_sample_rate(&cfg.driver, cfg.rate).inspect_err(|e| log_debug!("device", "rejected: {e}"))?;
     if let Some(w) = warning {
@@ -308,6 +347,8 @@ pub fn open_driver(cfg: &StreamConfig) -> Result<Arc<dyn Device>, String> {
         "zmq" => receive::NetworkDevice::open(cfg).map(|d| Arc::new(d) as _),
         #[cfg(feature = "rtlsdr")]
         "rtlsdr" => crate::rtlsdr::RtlSdr::open(cfg).map(|d| Arc::new(d) as _),
+        #[cfg(feature = "bb60")]
+        "bb" => crate::bb60::Bb60::open(cfg).map(|d| Arc::new(d) as _),
         d if ["rtlsdr", "uhd", "bb", "skiq"].contains(&d) => {
             Err(format!("this wvt was built without {d} support (see Live devices in docs/MANUAL.md)"))
         }

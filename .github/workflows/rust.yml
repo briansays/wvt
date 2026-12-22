@@ -62,7 +62,7 @@ jobs:
       - *alsa
       - run: cargo test --workspace --locked --no-fail-fast
       - name: The radios, with simulated libraries
-        run: cargo test -p wvt-live --features rtlsdr-sim --locked --test rtlsdr
+        run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim --locked --test rtlsdr --test bb60
 
   bridge:
     name: The C++ program with the Rust modules

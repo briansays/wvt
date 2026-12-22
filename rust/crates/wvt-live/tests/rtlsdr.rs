@@ -1,35 +1,13 @@
 //! The RTL-SDR backend with the simulated library (rust/sim): `cargo test -p wvt-live
 //! --features rtlsdr-sim`.
 mod util;
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
 use util::*;
 use wvt_io::format::SampleFormat;
 use wvt_live::device::{self, DeviceInfo, StreamConfig};
 use wvt_live::live::LiveEngine;
 
-/// The simulator reads the environment, so the tests run one after the other.
-struct Env {
-    _one: MutexGuard<'static, ()>,
-    log: tempfile::NamedTempFile,
-}
-fn env(set: &[(&str, &str)]) -> Env {
-    static ONE: Mutex<()> = Mutex::new(());
-    let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    for name in ["", "_FAIL", "_UNPLUG"] {
-        std::env::remove_var(format!("WVT_RTLSDR_SIM{name}"));
-    }
-    for (name, v) in set {
-        std::env::set_var(format!("WVT_RTLSDR_SIM{name}"), v);
-    }
-    let log = tempfile::NamedTempFile::new().unwrap();
-    std::env::set_var("WVT_RTLSDR_SIM_LOG", log.path());
-    Env { _one: one, log }
-}
-impl Env {
-    fn calls(&self) -> Vec<String> {
-        std::fs::read_to_string(self.log.path()).unwrap().lines().map(String::from).collect()
-    }
+fn env(set: &[(&str, &str)]) -> SimEnv {
+    SimEnv::new("WVT_RTLSDR_SIM", set)
 }
 
 fn config() -> StreamConfig {

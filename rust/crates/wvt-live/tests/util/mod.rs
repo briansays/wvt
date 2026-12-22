@@ -1,5 +1,5 @@
 #![allow(dead_code)] // each test file uses a part
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use wvt_common::sample_ring::SampleRing;
@@ -89,4 +89,45 @@ impl Sink for Nothing {
     fn data(&mut self, _: &[u8]) {}
     fn gap(&mut self, _: Option<i64>, _: &str) {}
     fn retune(&mut self, _: f64) {}
+}
+
+/// The variables of a simulated radio library, and its log. The tests that have one run one
+/// after the other.
+pub struct SimEnv {
+    log: tempfile::NamedTempFile,
+    _one: MutexGuard<'static, ()>,
+}
+impl SimEnv {
+    /// `set`: the names without the name of the simulator, and values.
+    pub fn new(sim: &str, set: &[(&str, &str)]) -> SimEnv {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = std::env::vars_os().map(|(n, _)| n).filter(|n| n.to_str().is_some_and(|n| n.starts_with(sim)));
+        old.for_each(|n| std::env::remove_var(n));
+        for (name, v) in set {
+            std::env::set_var(format!("{sim}{name}"), v);
+        }
+        let log = tempfile::NamedTempFile::new().unwrap();
+        std::env::set_var(format!("{sim}_LOG"), log.path());
+        SimEnv { log, _one: one }
+    }
+    /// The calls to the library.
+    pub fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.log.path()).unwrap().lines().map(String::from).collect()
+    }
+}
+/// I and Q of 16 bits, as numbers up to 1.
+pub fn ci16(b: &[u8]) -> Vec<[f32; 2]> {
+    let one = |b: &[u8]| f32::from(i16::from_ne_bytes([b[0], b[1]])) / 32768.0;
+    b.chunks_exact(4).map(|s| [one(s), one(&s[2..])]).collect()
+}
+/// The strongest frequency, as an offset from the center.
+pub fn peak_offset(x: &[[f32; 2]], rate: f64) -> f64 {
+    let n = x.len();
+    let mut b = x.to_vec();
+    wvt_dsp::fft::Fft::get(n).forward(&mut b);
+    let power = |s: &[f32; 2]| s[0] * s[0] + s[1] * s[1];
+    let best = (0..n).max_by(|a, c| power(&b[*a]).total_cmp(&power(&b[*c]))).unwrap();
+    let k = if best >= n / 2 { best as f64 - n as f64 } else { best as f64 };
+    k * rate / n as f64
 }

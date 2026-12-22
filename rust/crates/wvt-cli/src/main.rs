@@ -603,19 +603,38 @@ fn prepare_device(o: &mut Options, setup: &Setup) -> Result<Option<PublishConfig
         o.dev.format = f;
     }
     if o.have_device {
-        apply_profile(o, cfg);
+        let profile = apply_profile(o, cfg);
         let siggen = o.dev.driver == "siggen" && o.have_gen; // it listens where the generator plays
         o.dev.fc = o.file.fc.unwrap_or(if siggen { o.gen.fc } else { o.dev.fc });
         o.dev.rate = if siggen { o.gen.rate } else { o.file.rate.unwrap_or(o.dev.rate) };
+        let wide = ["uhd", "bb", "skiq"].contains(&o.dev.driver.as_str());
+        if wide && o.file.rate.is_none() && profile.is_none_or(|p| p.rate.is_none()) {
+            o.dev.rate = 10e6;
+        }
+        if o.dev.driver == "bb" {
+            // A reference level in place of a gain
+            if o.dev.agc {
+                return Err(usage("the BB60 has no automatic gain: use --ref-level DBM"));
+            }
+            if !o.given.contains(&"gain") && profile.is_none_or(|p| p.ref_level_dbm.is_none()) {
+                o.dev.gain = -20.0;
+            }
+            let rate = device::snap_sample_rate("bb", o.dev.rate);
+            if (rate - o.dev.rate).abs() > 1.0 {
+                let (asked, rate) = (fmt_si(o.dev.rate, "S/s", 6), fmt_si(rate, "S/s", 6));
+                log_warn!("main", "BB60 rate {asked}: using {rate} (40 MS/s divided by a power of 2)");
+            }
+            o.dev.rate = rate;
+        }
     }
     Ok(publish)
 }
 
-/// The profile of the configuration for the device; the options win over it.
-fn apply_profile(o: &mut Options, cfg: &Config) {
+/// Uses the profile of the configuration for the device, if there is one; the options win over it.
+fn apply_profile<'a>(o: &mut Options, cfg: &'a Config) -> Option<&'a config::SdrProfile> {
     let dev = &mut o.dev;
     if !cfg.sdrs.iter().any(|p| config::sdr_driver(p.kind.as_bytes()) == Some(&dev.driver)) {
-        return;
+        return None;
     }
     // A profile for a model or a serial number needs what the scan knows.
     let listed = device::enumerate(Some(&dev.driver));
@@ -625,7 +644,7 @@ fn apply_profile(o: &mut Options, cfg: &Config) {
         args: dev.args.clone(),
         ..Default::default()
     });
-    let Some(p) = cfg.profile_for(&info) else { return };
+    let p = cfg.profile_for(&info)?;
     let mut keep = o.given.clone();
     keep.extend(o.file.fc.map(|_| "fc"));
     keep.extend(o.file.rate.map(|_| "rate"));
@@ -638,6 +657,7 @@ fn apply_profile(o: &mut Options, cfg: &Config) {
         format!("{}:{}", dev.driver, dev.args)
     };
     log_info!("config", "using sdr.{} ({}) for {label}", p.index, p.kind);
+    Some(p)
 }
 
 fn run_files_and_streams(o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {

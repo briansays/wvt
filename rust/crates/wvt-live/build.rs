@@ -3,9 +3,11 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=WVT_RADIO_NO_LINK");
     // For the C++ program, which links the libraries of the radios.
-    #[cfg(feature = "rtlsdr")]
     if std::env::var_os("WVT_RADIO_NO_LINK").is_none() {
+        #[cfg(feature = "rtlsdr")]
         rtlsdr();
+        #[cfg(feature = "bb60")]
+        bb60();
     }
     println!("cargo:rerun-if-env-changed=WVT_ZMQ_NO_BUILD");
     #[cfg(feature = "zmq")]
@@ -25,21 +27,42 @@ fn main() {
     }
 }
 
+/// Builds rust/sim/<name>.cpp with the headers in a folder.
+#[cfg(any(feature = "rtlsdr-sim", feature = "bb60-sim"))]
+fn simulator(name: &str, headers: &str) {
+    for used in ["../../sim", headers] {
+        println!("cargo:rerun-if-changed={used}");
+    }
+    cc::Build::new()
+        .cpp(true)
+        .std("c++17")
+        .include(headers)
+        .file(format!("../../sim/{name}.cpp"))
+        .compile(&format!("wvt_{name}"));
+}
+
+/// Finds bb_api, or builds the simulated one.
+#[cfg(feature = "bb60")]
+fn bb60() {
+    println!("cargo:rerun-if-env-changed=BB_API_DIR");
+    #[cfg(feature = "bb60-sim")]
+    simulator("bb_api_log", "../../../tools/bb_sim");
+    if cfg!(feature = "bb60-sim") {
+        return;
+    }
+    let Some(dir) = std::env::var_os("BB_API_DIR") else {
+        panic!("the feature bb60 needs BB_API_DIR, the folder with the bb_api library of the Signal Hound SDK");
+    };
+    println!("cargo:rustc-link-search=native={}", dir.to_string_lossy());
+    println!("cargo:rustc-link-lib=bb_api");
+}
+
 /// Finds librtlsdr, or builds the simulated one.
 #[cfg(feature = "rtlsdr")]
 fn rtlsdr() {
     println!("cargo:rerun-if-env-changed=RTLSDR_DIR");
     #[cfg(feature = "rtlsdr-sim")]
-    {
-        let sim = "../../sim";
-        println!("cargo:rerun-if-changed={sim}");
-        cc::Build::new()
-            .cpp(true)
-            .std("c++17")
-            .include(sim)
-            .file(format!("{sim}/rtlsdr_sim.cpp"))
-            .compile("rtlsdr_sim");
-    }
+    simulator("rtlsdr_sim", "../../sim");
     if cfg!(feature = "rtlsdr-sim") {
         return;
     }

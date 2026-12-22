@@ -17,9 +17,9 @@ else()
   set(_rust_out "${_rust_target_dir}/release")
 endif()
 if(WIN32 AND NOT MSVC)
-  set(_rust_lib "${_rust_out}/libwvt_rust.a")
+  set(_rust_lib libwvt_rust.a)
 else()
-  set(_rust_lib "${_rust_out}/${CMAKE_STATIC_LIBRARY_PREFIX}wvt_rust${CMAKE_STATIC_LIBRARY_SUFFIX}")
+  set(_rust_lib "${CMAKE_STATIC_LIBRARY_PREFIX}wvt_rust${CMAKE_STATIC_LIBRARY_SUFFIX}")
 endif()
 
 # The radios. Rust has its own drivers for them, and the C++ side links their libraries.
@@ -46,27 +46,40 @@ endif()
 if(_rust_rtlsdr)
   list(APPEND _rust_features rtlsdr)
 endif()
-list(JOIN _rust_features "," _features)
-if(_features)
-  set(_features --features "${_features}")
+if(WVT_BB_OK)
+  list(APPEND _rust_features bb60)
+  list(APPEND _radio_libs ${WVT_BB_TARGET})
 endif()
+list(JOIN _rust_features "," _features)
 
-# cargo knows what is up to date, so it runs in each build.
-add_custom_target(wvt_rust_build
-  COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" WVT_RADIO_NO_LINK=1
-          "${CARGO_EXECUTABLE}" build --release --locked ${_rust_target} --package wvt-ffi ${_features} --manifest-path "${_rust_dir}/Cargo.toml"
-  BYPRODUCTS "${_rust_lib}"
-  COMMENT "Building the Rust modules" USES_TERMINAL VERBATIM)
-add_library(wvt_rust STATIC IMPORTED GLOBAL)
-set_target_properties(wvt_rust PROPERTIES IMPORTED_LOCATION "${_rust_lib}")
-add_dependencies(wvt_rust wvt_rust_build)
 # What the Rust standard library needs from the system.
 if(WIN32)
-  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs} kernel32 ntdll userenv ws2_32 dbghelp advapi32)
+  set(_rust_system kernel32 ntdll userenv ws2_32 dbghelp advapi32)
 elseif(NOT APPLE)
-  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs} Threads::Threads ${CMAKE_DL_LIBS} m)
-else()
-  set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs})
+  set(_rust_system Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+# The library with the finished modules: wvt_rust, and wvt_rust_radio with the radio drivers
+# too, for the programs that open radios. The others then need no radio library.
+# cargo knows what is up to date, so it runs in each build. It gives both the same name.
+function(wvt_rust_library name)
+  set(_lib "${_rust_target_dir}/${name}/${_rust_lib}")
+  add_custom_target(${name}_build
+    COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" WVT_RADIO_NO_LINK=1
+            "${CARGO_EXECUTABLE}" build --release --locked ${_rust_target} --package wvt-ffi ${ARGN}
+            --manifest-path "${_rust_dir}/Cargo.toml"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_rust_out}/${_rust_lib}" "${_lib}"
+    BYPRODUCTS "${_lib}"
+    COMMENT "Building the Rust modules (${name})" USES_TERMINAL VERBATIM)
+  add_library(${name} STATIC IMPORTED GLOBAL)
+  set_target_properties(${name} PROPERTIES IMPORTED_LOCATION "${_lib}")
+  add_dependencies(${name} ${name}_build)
+endfunction()
+wvt_rust_library(wvt_rust)
+set_property(TARGET wvt_rust PROPERTY INTERFACE_LINK_LIBRARIES ${_rust_system})
+if(_rust_features)
+  wvt_rust_library(wvt_rust_radio --features "${_features}")
+  add_dependencies(wvt_rust_radio_build wvt_rust_build)  # one after the other
+  set_property(TARGET wvt_rust_radio PROPERTY INTERFACE_LINK_LIBRARIES ${_radio_libs} ${_rust_system})
 endif()
 
 # The modules that Rust replaces: src/<name>.cpp becomes rust/cpp/<file>.cpp.
@@ -75,6 +88,9 @@ set(_rust_modules src/common/json.cpp src/io/bluefile.cpp src/io/iq_file.cpp src
 set(_rust_radios "")
 if(_rust_rtlsdr)
   list(APPEND _rust_radios src/device/sdr_rtlsdr.cpp)
+endif()
+if(WVT_BB_OK)
+  list(APPEND _rust_radios src/device/sdr_bb60.cpp)
 endif()
 list(APPEND _rust_modules ${_rust_radios})
 # Parts of zmq_format in C++ that nothing needs any more. zmq_check still tests the last two.
@@ -89,6 +105,7 @@ foreach(_t IN LISTS _targets)
   get_target_property(_sources ${_t} SOURCES)
   set(_original ${_sources})
   set(_changed FALSE)
+  set(_library wvt_rust)
   foreach(_m IN LISTS _rust_modules)
     if(_m IN_LIST _sources)
       get_filename_component(_name ${_m} NAME)
@@ -96,6 +113,7 @@ foreach(_t IN LISTS _targets)
       set(_changed TRUE)
       if(_m IN_LIST _rust_radios)
         list(APPEND _sources "${_rust_dir}/cpp/radio.cpp")
+        set(_library wvt_rust_radio)
       endif()
     endif()
   endforeach()
@@ -117,7 +135,7 @@ foreach(_t IN LISTS _targets)
     list(REMOVE_DUPLICATES _sources)
     set_property(TARGET ${_t} PROPERTY SOURCES ${_sources})
     target_include_directories(${_t} PRIVATE "${_rust_dir}/cpp")
-    target_link_libraries(${_t} PRIVATE wvt_rust)
+    target_link_libraries(${_t} PRIVATE ${_library})
     list(APPEND _rust_users ${_t})
   endif()
 endforeach()
@@ -228,21 +246,32 @@ foreach(_g message address tracker frames format target decode encode)
   add_test(NAME parity_net_${_g} COMMAND parity_net "${CMAKE_SOURCE_DIR}" ${_g})
 endforeach()
 
-# The radios on simulated libraries: the same calls, texts and samples.
-if(_rust_rtlsdr)
+# The radios on simulated libraries: the same calls, texts and samples. The simulators are in
+# the program itself, so they go before the libraries that wvt_rust_radio links.
+if(_rust_features)
   add_executable(parity_radio "${_rust_dir}/cpp/parity_radio.cpp" "${_rust_dir}/cpp/radio.cpp" "${_rust_dir}/cpp/wvt_rust.cpp"
-    src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp src/siggen/siggen_out.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp src/dsp/dsp.cpp
-    src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
+    ${_rust_radios} src/device/sdr_device.cpp src/device/sdr_sim.cpp src/device/sdr_siggen.cpp src/siggen/siggen.cpp
+    src/siggen/siggen_out.cpp src/io/recorder.cpp src/io/sigmf_annotate.cpp src/dsp/dsp.cpp src/io/iq_file.cpp
+    src/io/bluefile.cpp src/common/json.cpp src/common/ui_util.cpp src/common/log.cpp)
   target_include_directories(parity_radio PRIVATE src "${_rust_dir}/cpp")
-  target_link_libraries(parity_radio PRIVATE wvt_rust wvt_os imgui_implot Threads::Threads)
+  target_link_libraries(parity_radio PRIVATE wvt_rust_radio wvt_os imgui_implot Threads::Threads)
   target_compile_options(parity_radio PRIVATE ${WVT_WARNINGS})
-  target_sources(parity_radio PRIVATE src/device/sdr_rtlsdr.cpp)
-  target_compile_definitions(parity_radio PRIVATE WVT_HAVE_RTLSDR WVT_RTLSDR_HAS_BIAS_TEE WVT_PARITY_RTLSDR)
-  if(NOT WVT_RTLSDR_SIM)
-    # In the program itself, the simulator goes before the real library.
-    target_sources(parity_radio PRIVATE "${_rust_dir}/sim/rtlsdr_sim.cpp")
+  if(_rust_rtlsdr)
+    target_compile_definitions(parity_radio PRIVATE WVT_HAVE_RTLSDR WVT_RTLSDR_HAS_BIAS_TEE)
+    if(NOT WVT_RTLSDR_SIM)
+      target_sources(parity_radio PRIVATE "${_rust_dir}/sim/rtlsdr_sim.cpp")
+    endif()
+    add_test(NAME parity_radio_rtlsdr COMMAND parity_radio rtlsdr)
   endif()
-  add_test(NAME parity_radio_rtlsdr COMMAND parity_radio rtlsdr)
+  if(WVT_BB_OK)
+    target_compile_definitions(parity_radio PRIVATE WVT_HAVE_BB)
+    target_sources(parity_radio PRIVATE "${_rust_dir}/sim/bb_api_log.cpp")
+    target_include_directories(parity_radio BEFORE PRIVATE tools/bb_sim)
+    if(_bb_rpath)
+      set_property(TARGET parity_radio APPEND PROPERTY BUILD_RPATH "${_bb_rpath}")
+    endif()
+    add_test(NAME parity_radio_bb COMMAND parity_radio bb)
+  endif()
 endif()
 
 if(CMAKE_CROSSCOMPILING)
@@ -262,6 +291,9 @@ if(WVT_RTLSDR_SIM)
   list(APPEND _cli_features --features rtlsdr-sim)
 elseif(_rust_rtlsdr AND NOT WIN32)
   list(APPEND _cli_features --features rtlsdr)
+endif()
+if(WVT_BB_SIM)
+  list(APPEND _cli_features --features bb60-sim)
 endif()
 set(_cli_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" "WVT=$<TARGET_FILE:wvt>" "${CARGO_EXECUTABLE}")
 set(_cli_args --release --locked --package wvt-cli ${_cli_features} --manifest-path "${_rust_dir}/Cargo.toml")
