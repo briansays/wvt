@@ -1,0 +1,75 @@
+# The Rust port (rust/PORTING.md). Apart from build.yml, which stays the check
+# of the C++ program: this one runs only when the port or what it links changes.
+name: rust
+
+on:
+  push:
+    branches: [main, rust-port]
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/siggen/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["rust/**", "src/common/**", "src/io/**", "src/siggen/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  lint:
+    name: Format, clippy, minimum Rust version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: The rust-version of Cargo.toml still builds
+        run: |
+          v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$v" --profile minimal
+          cargo "+$v" check --workspace --all-targets --locked
+
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --workspace --locked
+
+  bridge:
+    name: The C++ program with the Rust modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install packages
+        timeout-minutes: 20
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends build-essential cmake libx11-dev libgl1-mesa-dev \
+            libgl1-mesa-dri xvfb xauth
+      - name: Build
+        working-directory: .
+        run: |
+          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RUST=ON -DWVT_WITH_CUDA=OFF -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON
+          cmake --build build -j "$(nproc)"
+      - name: Self-tests and the comparison with C++
+        working-directory: .
+        run: xvfb-run -a ctest --test-dir build --output-on-failure

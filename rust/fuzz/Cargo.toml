@@ -1,0 +1,48 @@
+[package]
+name = "wvt-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tempfile = "3"
+wvt-common = { path = "../crates/wvt-common" }
+wvt-io = { path = "../crates/wvt-io" }
+wvt-siggen = { path = "../crates/wvt-siggen" }
+
+[[bin]]
+name = "json"
+path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meta"
+path = "fuzz_targets/meta.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chain"
+path = "fuzz_targets/chain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_si"
+path = "fuzz_targets/parse_si.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
