@@ -101,7 +101,8 @@ int32_t wvt_skiq_read_parameters(uint8_t card, Params* out) {
     *out = Params{};
     out->part = p.card_param.part_type;
     out->xport = p.card_param.xport;
-    strncpy(out->serial, p.card_param.serial_string, std::min(sizeof out->serial, sizeof p.card_param.serial_string) - 1);
+    const char* serial = p.card_param.serial_string;  // it may fill its array
+    std::copy_n(serial, strnlen(serial, std::min(sizeof out->serial - 1, sizeof p.card_param.serial_string)), out->serial);
     for (int h = 0; h < skiq_rx_hdl_end; ++h) channel(p.rx_param[h], out->rx[h]);
     for (int h = 0; h < skiq_tx_hdl_end; ++h) {
         channel(p.tx_param[h], out->tx[h]);
