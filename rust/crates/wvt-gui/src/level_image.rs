@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui_wgpu::{self, wgpu, CallbackResources, CallbackTrait, ScreenDescriptor};
 use egui::{Color32, Rect};
@@ -18,16 +18,48 @@ struct Levels {
     id: u64,
     cols: u32,
     rows: u32,
+    /// Row 0 follows the last one.
+    ring: bool,
+    data: Mutex<Data>,
+}
+struct Data {
     levels: Vec<f16>,
+    /// The rows (first and number) that the graphics card does not have yet.
+    new: Vec<(usize, usize)>,
+}
+impl Levels {
+    fn data(&self) -> MutexGuard<'_, Data> {
+        self.data.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 impl LevelImage {
     /// `None` when there are no pixels.
     pub fn new(cols: usize, rows: usize, db: &[f32]) -> Option<LevelImage> {
-        static IDS: AtomicU64 = AtomicU64::new(1);
         assert_eq!(db.len(), cols * rows);
         let levels = db.iter().map(|v| f16::from_f32(*v)).collect();
+        (!db.is_empty()).then(|| Self::with(cols, rows, false, levels))
+    }
+    /// Rows to write one after the other, from the first again after the last. Only new rows go
+    /// to the graphics card, and a part of the image can go over the end of the ring.
+    pub fn ring(cols: usize, rows: usize) -> LevelImage {
+        Self::with(cols.max(1), rows.max(1), true, vec![f16::from_f32(-200.0); cols.max(1) * rows.max(1)])
+    }
+    fn with(cols: usize, rows: usize, ring: bool, levels: Vec<f16>) -> LevelImage {
+        static IDS: AtomicU64 = AtomicU64::new(1);
         let id = IDS.fetch_add(1, Relaxed);
-        (!db.is_empty()).then(|| LevelImage(Arc::new(Levels { id, cols: cols as u32, rows: rows as u32, levels })))
+        let data = Mutex::new(Data { levels, new: Vec::new() });
+        LevelImage(Arc::new(Levels { id, cols: cols as u32, rows: rows as u32, ring, data }))
+    }
+    /// Whole rows, which end before the end of the ring.
+    pub fn write(&self, first: usize, db: &[f32]) {
+        let (cols, mut data) = (self.0.cols as usize, self.0.data());
+        let to = &mut data.levels[first * cols..][..db.len()];
+        to.iter_mut().zip(db).for_each(|(to, v)| *to = f16::from_f32(*v));
+        data.new.push((first, db.len() / cols));
+        // An image that no plot shows does not collect them for ever: then it is new as a whole.
+        if data.new.len() > 256 {
+            data.new = vec![(0, self.0.rows as usize)];
+        }
     }
     /// The part `uv` (0 to 1, row 0 at 0) over `rect`.
     pub fn shape(&self, rect: Rect, uv: Rect, db: (f32, f32), colors: &Colormap) -> egui::Shape {
@@ -70,10 +102,12 @@ struct Pipeline {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    ring_sampler: wgpu::Sampler,
     linear_target: bool,
     images: HashMap<u64, Uploaded>,
 }
 struct Uploaded {
+    texture: wgpu::Texture,
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     used: bool,
@@ -137,14 +171,19 @@ pub fn install(state: &mut egui_wgpu::Renderer, device: &wgpu::Device, target: w
         cache: None,
     });
     // As in the C++ window: smooth when a pixel covers more levels, sharp when it covers less.
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("levels"),
-        mag_filter: wgpu::FilterMode::Nearest,
-        min_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
+    let sampler = |rows| {
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("levels"),
+            address_mode_v: rows,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        })
+    };
+    let (sampler, ring_sampler) = (sampler(wgpu::AddressMode::ClampToEdge), sampler(wgpu::AddressMode::Repeat));
     let linear_target = target.is_srgb();
-    state.callback_resources.insert(Pipeline { pipeline, layout, sampler, linear_target, images: HashMap::new() });
+    let images = HashMap::new();
+    state.callback_resources.insert(Pipeline { pipeline, layout, sampler, ring_sampler, linear_target, images });
 }
 
 impl Pipeline {
@@ -160,9 +199,8 @@ impl Pipeline {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let bytes: Vec<u8> = l.levels.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.cols * 2), rows_per_image: None };
-        queue.write_texture(texture.as_image_copy(), &bytes, rows, size);
+        l.data().new = vec![(0, l.rows as usize)];
+        write_rows(queue, &texture, l);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("levels"),
             size: UNIFORM_FLOATS as u64 * 4,
@@ -170,16 +208,32 @@ impl Pipeline {
             mapped_at_creation: false,
         });
         let view = texture.create_view(&Default::default());
+        let sampler = if l.ring { &self.ring_sampler } else { &self.sampler };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("levels"),
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         });
-        Uploaded { uniform, group, used: true }
+        Uploaded { texture, uniform, group, used: true }
+    }
+}
+/// The new rows.
+fn write_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, l: &Levels) {
+    let mut data = l.data();
+    for (first, n) in std::mem::take(&mut data.new) {
+        let cols = l.cols as usize;
+        let bytes: Vec<u8> = data.levels[first * cols..][..n * cols].iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let to = wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d { x: 0, y: first as u32, z: 0 },
+            ..texture.as_image_copy()
+        };
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.cols * 2), rows_per_image: None };
+        let size = wgpu::Extent3d { width: l.cols, height: n as u32, depth_or_array_layers: 1 };
+        queue.write_texture(to, &bytes, layout, size);
     }
 }
 
@@ -201,6 +255,7 @@ impl CallbackTrait for Paint {
         let linear = if p.linear_target { 1.0 } else { 0.0 };
         let Some(image) = p.images.get_mut(&l.id) else { return Vec::new() };
         image.used = true;
+        write_rows(queue, &image.texture, l);
         let head = [self.uv.min.x, self.uv.min.y, self.uv.max.x, self.uv.max.y, self.db.0, self.db.1, linear, 0.0];
         let part = |v: u8| f32::from(v) / 255.0;
         let colors = self.colors.iter().flat_map(|c| [part(c.r()), part(c.g()), part(c.b()), 1.0]);

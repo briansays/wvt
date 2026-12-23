@@ -9,7 +9,7 @@ use wvt_io::format::SampleFormat;
 use wvt_io::marker::MeasPlot;
 use wvt_io::snapshot::SnapPlot;
 
-use super::App;
+use super::{App, LiveDefaults};
 use crate::axis::View;
 use crate::viewer::{Defaults, Overrides, Viewer};
 
@@ -40,7 +40,7 @@ impl Bench {
         std::fs::write(&file, samples.flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).unwrap();
         let ctx = Context::default();
         super::style(&ctx);
-        let mut app = App::new(Viewer::new(Defaults::default(), Arc::new(|| ())), false);
+        let mut app = App::new(Viewer::new(Defaults::default(), Arc::new(|| ())), &LiveDefaults::default(), false);
         let o = Overrides {
             format: Some((SampleFormat::ALL[0], false)),
             rate: Some(FS),
@@ -110,6 +110,17 @@ impl Bench {
     }
     fn click(&mut self, text: &str) {
         self.click_with(self.text(text), PointerButton::Primary, Modifiers::NONE);
+    }
+    /// Chooses in the list at the right of the menu bar.
+    fn source(&mut self, name: &str) {
+        self.click_with(self.text("Source") + vec2(50.0, 0.0), PointerButton::Primary, Modifiers::NONE);
+        self.click(name);
+    }
+    /// A new value in a field, which shows `now`.
+    fn type_into(&mut self, now: &str, value: &str) {
+        self.click(now);
+        self.frame(vec![Event::Text(value.into())]); // in place of the old text, which is selected
+        self.press(Key::Enter);
     }
     /// Opens a menu of the menu bar, which is above everything else.
     fn menu(&mut self, name: &str) {
@@ -651,4 +662,139 @@ fn sizes() {
     b.app.viewer.file = None;
     b.frame(vec![]);
     assert!(b.shows("No recording open"));
+}
+
+/// A live stream from the simulator: the source, the plots, the controls and the way back.
+#[test]
+fn live() {
+    let mut b = Bench::new();
+    b.app.live.cfg.rate = 1e6;
+    let file_view = (b.app.viewer.freq, b.app.viewer.fs, b.app.viewer.db);
+    b.source("Device");
+    assert!(b.app.live.on && !b.app.live.running());
+    let start = Instant::now();
+    while b.app.live.scanning() {
+        b.frame(vec![]);
+        assert!(start.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let sim = b.app.live.devices.iter().find(|d| d.driver == "sim").unwrap().clone();
+    b.app.live.select(&sim);
+    b.frame(vec![]);
+    assert!(b.shows("not streaming") && !b.shows("Segment"));
+    b.click("Start");
+    let rows = |b: &mut Bench, more: usize| {
+        let (start, from) = (Instant::now(), b.app.live.rows_received);
+        while b.app.live.rows_received < from + more {
+            b.frame(vec![]);
+            assert!(start.elapsed() < Duration::from_secs(30), "{}", b.app.live.error);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    rows(&mut b, 20);
+    assert!(b.shows("Streaming from wvt simulator") && b.shows("wvt simulator | "));
+    let v = &b.app.viewer;
+    assert_eq!((v.fs, v.fc, v.freq), (1e6, 100e6, View::new(99.5e6, 100.5e6)));
+    let h = b.app.live.history.as_ref().unwrap();
+    assert!(h.cols == 2048 && h.filled >= 20);
+    // The tone of the simulator
+    let peak = (0..h.cols).max_by(|a, c| h.avg_db[*a].total_cmp(&h.avg_db[*c])).unwrap();
+    let tone = h.freqs[peak];
+    assert!(v.db.0 < -70.0 && v.db.1 > v.db.0 + 20.0, "{:?}", v.db);
+
+    // The crosshair, the level under it, and the channel
+    let plot = b.app.snapshots.insides[SnapPlot::Waterfall as usize];
+    let at = pos2(plot.left() + ((tone - 99.5e6) / 1e6) as f32 * plot.width(), plot.top() + 3.0);
+    b.point(at);
+    b.frame(vec![]);
+    assert!(b.shows(" ago  ") && b.shows(" dB"), "{:?}", b.texts.last());
+    b.click_with(at, PointerButton::Primary, Modifiers::COMMAND);
+    assert!(b.app.viewer.demod.chan_on && (b.app.viewer.demod.chan.offset - (tone - 100e6)).abs() < 2e3);
+
+    // Settings while it streams: other columns empty the history, a density comes.
+    let gen = h_gen(&b);
+    b.app.live.params.nfft = 512;
+    b.app.live.params.density = true;
+    b.frame(vec![]);
+    rows(&mut b, 5);
+    assert!(h_gen(&b) > gen && b.app.live.history.as_ref().unwrap().cols == 512);
+    assert!(b.app.live.density.as_ref().is_some_and(|d| d.cols == 512));
+
+    // Another frequency, then another rate, which opens the device again
+    b.type_into("100 MHz", "101M");
+    rows(&mut b, 2);
+    assert_eq!((b.app.viewer.fc, b.app.live.cfg.fc), (101e6, 101e6));
+    b.type_into("1 MSps", "2M");
+    rows(&mut b, 2);
+    assert_eq!((b.app.viewer.fs, b.app.viewer.freq), (2e6, View::new(100e6, 102e6)));
+    b.type_into("2 MSps", "30M");
+    assert_eq!(b.app.viewer.status, "simulator sample rate is limited to 20 MS/s");
+    assert_eq!(b.app.live.cfg.rate, 2e6);
+    b.press(Key::A);
+    b.press(Key::ArrowRight);
+
+    b.click("Stop");
+    b.frame(vec![]);
+    assert!(!b.app.live.running() && b.shows("not streaming"));
+    b.source("File");
+    assert!(!b.app.live.on && b.app.viewer.status.starts_with("Back to "));
+    let v = &b.app.viewer;
+    assert_eq!((v.freq, v.fs, v.db), file_view);
+    b.settle();
+}
+fn h_gen(b: &Bench) -> u64 {
+    b.app.live.history.as_ref().unwrap().gen
+}
+
+/// The choice of a device: what the driver can do, and the profile of the configuration.
+#[test]
+fn device_choice() {
+    use wvt_live::device::{DeviceInfo, StreamConfig};
+    #[derive(Debug)]
+    struct Book;
+    impl super::DeviceBook for Book {
+        fn scan(&self) -> Vec<DeviceInfo> {
+            let d = |driver: &str, args: &str| DeviceInfo {
+                driver: driver.into(),
+                args: args.into(),
+                ..Default::default()
+            };
+            vec![d("rtlsdr", "0"), d("bb", "7"), d("zmq", "10.0.0.1:5600"), d("sim", "")]
+        }
+        fn choice(&self, all: &[DeviceInfo], _: bool) -> Option<usize> {
+            all.iter().position(|d| d.driver == "bb")
+        }
+        fn apply(&self, d: &DeviceInfo, c: &mut StreamConfig) -> bool {
+            if d.driver == "bb" {
+                (c.fc, c.rate, c.gain) = (433e6, 9e6, 99.0);
+            }
+            d.driver == "bb"
+        }
+    }
+    let v = Viewer::new(Defaults::default(), Arc::new(|| ()));
+    let mut l = super::Live::new(&LiveDefaults { book: Arc::new(Book), ..Default::default() }, &v);
+    let mut v = v;
+    l.enter(&mut v);
+    let start = Instant::now();
+    while l.scanning() {
+        l.poll(&mut v);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+    // The configuration's default with its profile, inside what a BB60 does
+    assert_eq!((l.cfg.driver.as_str(), l.cfg.args.as_str(), l.cfg.fc), ("bb", "7", 433e6));
+    assert_eq!((l.cfg.rate, l.cfg.gain), (10e6, 20.0));
+    let devices = l.devices.clone();
+    l.defaults.book = LiveDefaults::default().book;
+    l.select(&devices[0]);
+    assert_eq!((l.cfg.rate, l.cfg.gain), (2.4e6, 30.0), "not the rate and the level of the BB60");
+    l.select(&devices[2]);
+    assert_eq!(l.cfg.args, "10.0.0.1:5600");
+    // A chosen device stays when it is not in the next scan.
+    l.defaults.book = Arc::new(Book);
+    l.devices.clear();
+    l.scan(&v);
+    while l.scanning() {
+        l.poll(&mut v);
+    }
+    assert_eq!(l.cfg.driver, "zmq");
 }

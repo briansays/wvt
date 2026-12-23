@@ -9,13 +9,14 @@ use bstr::BString;
 use wvt_common::num::fmt_si;
 use wvt_common::sample_ring::SampleRing;
 use wvt_common::{log_debug, log_info, log_warn};
+use wvt_dsp::density::{DensityGrid, DensityImage};
 use wvt_dsp::fft::Fft;
 use wvt_dsp::filter::{make_window, WindowType};
 use wvt_io::format::{decode, FormatParams, SampleFormat};
 use wvt_io::recorder::{self, RecordConfig, RecordSource, Recorder};
 use wvt_net::wire::Info;
 
-use crate::device::{self, Device, Sink, StreamConfig};
+use crate::device::{self, Caps, Device, GainRange, Sink, StreamConfig};
 use crate::publish::{self, PublishConfig, PublishSource, Publisher};
 
 /// If nobody takes the rows, only the newest stay.
@@ -33,10 +34,25 @@ pub struct LiveParams {
     /// More bins than this are max-pooled.
     pub max_cols: usize,
     pub rows_per_sec: f64,
+    /// Collect the persistence spectrum from each FFT.
+    pub density: bool,
+    /// Old FFTs fade with this time constant (s); 0 = they stay.
+    pub density_decay: f64,
+    /// The height of a cell (dB).
+    pub density_step: f64,
 }
 impl Default for LiveParams {
     fn default() -> Self {
-        LiveParams { nfft: 2048, window: WindowType::BlackmanHarris, avg: None, max_cols: 2048, rows_per_sec: 30.0 }
+        LiveParams {
+            nfft: 2048,
+            window: WindowType::BlackmanHarris,
+            avg: None,
+            max_cols: 2048,
+            rows_per_sec: 30.0,
+            density: false,
+            density_decay: 2.0,
+            density_step: 0.5,
+        }
     }
 }
 
@@ -83,8 +99,11 @@ pub struct Stats {
 }
 
 struct Rows {
+    params: LiveParams,
     gen: u64,
     pending: LiveRows,
+    /// Until somebody takes it.
+    density: Option<DensityImage>,
     analyzed: f64,
     row_period: f64,
 }
@@ -96,14 +115,18 @@ struct Marks {
     publish: Option<publish::RetuneMark>,
 }
 
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
 struct Shared {
-    params: LiveParams,
+    /// After each row.
+    wake: Option<Wake>,
     dev: Arc<dyn Device>,
     ring: Arc<SampleRing>,
     quit: AtomicBool,
     /// Rows use only samples from here on (after a retune).
     fresh_from: Arc<AtomicI64>,
     rows: Mutex<Rows>,
+    density_reset: AtomicBool,
 }
 
 /// An open stream.
@@ -116,6 +139,7 @@ struct Running {
 #[derive(Default)]
 pub struct LiveEngine {
     params: LiveParams,
+    wake: Option<Wake>,
     cfg: StreamConfig,
     running: Option<Running>,
     recorder: Recorder,
@@ -158,9 +182,11 @@ fn mark_retune(ring: &SampleRing, fresh_from: &AtomicI64, marks: &Mutex<Marks>, 
 }
 
 impl LiveEngine {
-    pub fn new(params: LiveParams) -> LiveEngine {
+    /// `wake` runs after each new row, on the thread that makes them.
+    pub fn new(params: LiveParams, wake: impl Fn() + Send + Sync + 'static) -> LiveEngine {
         let mut e = LiveEngine::default();
         e.params = params;
+        e.wake = Some(Arc::new(wake));
         e
     }
 
@@ -185,14 +211,22 @@ impl LiveEngine {
             fmt_si((bytes / bps) as f64 / dev.sample_rate(), "s", 3)
         );
         self.gen += 1;
-        let rows = Rows { gen: self.gen, pending: LiveRows::default(), analyzed: 1.0, row_period: 0.0 };
-        let shared = Arc::new(Shared {
+        let rows = Rows {
             params: self.params,
+            gen: self.gen,
+            pending: LiveRows::default(),
+            density: None,
+            analyzed: 1.0,
+            row_period: 0.0,
+        };
+        let shared = Arc::new(Shared {
+            wake: self.wake.clone(),
             dev,
             ring,
             quit: AtomicBool::new(false),
             fresh_from,
             rows: Mutex::new(rows),
+            density_reset: AtomicBool::new(false),
         });
         let worker = shared.clone();
         let thread = std::thread::spawn(move || worker.spectrum_loop());
@@ -235,6 +269,17 @@ impl LiveEngine {
     pub fn ring(&self) -> Option<Arc<SampleRing>> {
         self.running.as_ref().map(|r| r.shared.ring.clone())
     }
+    /// The stream position from which the samples have the current frequency.
+    pub fn fresh_from(&self) -> i64 {
+        self.running.as_ref().map_or(0, |r| r.shared.fresh_from.load(Acquire))
+    }
+    /// Of the open device.
+    pub fn caps(&self) -> Option<Caps> {
+        self.running.as_ref().map(|r| r.shared.dev.caps())
+    }
+    pub fn gain_range(&self) -> Option<GainRange> {
+        self.running.as_ref().map(|r| r.shared.dev.gain_range())
+    }
     /// The number of gains that `set_gain` set.
     pub fn gain_changes(&self) -> u64 {
         self.gain_changes
@@ -268,6 +313,41 @@ impl LiveEngine {
         Ok(())
     }
 
+    /// Also while it streams.
+    pub fn set_params(&mut self, p: LiveParams) {
+        if p == self.params {
+            return;
+        }
+        let columns = (p.nfft, p.max_cols) != (self.params.nfft, self.params.max_cols);
+        self.params = p;
+        let avg = p.avg.map_or("auto".into(), |a| a.to_string());
+        log_debug!(
+            "live",
+            "spectrum: FFT {}, avg {avg}, {:.0} rows/s, window {}, {} columns",
+            p.nfft,
+            p.rows_per_sec,
+            p.window.name(),
+            p.max_cols
+        );
+        if let Some(r) = &self.running {
+            let mut rows = lock(&r.shared.rows);
+            rows.params = p;
+            rows.gen += u64::from(columns);
+        }
+    }
+
+    /// The persistence spectrum, when it changed since the last call. It counts each FFT of
+    /// the new samples, whatever the rows average.
+    pub fn take_density(&self) -> Option<DensityImage> {
+        let mut rows = lock(&self.running.as_ref()?.shared.rows);
+        let gen = rows.gen;
+        rows.density.take().filter(|d| d.gen == gen)
+    }
+    pub fn reset_density(&self) {
+        if let Some(r) = &self.running {
+            r.shared.density_reset.store(true, Release);
+        }
+    }
     pub fn take_rows(&self) -> LiveRows {
         let Some(r) = &self.running else { return LiveRows::default() };
         let mut rows = lock(&r.shared.rows);
@@ -355,19 +435,13 @@ impl Drop for LiveEngine {
 
 impl Shared {
     fn spectrum_loop(&self) {
-        let (p, dev, ring) = (&self.params, &self.dev, &self.ring);
-        let n = if p.nfft.is_power_of_two() { p.nfft } else { 2048 };
-        let len = n as i64;
-        let cols = n.min(p.max_cols.max(16));
+        let (dev, ring) = (&self.dev, &self.ring);
         let bps = ring.bytes_per_sample();
         let fp = FormatParams { fmt: dev.format(), ..Default::default() };
-        let win = make_window(p.window, n);
-        let sum: f64 = win.iter().map(|v| f64::from(*v)).sum();
-        let fft = Fft::get(n);
-        let period = Duration::from_secs_f64(1.0 / p.rows_per_sec.clamp(1.0, 200.0));
-        let max_frames = ((MAX_ANALYZE_RATE / p.rows_per_sec / n as f64) as i64).max(1);
+        let mut window: Option<Window> = None;
+        let mut density: Option<Density> = None;
 
-        let (mut raw, mut seg, mut pw) = (Vec::new(), vec![[0f32; 2]; n], vec![0f32; n]);
+        let (mut raw, mut seg, mut one, mut pw) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut last_end = ring.written();
         let (mut last_row, mut next) = (Instant::now(), Instant::now());
         let mut problems =
@@ -379,43 +453,76 @@ impl Shared {
                 continue;
             }
             problems.log(ring, &**dev);
-            next = (next + period).max(Instant::now());
-            let gen = lock(&self.rows).gen;
+            let (p, gen) = {
+                let rows = lock(&self.rows);
+                (rows.params, rows.gen)
+            };
+            next = (next + Duration::from_secs_f64(1.0 / p.rows_per_sec.clamp(1.0, 200.0))).max(Instant::now());
+            let n = if p.nfft.is_power_of_two() { p.nfft } else { 2048 };
+            let (len, cols) = (n as i64, n.min(p.max_cols.max(16)));
 
             let w = ring.written();
             let new = w - last_end;
             if new < len {
                 continue;
             }
+            let max_frames = ((MAX_ANALYZE_RATE / p.rows_per_sec / n as f64) as i64).max(1);
             let fresh = self.fresh_from.load(Acquire);
+            let since_retune = (w - fresh) / len;
             let frames = p.avg.map_or((new / len).clamp(1, max_frames), |a| a.clamp(1, 64) as i64);
-            let frames = frames.min((w - fresh) / len); // nothing from before a retune
+            let frames = frames.min(since_retune); // nothing from before a retune
             if frames < 1 {
                 continue;
             }
-            let need = len * frames;
-            raw.resize(need as usize * bps, 0);
-            if !ring.read(w - need, &mut raw) {
+            // The density counts all the new FFTs, also when the row averages only a few.
+            let counted = if p.density { (new / len).min(since_retune).clamp(0, max_frames) } else { 0 };
+            let total = frames.max(counted);
+            raw.resize((len * total) as usize * bps, 0);
+            if !ring.read(w - len * total, &mut raw) {
                 continue;
             }
-            pw.fill(0.0);
-            for block in raw.chunks_exact(n * bps) {
+
+            if window.as_ref().is_none_or(|w| (w.kind, w.shape.len()) != (p.window, n)) {
+                window = Some(Window::new(p.window, n));
+            }
+            let Some(win) = &window else { continue };
+            if self.density_reset.swap(false, AcqRel) {
+                density = None;
+            }
+            let made_for = (gen, fresh, p.window, cols, p.density_step);
+            if counted > 0 && density.as_ref().is_none_or(|d| d.made_for != made_for) {
+                density = Some(Density { made_for, grid: DensityGrid::new(cols, p.density_step) });
+            }
+            if let Some(d) = density.as_mut().filter(|_| counted > 0 && p.density_decay > 0.0) {
+                d.grid.decay((-(new as f64) / dev.sample_rate().max(1.0) / p.density_decay).exp());
+            }
+            seg.resize(n, [0f32; 2]);
+            pw.clear();
+            pw.resize(n, 0f32);
+            for (k, block) in (0..total).zip(raw.chunks_exact(n * bps)) {
                 decode(&fp, block, &mut seg);
-                for (s, w) in seg.iter_mut().zip(&win) {
+                for (s, w) in seg.iter_mut().zip(&win.shape) {
                     *s = [s[0] * w, s[1] * w];
                 }
-                fft.forward(&mut seg);
+                win.fft.forward(&mut seg);
                 // The negative frequencies are the second half.
-                let shifted = seg[n / 2..].iter().chain(&seg[..n / 2]);
-                for (p, s) in pw.iter_mut().zip(shifted) {
-                    *p += s[0] * s[0] + s[1] * s[1];
+                one.clear();
+                one.extend(seg[n / 2..].iter().chain(&seg[..n / 2]).map(|s| s[0] * s[0] + s[1] * s[1]));
+                if k >= total - frames {
+                    pw.iter_mut().zip(&one).for_each(|(p, v)| *p += v);
+                }
+                if let Some(d) = density.as_mut().filter(|_| k >= total - counted) {
+                    d.grid.add(&one, win.norm);
                 }
             }
-            let norm = (1.0 / (sum * sum)) as f32 / frames as f32;
+            let need = len * frames;
+            let norm = win.norm / frames as f32;
 
             let (rate, fc) = (dev.sample_rate(), dev.center_freq());
             let bin = rate / n as f64;
             let half = (n / 2) as f64;
+            let (f0, f1) = (fc + (-half - 0.5) * bin, fc + (half - 0.5) * bin);
+            let image = density.as_ref().filter(|_| counted > 0).map(|d| DensityImage { gen, ..d.grid.image(f0, f1) });
             let now = Instant::now();
             let mut rows = lock(&self.rows);
             let part = need.min(new) as f64 / new as f64;
@@ -428,7 +535,7 @@ impl Shared {
                 if o.gen != gen || o.cols != cols {
                     *o = LiveRows { gen, cols, ..Default::default() };
                 }
-                (o.f0, o.f1) = (fc + (-half - 0.5) * bin, fc + (half - 0.5) * bin);
+                (o.f0, o.f1) = (f0, f1);
                 if o.spans.len() >= MAX_PENDING_ROWS {
                     o.lin.drain(..cols);
                     o.spans.remove(0);
@@ -436,12 +543,40 @@ impl Shared {
                 o.lin.extend(pw.chunks_exact(n / cols).map(|c| c.iter().fold(0f32, |m, v| m.max(*v)) * norm));
                 let s0 = last_end.max((w - need).min(fresh));
                 o.spans.push(Span { s0, s1: w, ffts: frames });
+                if image.is_some() {
+                    rows.density = image;
+                }
             }
             drop(rows);
             last_end = w;
             last_row = now;
+            if let Some(wake) = &self.wake {
+                wake();
+            }
         }
     }
+}
+
+/// What the FFTs of one size need.
+struct Window {
+    kind: WindowType,
+    shape: Vec<f32>,
+    fft: Arc<Fft>,
+    /// A sine at full scale is 1 (of one FFT).
+    norm: f32,
+}
+impl Window {
+    fn new(kind: WindowType, n: usize) -> Window {
+        let shape = make_window(kind, n);
+        let sum: f64 = shape.iter().map(|v| f64::from(*v)).sum();
+        Window { kind, shape, fft: Fft::get(n), norm: (1.0 / (sum * sum)) as f32 }
+    }
+}
+/// The persistence spectrum starts again when one of these changes: the generation, the
+/// last retune, the window, the columns and the step.
+struct Density {
+    made_for: (u64, i64, WindowType, usize, f64),
+    grid: DensityGrid,
 }
 
 /// Logs new device gaps, at most every 5 s (the device thread must not log), and why the

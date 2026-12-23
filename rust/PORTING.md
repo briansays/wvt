@@ -15,7 +15,7 @@ port, until the last module is done.
 | `crates/wvt-audio` | `src/audio`: demodulation to audio, the sound card, playback of files and live streams, export to WAV |
 | `crates/wvt-net` | `src/net` (without the ZMQ sockets): the message of the stream, TCP, format files, Protobuf |
 | `crates/wvt-live` | `src/device` and `net/zmq_pub`: devices, the radios (RTL-SDR and BB60 so far), the simulator, ZMQ, publisher and receiver, the live engine, recording on a signal |
-| `crates/wvt-gui` | `src/app/app*`: the window, so far the viewer of recordings |
+| `crates/wvt-gui` | `src/app/app*`: the window, so far the viewer of recordings and the live streams |
 | `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window, and the start of the window |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
 | `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
@@ -40,8 +40,9 @@ Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
 hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
-region and the audio of a recording are done; the live window, the analysis, the generator and the suppression
-follow.
+region and the audio of a recording are done, and of the live window the device, the spectrum, the
+waterfall and the density. Its recording, publishing, signal detection and audio, then the generator,
+the analysis and the suppression follow.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -73,7 +74,7 @@ A change to one of these C++ files after the commit in the table must be made in
 | `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | yes: `wvt` then needs no libprotobuf |
 | `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
 | `device/sdr_device`, `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
-| `device/live`, `device/live_signals` (without the GPU, the rows on the screen and the density) | `wvt_live::{live, signals}` | ea96b97 | no |
+| `device/live`, `device/live_signals` (without the GPU) | `wvt_live::{live, signals}` | ea96b97 | no |
 | `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; not tested with a real device yet |
 | `device/sdr_bb60` | `wvt_live::bb60` | 958bab2 | yes, with the Signal Hound SDK or `WVT_BB_SIM`; not tested with a real device yet |
 | `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; not tested with a real card yet |
@@ -94,10 +95,12 @@ crates stay at the `rust-version` of `Cargo.toml`.
 | C++ | Rust | Ported from |
 |---|---|---|
 | `app/app`, `app/app_menu`, `app/app_audio`, `app/app_export`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
+| `app/app_live` (the device, the plots) | `wvt_gui::ui::{live, device}`, `history` | 7f45085 |
 | ImPlot | `wvt_gui::plot`, `axis` | |
 | `app/platform_headless`, `app/sw_renderer` | `wvt_gui::offscreen` | |
 
-Not in the window yet, so there is no button for it: the live mode, the Analysis and the Suppression windows, and the generator. A session that wvt-rs
+Not in the window yet, so there is no button for it: recording, publishing, signal detection and audio
+of a live stream, the Analysis and the Suppression windows, and the generator. A session that wvt-rs
 opens keeps the settings of the last two when it is saved.
 
 - `ui/tests.rs` moves a made-up mouse over the whole window and finds the controls by their
@@ -215,8 +218,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Binary numbers in a format file** (`match.type = u8 @ 4 == 0b1`) are an error on every
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
-- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the live and the
-  other windows, and `--gpu on`. `--help` has no part about the mouse and the keys.
+- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: in the window
+  `--record`, `--publish`, `--live-detect` and the audio of a device, the other windows, and `--gpu on`. `--help` has no part about the mouse and the keys.
 - **The size of the window** is in points of the display when `ui.scale` is 1, so `--geometry`
   gives the same size on a Retina display and on another one. In C++ it is in pixels.
 - **`--headless --screenshot`** needs a graphics driver; on Linux, that of Mesa in software is
@@ -226,6 +229,9 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Exact zeros in a recording**, as between the pulses of the generator, have no phase: after the
   channel filter, the FM and PM there are of rounding errors and differ. With any noise they agree.
 - **The traces** always show the lowest and the highest value of each column of pixels.
+- **From a device back to the file**, the window shows the same part of the file, with the same colors
+  and markers, as before. C++ shows the whole file again.
+- **The live waterfall** loads only its new rows to the graphics driver.
 - **Zoom at the end of the file**: a drag past the end stops, and keeps the length of the view.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
   the C++ backend.
@@ -247,4 +253,4 @@ the window hands the waveform to the device.
 - Windows: the version number in `os::system_description`.
 - `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
-- `device/live`: the rows on the screen, the density and the GPU (the UI phase).
+- `device/live`: the GPU (the UI phase).

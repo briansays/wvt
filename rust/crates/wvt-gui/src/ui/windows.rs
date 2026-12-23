@@ -228,10 +228,13 @@ impl SaveSession {
 
 impl App {
     pub(super) fn windows(&mut self, ctx: &Context) {
-        self.snapshots.window(ctx, self.viewer.path(), self.dialogs);
+        let path = self.shown_path();
+        self.snapshots.window(ctx, path.as_ref(), self.dialogs);
         self.session_window(ctx);
-        self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
-        self.audio.window(ctx, &mut self.viewer, self.dialogs);
+        if !self.live.on {
+            self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
+            self.audio.window(ctx, &mut self.viewer, self.dialogs);
+        }
         help(ctx, &mut self.help_open);
         self.about_window(ctx);
     }

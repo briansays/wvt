@@ -1,8 +1,9 @@
-//! The window of wvt: so far the viewer of recordings. `run` opens it, or draws it in memory for
+//! The window of wvt: the viewer of recordings, and live streams. `run` opens it, or draws it in memory for
 //! `--headless`.
 mod axis;
 mod colormap;
 mod dialogs;
+mod history;
 mod level_image;
 mod offscreen;
 mod plot;
@@ -17,9 +18,10 @@ use bstr::{BStr, BString};
 use egui::{ColorImage, Context, Event, ViewportCommand};
 use wvt_common::{log, log_error, log_info, os};
 use wvt_io::snapshot::RgbImage;
+use wvt_live::device::StreamConfig;
 
 use ui::App;
-pub use ui::{About, AudioStart};
+pub use ui::{About, AudioStart, DeviceBook, LiveDefaults};
 pub use viewer::{Defaults, Overrides};
 use viewer::{Viewer, Wake};
 
@@ -27,6 +29,7 @@ use viewer::{Viewer, Wake};
 #[derive(Debug, Clone, Default)]
 pub struct Start {
     pub defaults: Defaults,
+    pub live: LiveDefaults,
     /// The git commit.
     pub build: String,
     /// The size of the interface; 1 = as the display wants it.
@@ -45,6 +48,8 @@ pub struct Start {
     /// Open the export window, for the channel or the view.
     pub export: bool,
     pub audio: AudioStart,
+    /// Stream from this device; there is no file then.
+    pub device: Option<StreamConfig>,
 
     /// Write one of these when the plots are complete, and end. Empty = not.
     pub screenshot: BString,
@@ -84,10 +89,18 @@ impl Program {
         ui::style(ctx);
         let repaint = ctx.clone();
         let wake: Wake = Arc::new(move || repaint.request_repaint());
-        let mut app = App::new(Viewer::new(start.defaults.clone(), wake), !start.headless);
+        let mut app = App::new(Viewer::new(start.defaults.clone(), wake), &start.live, !start.headless);
         app.about = About { build: start.build.clone(), renderer };
         let v = &mut app.viewer;
-        if !start.file.is_empty() {
+        if let Some(d) = &start.device {
+            log_info!("main", "starting device {}{}{}", d.driver, if d.args.is_empty() { "" } else { ":" }, d.args);
+            if app.live.start_with(d, v) {
+                if let Some((offset, bw)) = start.channel {
+                    (v.fs, v.fc) = (app.live.stats.rate, app.live.stats.fc);
+                    v.set_channel(offset, bw);
+                }
+            }
+        } else if !start.file.is_empty() {
             log_info!("main", "opening {}", start.file);
             if let Some((t0, t1)) = start.segment {
                 v.set_segment(t0, t1);
@@ -103,7 +116,9 @@ impl Program {
                 app.export.open_for(&app.viewer);
             }
         }
-        app.audio.start(&start.audio, &mut app.viewer);
+        if start.device.is_none() {
+            app.audio.start(&start.audio, &mut app.viewer);
+        }
         let (screenshot, session_out) = (start.screenshot.clone(), start.session_out.clone());
         Program { app, screenshot, session_out, frame: 0, idle: 0, ok: true, done: false }
     }
@@ -113,7 +128,8 @@ impl Program {
     }
     /// The next frame comes without an input.
     fn active(&self) -> bool {
-        self.automatic() || self.app.viewer.busy() || self.app.snapshots.hides_pointer()
+        let computing = !self.app.live.on && self.app.viewer.busy();
+        self.automatic() || computing || self.app.snapshots.hides_pointer()
     }
     /// Takes the pointer away while a snapshot is made.
     fn filter(&self, events: &mut Vec<Event>) {
@@ -134,8 +150,12 @@ impl Program {
             return Next::Frame;
         }
         self.frame += 1;
-        self.idle = if self.app.viewer.busy() { 0 } else { self.idle + 1 };
-        if !(self.frame > 20 && self.idle > 10 || self.frame > 3000) {
+        let live = &self.app.live;
+        let busy = if live.on { live.scanning() } else { self.app.viewer.busy() };
+        self.idle = if busy { 0 } else { self.idle + 1 };
+        // A stream is never idle: the waterfall must have some rows.
+        let complete = if live.running() { live.rows_received >= 90 } else { self.idle > 10 };
+        if !(self.frame > 20 && complete || self.frame > 3000) {
             return Next::Frame;
         }
         if !self.screenshot.is_empty() {
@@ -147,7 +167,7 @@ impl Program {
     fn picture(&mut self, picture: Result<RgbImage, String>, areas: &Areas, scale: f32, now: f64) {
         if self.screenshot.is_empty() {
             match picture {
-                Ok(p) => self.app.snapshots.save(&p, areas, scale, self.app.viewer.path(), now),
+                Ok(p) => self.app.snapshots.save(&p, areas, scale, self.app.shown_path().as_ref(), now),
                 Err(e) => log_error!("app", "snapshot: {e}"),
             }
             return;
@@ -160,7 +180,11 @@ impl Program {
     }
     fn finish(&mut self) {
         if !self.session_out.is_empty() {
-            match self.app.viewer.save_session(&self.session_out, false) {
+            let saved = match self.app.live.on {
+                true => Err("no file is open".into()),
+                false => self.app.viewer.save_session(&self.session_out, false),
+            };
+            match saved {
                 Ok(()) => log::status("main", format_args!("session {} written", self.session_out)),
                 Err(e) => {
                     log_error!("main", "session not written: {e}");
@@ -190,7 +214,7 @@ fn headless(start: &Start) -> Result<bool, String> {
         if p.after_frame() == Next::Picture {
             let areas = p.app.snapshots.areas;
             p.picture(o.picture(), &areas, scale, 0.0);
-        } else if p.app.viewer.busy() {
+        } else if p.app.live.on || p.app.viewer.busy() {
             std::thread::sleep(Duration::from_millis(16));
         }
     }
@@ -230,7 +254,7 @@ impl eframe::App for Desktop {
                 repaint.request_repaint();
             });
         }
-        let title = self.p.app.viewer.title();
+        let title = self.p.app.title();
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;

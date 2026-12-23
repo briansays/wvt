@@ -3673,6 +3673,8 @@ dependencies = [
  "wvt-common",
  "wvt-dsp",
  "wvt-io",
+ "wvt-live",
+ "wvt-net",
 ]
 
 [[package]]

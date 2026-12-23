@@ -1,7 +1,9 @@
-//! The window of the file viewer.
+//! The window: the viewer of a recording, or a live stream.
 mod audio;
+mod device;
 mod export;
 mod fields;
+mod live;
 mod spectrum;
 #[cfg(test)]
 mod tests;
@@ -22,7 +24,11 @@ use audio::Audio;
 pub use audio::AudioStart;
 use export::Export;
 pub use fields::style;
-use fields::{combo, combo_form, elided_label, item, label, number, room, si_field, si_optional, toggle, weak, width};
+use fields::{
+    choose, combo, combo_form, elided_label, item, label, number, room, si_field, si_optional, toggle, weak, width,
+};
+use live::Live;
+pub use live::{DeviceBook, LiveDefaults};
 pub use windows::{rgb, Area, Snapshots};
 
 const HOVER: Color32 = Color32::from_rgba_premultiplied(115, 115, 115, 115);
@@ -44,6 +50,7 @@ pub struct About {
 
 pub struct App {
     pub viewer: Viewer,
+    pub live: Live,
     pub about: About,
     /// There is a desktop with file dialogs.
     pub dialogs: bool,
@@ -64,12 +71,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(viewer: Viewer, dialogs: bool) -> App {
+    pub fn new(viewer: Viewer, live: &LiveDefaults, dialogs: bool) -> App {
+        let live = Live::new(live, &viewer);
         let audio = Audio::new(&viewer.defaults);
         let export = Export::new(&viewer.defaults);
         let snapshots = Snapshots::new(viewer.defaults.snapshot_folder.as_ref());
         App {
             viewer,
+            live,
             about: About::default(),
             dialogs,
             quit: false,
@@ -87,9 +96,52 @@ impl App {
         }
     }
 
+    // --- the source ---------------------------------------------------------
+    pub fn set_live(&mut self, on: bool) {
+        if on == self.live.on {
+            return;
+        }
+        self.audio.stop("");
+        if on {
+            self.live.enter(&mut self.viewer);
+        } else {
+            self.live.leave(&mut self.viewer);
+        }
+        self.hover = Hover::default();
+    }
+    /// The plots are those of a recording.
+    fn on_file(&self) -> bool {
+        !self.live.on && self.viewer.file.is_some()
+    }
+    /// The recording that is shown; empty for a stream.
+    pub fn shown_path(&self) -> bstr::BString {
+        if self.live.on {
+            Default::default()
+        } else {
+            self.viewer.path().to_owned()
+        }
+    }
+    pub fn title(&self) -> String {
+        if self.live.on {
+            self.live.title()
+        } else {
+            self.viewer.title()
+        }
+    }
+
     /// One frame.
     pub fn ui(&mut self, ui: &mut Ui) {
-        self.viewer.poll();
+        // The results for a file wait until it is shown again.
+        if self.live.on {
+            self.live.poll(&mut self.viewer);
+            self.live.hover_ago = (self.live.hover_ago.1, None);
+            // An error of the device comes without a row.
+            if self.live.running() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        } else {
+            self.viewer.poll();
+        }
         self.audio.poll(ui.ctx(), &mut self.viewer);
         self.snapshots.areas = Default::default();
         self.next_hover = Hover::default();
@@ -100,7 +152,9 @@ impl App {
         Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::CentralPanel::default().show(ui, |ui| {
-            if self.viewer.file.is_none() {
+            if self.live.on {
+                self.live_side(ui);
+            } else if self.viewer.file.is_none() {
                 self.empty_state(ui);
             } else {
                 self.body(ui);
@@ -109,7 +163,9 @@ impl App {
         self.shortcuts(ui.ctx());
         self.windows(ui.ctx());
         self.hover = self.next_hover;
-        self.viewer.submit();
+        if !self.live.on {
+            self.viewer.submit();
+        }
     }
 
     /// The spectrum and the waterfall on the left, the time plots on the right.
@@ -148,9 +204,15 @@ impl App {
                 ui.label(weak(how));
                 ui.label(weak(formats));
                 ui.add_space(8.0);
-                if ui.button("Open file...").clicked() {
-                    self.browse();
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Open file...").clicked() {
+                        self.browse();
+                    }
+                    let tip = "Switch the source to Device (also: Source in the menu bar)";
+                    if ui.button("Stream from a device").on_hover_text(tip).clicked() {
+                        self.set_live(true);
+                    }
+                });
             });
         });
     }
@@ -173,7 +235,8 @@ impl App {
 
     // --- the menu -----------------------------------------------------------
     fn menu(&mut self, ui: &mut Ui) {
-        let open = self.viewer.file.is_some();
+        let open = self.on_file();
+        let live = self.live.on;
         ui.menu_button("File", |ui| {
             let tip = if self.dialogs {
                 "Choose a recording or a session file in a file browser.\nOr type or paste its path in the File box."
@@ -181,6 +244,7 @@ impl App {
                 "Type or paste the path in the File box and press Enter"
             };
             if item(ui, true, "Open file...", "", tip) {
+                self.set_live(false);
                 self.browse();
             }
             let mut shown = self.export.open;
@@ -188,7 +252,7 @@ impl App {
             if shown != self.export.open {
                 self.export.toggle(&self.viewer);
             }
-            if item(ui, open, "Save plot snapshots...", "", "Save the plots as PNG files") {
+            if item(ui, open || live, "Save plot snapshots...", "", "Save the plots as PNG files") {
                 self.snapshots.open = true;
             }
             let tip = "Save the recording, the view, the plot settings and the channel in a file.\n\
@@ -201,41 +265,7 @@ impl App {
                 self.quit = true;
             }
         });
-        ui.menu_button("View", |ui| {
-            let v = &mut self.viewer;
-            let tip = "Two draggable time cursors shown on every plot";
-            toggle(ui, &mut v.show_time_markers, "Time markers", "T", tip);
-            let tip = "Two draggable frequency cursors on the spectrum and waterfall";
-            toggle(ui, &mut v.show_freq_markers, "Frequency markers", "F", tip);
-            let tip = "P1 and P2: press M or Alt+click on a plot to put one at the pointer.\n\
-                       The status bar shows P2 minus P1 in time, frequency and value.";
-            toggle(ui, &mut v.points.shown, "Point markers", "", tip);
-            let tip = "Put P1 (then P2) on the strongest peak of the spectrum in view that has no marker";
-            if item(ui, v.waterfall.is_some(), "Point at the next spectrum peak", "Shift+P", tip) {
-                v.place_peak_point();
-            }
-            if item(ui, v.points.any(), "Clear point markers", "Shift+M", "") {
-                v.points.clear();
-            }
-            let tip = "Label frequency axes relative to the center frequency";
-            toggle(ui, &mut v.rel_freq, "Relative frequency", "", tip);
-            toggle(ui, &mut v.show_peak, "Peak hold", "", "Show the peak-hold trace in the spectrum");
-            ui.separator();
-            let tip = "The whole file's power over time, above the plots.\nHidden by itself when the window is short.";
-            toggle(ui, &mut v.show_overview, "Overview strip", "", tip);
-            for (on, name) in v.show.iter_mut().zip(["I / Q plot", "AM plot", "FM plot", "PM plot"]) {
-                toggle(ui, on, name, "", "");
-            }
-            ui.separator();
-            let name = format!("Annotations ({})", v.annotations.len());
-            let tip = "The SigMF annotations of the recording on the waterfall: a box for a band,\n\
-                       or a band across the plot for an annotation without one.";
-            ui.add_enabled_ui(!v.annotations.is_empty(), |ui| toggle(ui, &mut v.show_annotations, &name, "", tip));
-            ui.separator();
-            if item(ui, true, "Show everything", "A", "") {
-                v.show_all();
-            }
-        });
+        ui.menu_button("View", |ui| self.view_menu(ui));
         ui.menu_button("Tools", |ui| {
             toggle(
                 ui,
@@ -254,6 +284,7 @@ impl App {
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            self.source_field(ui);
             if let Some(part) = self.export.progress() {
                 let tip = "An export is running. Click to open the export window.";
                 let text = format!("Export {:.0}%", part * 100.0);
@@ -266,9 +297,79 @@ impl App {
         });
     }
 
+    fn view_menu(&mut self, ui: &mut Ui) {
+        let (v, live) = (&mut self.viewer, self.live.on);
+        if !live {
+            let tip = "Two draggable time cursors shown on every plot";
+            toggle(ui, &mut v.show_time_markers, "Time markers", "T", tip);
+        }
+        let tip = "Two draggable frequency cursors on the spectrum and waterfall";
+        toggle(ui, &mut v.show_freq_markers, "Frequency markers", "F", tip);
+        if !live {
+            let tip = "P1 and P2: press M or Alt+click on a plot to put one at the pointer.\n\
+                       The status bar shows P2 minus P1 in time, frequency and value.";
+            toggle(ui, &mut v.points.shown, "Point markers", "", tip);
+            let tip = "Put P1 (then P2) on the strongest peak of the spectrum in view that has no marker";
+            if item(ui, v.waterfall.is_some(), "Point at the next spectrum peak", "Shift+P", tip) {
+                v.place_peak_point();
+            }
+            if item(ui, v.points.any(), "Clear point markers", "Shift+M", "") {
+                v.points.clear();
+            }
+        }
+        let tip = "Label frequency axes relative to the center frequency";
+        toggle(ui, &mut v.rel_freq, "Relative frequency", "", tip);
+        toggle(ui, &mut v.show_peak, "Peak hold", "", "Show the peak-hold trace in the spectrum");
+        ui.separator();
+        if live {
+            let tip = "Show how often each level occurs at each frequency, behind the spectrum";
+            toggle(ui, &mut self.live.params.density, "Density", "", tip);
+        } else {
+            let tip = "The whole file's power over time, above the plots.\nHidden by itself when the window is short.";
+            toggle(ui, &mut v.show_overview, "Overview strip", "", tip);
+            for (on, name) in v.show.iter_mut().zip(["I / Q plot", "AM plot", "FM plot", "PM plot"]) {
+                toggle(ui, on, name, "", "");
+            }
+            ui.separator();
+            let name = format!("Annotations ({})", v.annotations.len());
+            let tip = "The SigMF annotations of the recording on the waterfall: a box for a band,\n\
+                       or a band across the plot for an annotation without one.";
+            ui.add_enabled_ui(!v.annotations.is_empty(), |ui| toggle(ui, &mut v.show_annotations, &name, "", tip));
+        }
+        ui.separator();
+        if item(ui, true, "Show everything", "A", "") {
+            self.show_all();
+        }
+    }
+    fn show_all(&mut self) {
+        if self.live.on {
+            self.viewer.freq = self.viewer.band();
+        } else {
+            self.viewer.show_all();
+        }
+    }
+    fn source_field(&mut self, ui: &mut Ui) {
+        let mut live = self.live.on;
+        let names = [(false, "File".to_string()), (true, "Device".to_string())];
+        let r = ui.scope(|ui| choose(ui, "source", &mut live, 8.0, names));
+        r.response.on_hover_text(
+            "File: analyze a recording.\nDevice: stream live from an RTL-SDR, a USRP, a Signal Hound BB60 or a \
+             Sidekiq,\nor receive the stream of another wvt over the network (ZMQ stream).",
+        );
+        if r.inner {
+            self.set_live(live);
+        }
+        ui.label(weak("Source"));
+    }
+
     // --- the toolbar --------------------------------------------------------
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.add_space(3.0);
+        if self.live.on {
+            ui.horizontal_wrapped(|ui| self.live.device_bar(ui, &mut self.viewer));
+            ui.add_space(3.0);
+            return;
+        }
         ui.horizontal_wrapped(|ui| self.file_row(ui));
         ui.horizontal_wrapped(|ui| self.navigation_row(ui));
         if self.viewer.show_overview && ui.ctx().content_rect().height() >= em(ui) * 42.0 {
@@ -598,15 +699,21 @@ impl App {
         s
     }
     fn status_bar(&mut self, ui: &mut Ui) {
-        let text = self.status_text(ui.input(|i| i.time));
+        let now = ui.input(|i| i.time);
+        let (text, state) = if self.live.on {
+            let (text, state) = self.live_status(now);
+            (text, state + " | ")
+        } else {
+            (self.status_text(now), self.viewer.computing())
+        };
         ui.horizontal(|ui| {
-            let open = self.viewer.file.is_some();
+            let open = self.live.on || self.viewer.file.is_some();
             let snapshot =
                 ui.add_enabled(open, Button::new("Snapshot...")).on_hover_text("Save the plots as PNG files");
             if snapshot.clicked() {
                 self.snapshots.open = true;
             }
-            let right = format!("{}{} | {:.0} fps", self.viewer.computing(), self.about.renderer, self.fps);
+            let right = format!("{state}{} | {:.0} fps", self.about.renderer, self.fps);
             let room = ui.available_width() - text_width(ui, &right) - em(ui);
             elided_label(ui, &text, room);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(weak(right)));
@@ -618,13 +725,12 @@ impl App {
         self.quit |= ctrl_q;
         let ctrl_e = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E));
         self.audio.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D));
-        if ctrl_e && self.viewer.file.is_some() {
+        if ctrl_e && self.on_file() {
             self.export.toggle(&self.viewer);
         }
         if ctx.egui_wants_keyboard_input() || ctx.input(|i| i.modifiers.command || i.modifiers.ctrl) {
             return;
         }
-        let v = &mut self.viewer;
         // With the repeats of a key that is held, and without.
         let held = |k: Key| ctx.input(|i| i.key_pressed(k));
         let once = |k: Key| {
@@ -632,6 +738,14 @@ impl App {
                 |e: &egui::Event| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if *key == k);
             ctx.input(|i| i.events.iter().any(first))
         };
+        if once(Key::A) {
+            self.show_all();
+        }
+        let v = &mut self.viewer;
+        v.show_freq_markers ^= once(Key::F);
+        if self.live.on {
+            return;
+        }
         let shift = ctx.input(|i| i.modifiers.shift);
         for (key, part) in [(Key::ArrowLeft, -0.1), (Key::ArrowRight, 0.1), (Key::PageUp, -1.0), (Key::PageDown, 1.0)] {
             if held(key) {
@@ -651,11 +765,7 @@ impl App {
         if held(Key::Minus) {
             v.zoom(2.0);
         }
-        if once(Key::A) {
-            v.show_all();
-        }
         v.show_time_markers ^= once(Key::T);
-        v.show_freq_markers ^= once(Key::F);
         if shift && once(Key::M) {
             v.points.clear();
         }

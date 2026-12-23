@@ -1,5 +1,6 @@
 //! A live engine that publishes, and one that receives the stream.
 mod util;
+use std::sync::Arc;
 use util::*;
 use wvt_common::json;
 use wvt_io::format::SampleFormat;
@@ -128,7 +129,6 @@ fn a_lost_tcp_connection_comes_back() {
 #[cfg(feature = "zmq")]
 #[test]
 fn on_udp() {
-    use std::sync::Arc;
     use wvt_common::sample_ring::SampleRing;
     use wvt_live::publish::Publisher;
     let (mut src, mut sub) = (LiveEngine::default(), LiveEngine::default());
@@ -192,4 +192,50 @@ fn devices() {
     // Not published without a device
     let cfg: PublishConfig = config("127.0.0.1:0");
     assert_eq!(LiveEngine::default().start_publishing(cfg).unwrap_err(), "no device is streaming");
+}
+
+#[test]
+fn settings_while_it_streams() {
+    use wvt_live::live::LiveParams;
+    let woken = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let count = woken.clone();
+    let p = LiveParams { nfft: 1024, ..Default::default() };
+    let mut live = LiveEngine::new(p, move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    assert!(live.caps().is_none() && live.gain_range().is_none() && live.take_density().is_none());
+    live.start(&sim()).unwrap();
+    assert!(live.gain_range().is_some());
+    let mut rows = live.take_rows();
+    assert!(wait_for(5.0, || {
+        rows = live.take_rows();
+        !rows.spans.is_empty()
+    }));
+    assert_eq!(rows.cols, 1024);
+    let gen = rows.gen;
+    assert!(live.take_density().is_none(), "not asked for");
+
+    // The scroll speed keeps the history, another FFT size does not.
+    let p = LiveParams { rows_per_sec: 50.0, density: true, ..p };
+    live.set_params(p);
+    assert_eq!(live.take_rows().gen, gen);
+    let mut image = None;
+    assert!(wait_for(5.0, || {
+        image = live.take_density().or(image.take());
+        image.as_ref().is_some_and(|d| d.ffts > 200.0)
+    }));
+    let d = image.unwrap();
+    assert_eq!((d.gen, d.cols), (gen, 1024));
+    let column: f32 = (0..d.levels).map(|k| d.frac[k * d.cols + 300]).sum();
+    assert!((column - 1.0).abs() < 1e-3, "{column}");
+
+    live.set_params(LiveParams { nfft: 4096, max_cols: 512, density: false, ..p });
+    assert!(wait_for(5.0, || {
+        rows = live.take_rows();
+        !rows.spans.is_empty()
+    }));
+    assert!(rows.gen > gen && rows.cols == 512 && rows.lin.len() == 512 * rows.spans.len());
+    live.set_center_freq(101e6).unwrap();
+    assert!(live.fresh_from() > 0 && live.take_density().is_none());
+    assert!(woken.load(std::sync::atomic::Ordering::Relaxed) > 5);
 }

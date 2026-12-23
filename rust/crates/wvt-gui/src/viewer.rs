@@ -137,6 +137,18 @@ impl Demod {
     }
 }
 
+/// What a live stream has in the place of the file: the frequencies and the colors.
+#[derive(Debug, Clone, Copy)]
+pub struct Tuning {
+    pub fs: f64,
+    pub fc: f64,
+    pub freq: View,
+    pub freq_markers: [f64; 2],
+    pub level: View,
+    pub db: (f32, f32),
+    pub auto_db: bool,
+}
+
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Viewer {
@@ -317,6 +329,25 @@ impl Viewer {
         }
         let mean = known.iter().sum::<f32>() / known.len() as f32;
         format!("computing... {}%  ", ((100.0 * mean) as i32).min(99))
+    }
+
+    pub fn tuning(&self) -> Tuning {
+        let v = self;
+        Tuning {
+            fs: v.fs,
+            fc: v.fc,
+            freq: v.freq,
+            freq_markers: v.freq_markers,
+            level: v.level,
+            db: v.db,
+            auto_db: v.auto_db,
+        }
+    }
+    /// Between the file and a live stream.
+    pub fn swap_tuning(&mut self, other: &mut Tuning) {
+        let t = std::mem::replace(other, self.tuning());
+        (self.fs, self.fc, self.freq, self.freq_markers) = (t.fs, t.fc, t.freq, t.freq_markers);
+        (self.level, self.db, self.auto_db) = (t.level, t.db, t.auto_db);
     }
 
     pub fn source(&self) -> Source {

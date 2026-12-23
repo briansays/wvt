@@ -13,8 +13,8 @@ use crate::colormap;
 use crate::plot::{em, plot, text_width, Axis, Options, Plot};
 use crate::viewer::Viewer;
 
-const AVG: Color32 = Color32::from_rgb(153, 217, 255);
-const PEAK: Color32 = Color32::from_rgba_premultiplied(138, 61, 46, 153);
+pub(super) const AVG: Color32 = Color32::from_rgb(153, 217, 255);
+pub(super) const PEAK: Color32 = Color32::from_rgba_premultiplied(138, 61, 46, 153);
 const CHANNEL: Color32 = Color32::from_rgb(51, 230, 230);
 const FREQ_MARKER: Color32 = Color32::from_rgb(255, 153, 230);
 
@@ -27,31 +27,23 @@ impl App {
         let plots = size.x - bar - 6.0;
         ui.horizontal(|ui| {
             self.spectrum(ui, vec2(plots, top));
-            key(ui, self.viewer.show_peak);
+            key(ui, "Spectrum\nof view", self.viewer.show_peak);
         });
 
-        let (split, r) = ui.allocate_exact_size(vec2(size.x, 4.0), Sense::drag());
-        if r.hovered() || r.dragged() {
-            ui.set_cursor_icon(egui::CursorIcon::ResizeVertical);
-            ui.painter().rect_filled(split, 0.0, Color32::from_gray(90));
-        }
-        let v = &mut self.viewer;
-        v.spec_frac = (v.spec_frac + r.drag_delta().y / size.y.max(1.0)).clamp(0.05, 0.9);
-
+        split(ui, size, &mut self.viewer.spec_frac);
         let height = ui.available_height().max(80.0);
         ui.horizontal(|ui| {
             self.waterfall(ui, vec2(plots, height));
-            let (rect, _) = ui.allocate_exact_size(vec2(bar, height), Sense::hover());
-            color_bar(ui, rect, &self.viewer);
-            self.snapshots.extend(SnapPlot::Waterfall, rect);
+            let bar = color_bar(ui, height, &self.viewer);
+            self.snapshots.extend(SnapPlot::Waterfall, bar);
         });
     }
 
-    fn freq_format(&self) -> Format {
+    pub(super) fn freq_format(&self) -> Format {
         Format::Si { unit: "Hz", offset: if self.viewer.rel_freq { self.viewer.fc } else { 0.0 } }
     }
     /// What both plots have on their frequency axis.
-    fn on_freqs(&mut self, p: &mut Plot) {
+    pub(super) fn on_freqs(&mut self, p: &mut Plot) {
         let v = &mut self.viewer;
         channel(p, v);
         self.audio.channel(p, v);
@@ -200,20 +192,7 @@ fn waterfall_row(ui: &mut Ui, v: &mut Viewer) {
     label(ui, "Window", width(ui, 14.0));
     choose(ui, "window", &mut v.window, 14.0, WindowType::ALL.map(|w| (w, w.name().into())));
 
-    label(ui, "dB", width(ui, 5.0) * 2.0 + em(ui) * 8.0);
-    let (mut lo, mut hi) = v.db;
-    let field = |ui: &mut Ui, v: &mut f32, tip: &str| {
-        let r = ui.scope(|ui| number(ui, v, -1000.0..=1000.0, 0.5));
-        r.response.on_hover_text(tip);
-        r.inner
-    };
-    let changed =
-        field(ui, &mut lo, "Bottom of the colour scale (dB)") | field(ui, &mut hi, "Top of the colour scale (dB)");
-    if changed {
-        (v.db, v.auto_db) = ((lo, hi), false);
-    }
-    let auto = ui.checkbox(&mut v.auto_db, "Auto").on_hover_text("Auto-range the color scale to the data in view");
-    if auto.changed() && v.auto_db {
+    if db_fields(ui, v, "Auto-range the color scale to the data in view") {
         v.set_auto_db();
     }
     options(ui, "Overlap, averaging, image size, colormap and peak hold", false, |ui| {
@@ -245,6 +224,24 @@ fn waterfall_row(ui: &mut Ui, v: &mut Viewer) {
              Short bursts can show in some rows and not others. Zoom in for full coverage.",
         );
     }
+}
+
+/// The range of the colors. True when the automatic one was switched on; `tip` is about it.
+pub(super) fn db_fields(ui: &mut Ui, v: &mut Viewer, tip: &str) -> bool {
+    label(ui, "dB", width(ui, 5.0) * 2.0 + em(ui) * 8.0);
+    let (mut lo, mut hi) = v.db;
+    let field = |ui: &mut Ui, v: &mut f32, tip: &str| {
+        let r = ui.scope(|ui| number(ui, v, -1000.0..=1000.0, 0.5));
+        r.response.on_hover_text(tip);
+        r.inner
+    };
+    let changed =
+        field(ui, &mut lo, "Bottom of the colour scale (dB)") | field(ui, &mut hi, "Top of the colour scale (dB)");
+    if changed {
+        (v.db, v.auto_db) = ((lo, hi), false);
+    }
+    let auto = ui.checkbox(&mut v.auto_db, "Auto").on_hover_text(tip);
+    auto.changed() && v.auto_db
 }
 
 /// The channel filter: a band with its center and its edges to drag.
@@ -341,9 +338,9 @@ fn annotations(p: &Plot, v: &Viewer) {
 }
 
 /// The names of the traces, beside the plot.
-fn key(ui: &mut Ui, peak: bool) {
+pub(super) fn key(ui: &mut Ui, title: &str, peak: bool) {
     ui.vertical(|ui| {
-        ui.label(weak("Spectrum\nof view"));
+        ui.label(weak(title));
         for (name, color) in [("average", AVG), ("peak", PEAK)].into_iter().take(1 + usize::from(peak)) {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(em(ui), em(ui)), Sense::hover());
@@ -354,14 +351,25 @@ fn key(ui: &mut Ui, peak: bool) {
     });
 }
 
-fn color_bar_width(ui: &Ui) -> f32 {
+/// The bar between the spectrum and the waterfall. `size`: of both.
+pub(super) fn split(ui: &mut Ui, size: egui::Vec2, part: &mut f32) {
+    let (bar, r) = ui.allocate_exact_size(vec2(size.x, 4.0), Sense::drag());
+    if r.hovered() || r.dragged() {
+        ui.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        ui.painter().rect_filled(bar, 0.0, Color32::from_gray(90));
+    }
+    *part = (*part + r.drag_delta().y / size.y.max(1.0)).clamp(0.05, 0.9);
+}
+
+pub(super) fn color_bar_width(ui: &Ui) -> f32 {
     20.0 + text_width(ui, "-888 dB") + 14.0
 }
-fn color_bar(ui: &Ui, rect: Rect, v: &Viewer) {
+pub(super) fn color_bar(ui: &mut Ui, height: f32, v: &Viewer) -> Rect {
+    let (rect, _) = ui.allocate_exact_size(vec2(color_bar_width(ui), height), Sense::hover());
     let em = em(ui);
     let bar = Rect::from_min_max(rect.min + vec2(4.0, em * 0.7), pos2(rect.left() + 24.0, rect.bottom() - em * 2.0));
     if bar.height() < 10.0 {
-        return;
+        return rect;
     }
     let map = &colormap::ALL[v.colormap];
     let mut mesh = egui::Mesh::default();
@@ -386,4 +394,5 @@ fn color_bar(ui: &Ui, rect: Rect, v: &Viewer) {
         let text = format!("{} dB", Format::Plain.text(db, range, ticks.step));
         p.text(pos2(bar.right() + 5.0, y), Align2::LEFT_CENTER, text, font.clone(), ui.visuals().text_color());
     }
+    rect
 }

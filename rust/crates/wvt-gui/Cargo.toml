@@ -20,6 +20,8 @@ wvt-audio.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
 wvt-io.workspace = true
+wvt-live.workspace = true
+wvt-net.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

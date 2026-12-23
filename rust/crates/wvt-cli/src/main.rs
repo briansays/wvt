@@ -210,7 +210,7 @@ fn run(all: Vec<OsString>) -> Run {
         return generate_or_transmit(&o, cfg, &limits);
     }
     let publish = prepare_device(&mut o, &setup)?;
-    run_files_and_streams(cfg, &o, files.last().map(|f| f.as_ref()), publish)
+    run_files_and_streams(&setup, &o, files.last().map(|f| f.as_ref()), publish)
 }
 
 // ---- the lists and the configuration --------------------------------------------------
@@ -698,7 +698,7 @@ fn audio_params(o: &Options) -> AudioParams {
     AudioParams { offset, bw, deemphasis, ..o.audio }
 }
 
-fn run_files_and_streams(cfg: &Config, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
+fn run_files_and_streams(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let audio = audio_params(o);
     let have = |s: &BString| !s.is_empty();
     if have(&o.analyze_out) {
@@ -765,35 +765,83 @@ fn run_files_and_streams(cfg: &Config, o: &Options, file: Option<&BStr>, publish
     if o.headless && !have(&o.screenshot) && !have(&o.session_out) {
         return Err(usage("--headless needs --screenshot or --session-out"));
     }
-    window(cfg, o, file)
+    window(setup, o, file, publish)
 }
 
 #[cfg(not(feature = "window"))]
-fn window(_: &Config, _: &Options, _: Option<&BStr>) -> Run {
+fn window(_: &Setup, _: &Options, _: Option<&BStr>, _: Option<PublishConfig>) -> Run {
     Err(usage(
         "this wvt-rs is built without its window: use a function without one (--analyze-out, --extract-out, \
          --audio-out, --gen-out, --no-gui; see --help), or build it with --features window",
     ))
 }
-/// The window of the program: the viewer of recordings.
+/// The devices of the window, as the configuration wants them.
 #[cfg(feature = "window")]
-fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
+#[derive(Debug)]
+struct Devices(Config);
+#[cfg(feature = "window")]
+impl wvt_gui::DeviceBook for Devices {
+    fn scan(&self) -> Vec<DeviceInfo> {
+        let mut all = device::enumerate(None);
+        self.0.apply_zmq_address(&mut all);
+        all
+    }
+    fn choice(&self, all: &[DeviceInfo], first: bool) -> Option<usize> {
+        let found = self.0.default_device(all).and_then(|d| all.iter().position(|a| a == d));
+        if let (None, true, false, Some(d)) = (found, first, self.0.sdr_default.is_empty(), all.first()) {
+            log_info!("config", "sdr.default {}: no such device found; using {}", self.0.sdr_default, d.label);
+        }
+        found
+    }
+    fn apply(&self, d: &DeviceInfo, c: &mut wvt_live::device::StreamConfig) -> bool {
+        let Some(p) = self.0.profile_for(d) else { return false };
+        p.apply(c, &[]);
+        log_info!("config", "using sdr.{} ({}) for {}", p.index, p.kind, d.label);
+        true
+    }
+}
+
+/// The window of the program: the viewer of recordings, and live streams.
+#[cfg(feature = "window")]
+fn window(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
+    let cfg = &setup.cfg;
     let missing = [
-        (o.have_device, "--device"),
+        (o.record.is_some(), "--record with a window"),
+        (publish.is_some(), "--publish with a window"),
+        (o.live_detect, "--live-detect"),
+        (o.have_device && o.have_audio, "--audio with --device"),
         (o.have_gen, "the signal generator"),
         (o.analyze.is_some(), "--analyze without --analyze-out"),
         (!o.suppress.is_empty(), "--suppress without --extract-out"),
     ];
     if let Some((_, what)) = missing.into_iter().find(|m| m.0) {
-        return Err(usage(format!("the window of wvt-rs shows only recordings yet: use wvt for {what}")));
+        return Err(usage(format!("the window of wvt-rs does not have this yet: use wvt for {what}")));
     }
     if o.gpu == GpuMode::On {
         return Err(Exit::error(1, "gpu", "wvt-rs does not use the GPU yet: drop --gpu on (and WVT_GPU, gpu)"));
     }
+    let whole = |v: i64, default: usize| usize::try_from(v).unwrap_or(default);
+    let live = wvt_gui::LiveDefaults {
+        book: std::sync::Arc::new(Devices(cfg.clone())),
+        params: wvt_live::live::LiveParams {
+            nfft: whole(cfg.live_fft_size, 2048),
+            window: cfg.live_window,
+            avg: cfg.live_avg.and_then(|a| usize::try_from(a).ok()).filter(|a| *a > 0),
+            max_cols: whole(cfg.live_max_columns, 2048),
+            rows_per_sec: cfg.live_rows_per_sec,
+            density: cfg.live_density,
+            density_decay: cfg.live_density_decay,
+            ..Default::default()
+        },
+        history: whole(cfg.live_history_rows, 600),
+        format_folder: setup.dir.path.clone(),
+        format: cfg.zmq_format.clone(),
+        address: cfg.zmq_address.clone(),
+    };
     let pixels = |v: i64| u32::try_from(v).unwrap_or(0);
     let start = wvt_gui::Start {
         defaults: wvt_gui::Defaults {
-            fft_size: usize::try_from(cfg.fft_size).unwrap_or(1024),
+            fft_size: whole(cfg.fft_size, 1024),
             window: cfg.fft_window,
             overlap_pct: cfg.fft_overlap_pct,
             colormap: cfg.colormap.clone(),
@@ -805,6 +853,8 @@ fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
             blue: o.blue.layout(),
             band_ci16: o.extract_ci16,
         },
+        live,
+        device: o.have_device.then(|| o.dev.clone()),
         build: env!("WVT_BUILD").into(),
         scale: o.scale.clamp(0.5, 4.0),
         size: (pixels(o.size.0), pixels(o.size.1)),
