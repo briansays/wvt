@@ -77,6 +77,46 @@ jobs:
         if: runner.os != 'Windows'
         run: cargo test -p wvt-live --features skiq-sim --locked --lib --test skiq
 
+  windows-zip:
+    name: Windows package (ZIP)
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the version comes from the tags
+      - run: rustup toolchain install
+        working-directory: rust
+      - name: Restore the vcpkg packages
+        id: vcpkg
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-rust-${{ hashFiles('rust/package/vcpkg/vcpkg.json') }}
+      - name: Build the package
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          rust/package/windows.ps1
+      - name: Save the vcpkg packages
+        if: always() && steps.vcpkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-rust-${{ hashFiles('rust/package/vcpkg/vcpkg.json') }}
+      - name: The package starts by itself
+        run: rust/package/windows-check.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wvt-rust-windows-x64
+          path: build-package/wvt-*-windows-x64.zip
+          if-no-files-found: error
+
   cuda:
     # The runners have no GPU: this checks that the GPU code compiles, links, and gives way to the CPU.
     name: CUDA (compile only)

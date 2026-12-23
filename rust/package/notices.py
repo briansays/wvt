@@ -66,24 +66,22 @@ def texts(folder):
                 yield name, open(file, encoding="utf-8", errors="replace").read().strip()
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
+def notices(target, features, out):
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    features = ",".join("wvt-cli/" + f for f in sys.argv[2].split(",") if f)
-    command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", sys.argv[1], "--features", features]
+    features = ",".join("wvt-cli/" + f for f in features.split(",") if f)
+    command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target, "--features", features]
     meta = json.loads(subprocess.run(command, cwd=folder, check=True, stdout=subprocess.PIPE).stdout)
     crates = linked(meta)
     bad = [f"{p['name']} {p['version']}: {p['license']}" for p in crates if not p["license"] or not allowed(p["license"])]
     if bad:
         sys.exit("licenses to look at:\n  " + "\n  ".join(bad))
 
-    print("# The Rust crates in wvt\n\nMade by rust/package/notices.py. The crates below are linked into wvt, without a\nchange, and so is the standard library of Rust (MIT OR Apache-2.0, https://github.com/rust-lang/rust).\n")
-    print("| Crate | Version | License | Source |\n|---|---|---|---|")
+    print("# The Rust crates in wvt\n\nMade by rust/package/notices.py. The crates below are linked into wvt, without a\nchange, and so is the standard library of Rust (MIT OR Apache-2.0, https://github.com/rust-lang/rust).\n", file=out)
+    print("| Crate | Version | License | Source |\n|---|---|---|---|", file=out)
     for p in crates:
         source = p["repository"] or f"https://crates.io/crates/{p['name']}"
-        print(f"| {p['name']} | {p['version']} | {p['license']} | {source} |")
-    print("\n## License texts\n")
+        print(f"| {p['name']} | {p['version']} | {p['license']} | {source} |", file=out)
+    print("\n## License texts\n", file=out)
     by_text = {}
     for p in crates:
         name = f"{p['name']} {p['version']}"
@@ -98,7 +96,10 @@ def main():
         for _, text in found:
             by_text.setdefault(re.sub(r"\s+", " ", text), (text, []))[1].append(name)
     for text, names in sorted(by_text.values(), key=lambda v: (-len(v[1]), v[1])):
-        print(f"### {', '.join(dict.fromkeys(names))}\n\n```text\n{text.replace('```', '` ` `')}\n```\n")
+        print(f"### {', '.join(dict.fromkeys(names))}\n\n```text\n{text.replace('```', '` ` `')}\n```\n", file=out)
 
 
-main()
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    notices(sys.argv[1], sys.argv[2], sys.stdout)

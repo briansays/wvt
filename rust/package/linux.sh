@@ -55,4 +55,4 @@ echo "features: $features"
 strip -o "$out/build/wvt" "$CARGO_TARGET_DIR/release/wvt-rs"
 strip -o "$out/build/iqgen" "$CARGO_TARGET_DIR/release/iqgen"
 target=$(cd rust && rustc -vV | sed -n 's/^host: //p')
-rust/package/documents.sh "$out/share" "$out/share/examples" "$target" "$features"
+python3 rust/package/documents.py "$out/share" "$out/share/examples" "$target" "$features"

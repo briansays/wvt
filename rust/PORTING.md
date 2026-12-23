@@ -21,7 +21,7 @@ port, until the cutover. `BUILDING.md` tells how to build and package the Rust p
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
 | `cpp/` | `gpu_shim.cpp`, the C functions around the GPU kernels; and the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
 | `sim/` | simulated radio libraries, for tests without hardware (those of the BB60 and the Sidekiq are in `tools/`) |
-| `package/` | the packages of `wvt-rs`, with the name `wvt`: the macOS app, a Linux folder, an offline build, the Docker image; and the licenses of the crates |
+| `package/` | the packages of `wvt-rs`, with the name `wvt`: the macOS app, the ZIP for Windows, a Linux folder, an offline build, the Docker image; and the licenses of the crates |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
 | `fuzz/` | cargo-fuzz targets (nightly Rust) |
 
@@ -47,11 +47,10 @@ simulated devices), the analysis, the suppression and the GPU.
 
 Of phase 6, the cutover, these are done, next to those of C++, which still make the releases:
 `iqgen`, the macOS app with its `.dmg` (also files from Finder, and an orderly Quit), the Linux
-folder, the build without network, the Docker image, the resources of the Windows program, and the
+folder, the build without network, the Docker image, the ZIP for Windows, and the
 text for the manual (`BUILDING.md`). Before the C++ code goes:
 
 - the tests with a real BB60 and a real Sidekiq, to transmit with a real USRP, #172, and a run on an NVIDIA GPU;
-- the ZIP for Windows, which needs the Windows runner of GitHub;
 - `release.yml` and `build.yml` for the Rust packages; the manual; `THIRD_PARTY_NOTICES.md`
   without the libraries that only C++ uses;
 - a place outside `src/`, `tools/`, `cmake/` and `third_party/` for what Rust uses there: the GPU
@@ -304,6 +303,4 @@ page is the last stage, so the service `wvt` also gets it, and does not use the 
 
 - Windows: the guard for a mapped file whose drive goes away
   (`EXCEPTION_IN_PAGE_ERROR`). With `WVT_WITH_RUST=ON` on Windows, such a read stops wvt.
-- Windows: the version number in `os::system_description`.
-- `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).

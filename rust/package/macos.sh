@@ -40,7 +40,7 @@ sed -e "s/@WVT_BUNDLE_ID@/${BUNDLE_ID:-io.github.briansays.wvt}/" -e "s/@WVT_PLI
     -e "s/@WVT_MACOS_MIN@/$MACOSX_DEPLOYMENT_TARGET/" cmake/Info.plist.in > "$contents/Info.plist"
 plutil -lint -s "$contents/Info.plist"
 cmake -DIN="$root/assets/wvt-icon.png" -DOUT="$contents/Resources/wvt.icns" -DTMP="$out" -P cmake/make_icns.cmake
-rust/package/documents.sh "$contents/Resources" "$contents/Resources/examples" "$target" "$features"
+python3 rust/package/documents.py "$contents/Resources" "$contents/Resources/examples" "$target" "$features"
 
 cmake -DAPP="$app" -DEXES="$contents/MacOS/wvt;$contents/MacOS/iqgen" -DDIRS="${BB_API_DIR:-}" \
     -DIDENTITY="${IDENTITY:--}" -P cmake/macos_bundle.cmake

@@ -396,10 +396,35 @@ pub fn system_description() -> String {
     }
 }
 
-/// The version number is still missing here (see PORTING.md).
+/// "Windows 10.0.22631 x86_64". Other functions than RtlGetVersion may give the version that the
+/// manifest names.
 #[cfg(windows)]
 pub fn system_description() -> String {
-    format!("Windows {}", std::env::consts::ARCH)
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::{
+        GetNativeSystemInfo, OSVERSIONINFOW, PROCESSOR_ARCHITECTURE_AMD64, PROCESSOR_ARCHITECTURE_ARM64,
+        PROCESSOR_ARCHITECTURE_INTEL, SYSTEM_INFO,
+    };
+    // SAFETY: all zeros is valid for both, and the functions only fill them. The union has the
+    // processor in each of its forms.
+    let (version, processor) = unsafe {
+        let mut v = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..std::mem::zeroed() };
+        let known = RtlGetVersion(&mut v) == 0;
+        let mut s: SYSTEM_INFO = std::mem::zeroed();
+        GetNativeSystemInfo(&mut s);
+        (known.then_some(v), s.Anonymous.Anonymous.wProcessorArchitecture)
+    };
+    let mut text = String::from("Windows");
+    if let Some(v) = version {
+        text += &format!(" {}.{}.{}", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
+    }
+    text += match processor {
+        PROCESSOR_ARCHITECTURE_AMD64 => " x86_64",
+        PROCESSOR_ARCHITECTURE_ARM64 => " arm64",
+        PROCESSOR_ARCHITECTURE_INTEL => " x86",
+        _ => "",
+    };
+    text
 }
 
 #[cfg(test)]
@@ -503,6 +528,8 @@ mod tests {
     #[test]
     fn system() {
         assert!(!system_description().is_empty() && system_description() != "unknown");
+        #[cfg(windows)]
+        assert!(system_description().starts_with("Windows 10.0."), "{}", system_description());
         assert!(user_config_dir().ends_with_str("wvt"));
         assert!(to_path(&temp_dir()).is_dir());
         assert!(executable_dir().is_some());

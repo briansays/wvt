@@ -3,6 +3,8 @@
 //! exit codes.
 mod cli;
 mod config;
+#[cfg(windows)]
+mod console;
 mod file_runs;
 mod interrupt;
 mod live_runs;
@@ -74,6 +76,8 @@ fn default_uhd_images() {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    console::init();
     // Before the first thread, because it changes the environment.
     #[cfg(all(target_os = "macos", feature = "uhd"))]
     default_uhd_images();
@@ -931,6 +935,8 @@ fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, pu
         screenshot: o.screenshot.clone(),
         session_out: o.session_out.clone(),
     };
+    #[cfg(windows)]
+    console::release_own();
     if wvt_gui::run(start) {
         Ok(())
     } else {

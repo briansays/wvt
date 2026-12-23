@@ -100,9 +100,16 @@ With the vendor SDKs, put `-f docker/compose.vendor.yaml` before the last `-f`.
 
 ## Windows
 
-`cargo build --release -p wvt-cli --features window` makes `wvt-rs.exe` with Visual Studio 2022. For
-RTL-SDR, set `RTLSDR_DIR` to a folder with `lib/` (vcpkg: `installed/x64-windows`) and add the
-feature. There is no script for the ZIP package yet.
+You need Visual Studio 2022 with **Desktop development with C++**, Rust, and for the ZIP also Python 3
+and vcpkg (`VCPKG_ROOT`), which supplies librtlsdr. In PowerShell:
+
+```powershell
+rust\package\windows.ps1              # build-package\wvt-<version>-windows-x64.zip
+rust\package\windows.ps1 -UhdDir "C:\Program Files\UHD" -BbApiDir C:\sdk\bb_api   # also USRP and BB60
+```
+
+The ZIP has `wvt.exe`, `iqgen.exe`, their DLLs, the Microsoft C++ runtime, the documents and
+`examples\`. `-NoRtlsdr` needs no vcpkg. `-Cuda` adds the GPU; no one has tried this yet.
 
 ## The licenses in a package
 

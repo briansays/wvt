@@ -11,6 +11,9 @@ publish.workspace = true
 bstr.workspace = true
 libc.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_System_SystemInformation"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 
