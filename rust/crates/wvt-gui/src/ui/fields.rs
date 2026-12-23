@@ -130,7 +130,8 @@ impl<T> Tip<T> for egui::InnerResponse<T> {
 
 /// A number to type or to drag. True when it changed.
 pub fn number<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, range: std::ops::RangeInclusive<N>, speed: f64) -> bool {
-    ui.add(DragValue::new(v).range(range).speed(speed).update_while_editing(false).max_decimals(1)).changed()
+    let field = DragValue::new(v).range(range).speed(speed).update_while_editing(false).max_decimals(1);
+    ui.add(field.custom_formatter(|v, _| wvt_common::num::fmt_g(v, 9))).changed()
 }
 
 /// A list of choices. True when the value changed.

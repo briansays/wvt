@@ -148,7 +148,8 @@ impl Snapshots {
             ui.heading("Save plot snapshots");
             ui.label("Plots to save, as they show on the screen:");
             let mut count = 0;
-            for p in SnapPlot::ALL {
+            // The Analysis window is not here yet.
+            for p in SnapPlot::ALL.into_iter().filter(|p| *p != SnapPlot::Analysis) {
                 let area = self.visible(p);
                 let mut on = area.is_some() && self.selected[p as usize];
                 ui.horizontal(|ui| {
