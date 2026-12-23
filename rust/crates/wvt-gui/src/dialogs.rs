@@ -18,6 +18,9 @@ fn dialog(start: &[u8]) -> FileDialog {
 pub fn open_file(start: &[u8]) -> Option<BString> {
     dialog(start).pick_file().map(|p| os::from_path(&p))
 }
+pub fn open_files(start: &[u8]) -> Vec<BString> {
+    dialog(start).pick_files().unwrap_or_default().iter().map(|p| os::from_path(p)).collect()
+}
 pub fn save_file(start: &[u8]) -> Option<BString> {
     let name = String::from_utf8_lossy(os::base_name(start)).into_owned();
     dialog(start).set_file_name(name).save_file().map(|p| os::from_path(&p))

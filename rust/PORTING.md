@@ -40,8 +40,8 @@ Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
 hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
-region, the audio and the live window are done (the live window with simulated devices); the
-generator, the analysis and the suppression follow.
+region, the audio, the live window and the generator are done (streams and transmissions with
+simulated devices); the analysis and the suppression follow.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -95,14 +95,17 @@ crates stay at the `rust-version` of `Cargo.toml`.
 |---|---|---|
 | `app/app`, `app/app_menu`, `app/app_audio`, `app/app_export`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
 | `app/app_live` | `wvt_gui::ui::{live, device, stream}`, `history` | 7f45085 |
+| `app/app_siggen`, `app/app_chain` | `wvt_gui::ui::{siggen, chain, transmit}` | 7f45085 |
 | ImPlot | `wvt_gui::plot`, `axis` | |
 | `app/platform_headless`, `app/sw_renderer` | `wvt_gui::offscreen` | |
 
-Not in the window yet, so there is no button for it: the Analysis and the Suppression windows, and the generator. A session that wvt-rs
-opens keeps the settings of the last two when it is saved.
+Not in the window yet, so there is no button for it: the Analysis and the Suppression windows. A
+session that wvt-rs opens keeps their settings when it is saved.
 
 - `ui/tests.rs` moves a made-up mouse over the whole window and finds the controls by their
-  texts. It needs no graphics driver.
+  texts. It needs no graphics driver. `ui/tests/generator.rs` does so with the generator; the
+  transmitter (its three steps, its limits, and each way it stops) is tested with the simulated
+  USRP: `cargo test -p wvt-gui --features uhd-sim generator::`.
 - `lib.rs` tests the pictures: the colors of the waterfall, and the snapshots. On Linux, Mesa is
   enough. Without a driver these tests pass and say so, or fail with `WVT_NEED_GPU=1`.
 - `tests/against_cpp.rs` of `wvt-cli` compares the sessions that both programs write with
@@ -229,6 +232,10 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **The traces** always show the lowest and the highest value of each column of pixels.
 - **From a device back to the file**, the window shows the same part of the file, with the same colors
   and markers, as before. C++ shows the whole file again.
+- **A sweep of the frequency and the level** has two plots in the preview of the generator, not one
+  with two axes.
+- **To close the generator window** also puts the safety catch of the transmitter on again.
+- **A transmit gain that the device refuses**: the slider goes back to the gain that it has.
 - **The live waterfall** loads only its new rows to the graphics driver.
 - **Zoom at the end of the file**: a drag past the end stops, and keeps the length of the view.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps

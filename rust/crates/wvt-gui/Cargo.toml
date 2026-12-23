@@ -8,6 +8,10 @@ rust-version = "1.95"
 license.workspace = true
 publish.workspace = true
 
+[features]
+# For the tests of the transmitter: a simulated library.
+uhd-sim = ["wvt-live/uhd-sim"]
+
 [dependencies]
 bstr.workspace = true
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
@@ -22,6 +26,7 @@ wvt-dsp.workspace = true
 wvt-io.workspace = true
 wvt-live.workspace = true
 wvt-net.workspace = true
+wvt-siggen.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

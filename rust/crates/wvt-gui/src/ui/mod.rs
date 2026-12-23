@@ -1,14 +1,17 @@
 //! The window: the viewer of a recording, or a live stream.
 mod audio;
+mod chain;
 mod device;
 mod export;
 mod fields;
 mod live;
+mod siggen;
 mod spectrum;
 mod stream;
 #[cfg(test)]
 mod tests;
 mod times;
+mod transmit;
 mod windows;
 
 use egui::{pos2, vec2, Button, Color32, Key, MenuBar, Panel, Rect, Sense, Stroke, TextEdit, Ui, UiBuilder};
@@ -30,7 +33,11 @@ use fields::{
 };
 use live::Live;
 pub use live::{DeviceBook, LiveDefaults};
+use siggen::{Generator, Wish};
+pub use transmit::GeneratorDefaults;
 pub use windows::{rgb, Area, Snapshots};
+use wvt_live::device::StreamConfig;
+use wvt_siggen::bus::bus;
 
 const HOVER: Color32 = Color32::from_rgba_premultiplied(115, 115, 115, 115);
 const TIME_MARKER: Color32 = Color32::from_rgb(255, 89, 89);
@@ -66,15 +73,17 @@ pub struct App {
     pub snapshots: Snapshots,
     pub export: Export,
     pub audio: Audio,
+    pub siggen: Generator,
     /// A menu of a plot changed the view.
     view_set: bool,
     fps: f32,
 }
 
 impl App {
-    pub fn new(viewer: Viewer, live: &LiveDefaults, dialogs: bool) -> App {
+    pub fn new(viewer: Viewer, live: &LiveDefaults, generator: &GeneratorDefaults, dialogs: bool) -> App {
         let live = Live::new(live, &viewer);
         let audio = Audio::new(&viewer.defaults);
+        let siggen = Generator::new(generator, &viewer);
         let export = Export::new(&viewer.defaults);
         let snapshots = Snapshots::new(viewer.defaults.snapshot_folder.as_ref());
         App {
@@ -92,6 +101,7 @@ impl App {
             snapshots,
             export,
             audio,
+            siggen,
             view_set: false,
             fps: 0.0,
         }
@@ -109,6 +119,28 @@ impl App {
             self.live.leave(&mut self.viewer);
         }
         self.hover = Hover::default();
+    }
+    /// What the generator window asked for.
+    fn grant(&mut self) {
+        match self.siggen.wish.take() {
+            None => {}
+            Some(Wish::Open(path)) => {
+                self.set_live(false);
+                self.viewer.open(&path, &Default::default());
+            }
+            Some(Wish::Loopback) => {
+                let p = &self.siggen.params;
+                let (driver, args) = ("siggen".into(), String::new());
+                // A gain of 30 dB is 1.
+                let gain = StreamConfig { driver, args, agc: false, gain: 30.0, ..self.live.cfg.clone() };
+                let cfg = StreamConfig { fc: p.fc, rate: p.rate, ..gain };
+                if p.check().ok() {
+                    bus().publish(p);
+                }
+                self.set_live(true);
+                self.live.start_with(&cfg, &mut self.viewer);
+            }
+        }
     }
     /// The plots are those of a recording.
     fn on_file(&self) -> bool {
@@ -142,6 +174,10 @@ impl App {
             }
         } else {
             self.viewer.poll();
+        }
+        self.siggen.poll(&mut self.viewer);
+        if self.siggen.tx.on() || self.siggen.file.active() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         let live = self.live.on.then_some(&self.live);
         self.audio.poll(ui.ctx(), &mut self.viewer, live);
@@ -276,6 +312,8 @@ impl App {
                 "Ctrl+D",
                 "Play a channel of the recording, or write it to a WAV file",
             );
+            let tip = "Make a waveform: write it to a file, show it in the live window, or transmit it";
+            toggle(ui, &mut self.siggen.open, "Signal generator", "Ctrl+G", tip);
         });
         ui.menu_button("Help", |ui| {
             if item(ui, true, "Keyboard and mouse", "", "") {
@@ -295,6 +333,10 @@ impl App {
             if self.audio.running() {
                 let tip = "Audio is playing. Click to open the audio window.";
                 self.audio.open |= ui.button("Audio").on_hover_text(tip).clicked();
+            }
+            if self.siggen.tx.on() {
+                let tip = "The signal generator is transmitting. Click to open its window.";
+                self.siggen.open |= stream::red_button(ui, true, "TX ON").on_hover_text(tip).clicked();
             }
             let recorder = self.live.engine.recorder();
             if recorder.active() {
@@ -739,6 +781,7 @@ impl App {
         self.quit |= ctrl_q;
         let ctrl_e = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E));
         self.audio.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D));
+        self.siggen.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G));
         if ctrl_e && self.on_file() {
             self.export.toggle(&self.viewer);
         }

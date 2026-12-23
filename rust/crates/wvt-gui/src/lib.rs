@@ -22,9 +22,10 @@ use wvt_io::recorder::RecordConfig;
 use wvt_io::snapshot::RgbImage;
 use wvt_live::device::StreamConfig;
 use wvt_live::publish::PublishConfig;
+use wvt_siggen::params::WaveformParams;
 
 use ui::App;
-pub use ui::{About, AudioStart, DeviceBook, LiveDefaults};
+pub use ui::{About, AudioStart, DeviceBook, GeneratorDefaults, LiveDefaults};
 pub use viewer::{Defaults, Overrides};
 use viewer::{Viewer, Wake};
 
@@ -33,6 +34,7 @@ use viewer::{Viewer, Wake};
 pub struct Start {
     pub defaults: Defaults,
     pub live: LiveDefaults,
+    pub generator: GeneratorDefaults,
     /// The git commit.
     pub build: String,
     /// The size of the interface; 1 = as the display wants it.
@@ -51,6 +53,9 @@ pub struct Start {
     /// Open the export window, for the channel or the view.
     pub export: bool,
     pub audio: AudioStart,
+    /// Open the generator window, with this waveform.
+    pub open_generator: bool,
+    pub waveform: Option<WaveformParams>,
     /// Stream from this device; there is no file then.
     pub device: Option<StreamConfig>,
     pub record: Option<RecordConfig>,
@@ -98,8 +103,12 @@ impl Program {
         ui::style(ctx);
         let repaint = ctx.clone();
         let wake: Wake = Arc::new(move || repaint.request_repaint());
-        let mut app = App::new(Viewer::new(start.defaults.clone(), wake), &start.live, !start.headless);
+        let mut app =
+            App::new(Viewer::new(start.defaults.clone(), wake), &start.live, &start.generator, !start.headless);
         app.about = About { build: start.build.clone(), renderer };
+        if start.open_generator {
+            app.siggen.open_with(start.waveform.as_ref());
+        }
         let v = &mut app.viewer;
         if let Some(d) = &start.device {
             log_info!("main", "starting device {}{}{}", d.driver, if d.args.is_empty() { "" } else { ":" }, d.args);
@@ -174,6 +183,7 @@ impl Program {
         self.idle = if busy { 0 } else { self.idle + 1 };
         // A stream is never idle: the waterfall must have some rows.
         let complete = if live.running() { live.rows_received >= 90 } else { self.idle > 10 };
+        let complete = complete && !self.app.siggen.previewing();
         if !(self.frame > 20 && complete || self.frame > 3000) {
             return Next::Frame;
         }

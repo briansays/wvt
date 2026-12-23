@@ -107,6 +107,8 @@ pub struct Options {
 
     /// An option set a value of the generator.
     pub have_gen: bool,
+    /// --siggen
+    pub open_gen: bool,
     pub gen: WaveformParams,
     pub have_offset: bool,
     pub have_sweep: bool,
@@ -185,6 +187,7 @@ impl Options {
             publish_format: None,
             publish_ttl: cfg.zmq_ttl,
             have_gen: false,
+            open_gen: false,
             gen: WaveformParams::default(),
             have_offset: false,
             have_sweep: false,
@@ -785,7 +788,7 @@ pub const BARE_WRITE_CONFIG: &str = "\u{1}config-folder";
 
 fn generator(c: &mut Cli<Options>) {
     c.section("signal generator (-c sets the center frequency, -r the sample rate):");
-    c.add("--siggen", "", "open the signal generator window", flag(|_| ()));
+    c.add("--siggen", "", "open the signal generator window", flag(|o| o.open_gen = true));
     c.add("--gen", "cw|pulsed|playback", "waveform mode (also opens the window)", |o, v| {
         const MODES: [(&str, GenMode); 3] =
             [("cw", GenMode::Cw), ("pulsed", GenMode::Pulsed), ("playback", GenMode::Playback)];

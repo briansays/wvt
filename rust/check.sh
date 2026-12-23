@@ -40,6 +40,8 @@ SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
 # The SDK of the Sidekiq is not for Windows.
 RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features rtlsdr-sim,bb60-sim,uhd-sim"
 RADIO_TESTS="-p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim --locked --lib --test rtlsdr --test bb60 --test uhd --test skiq"
+# The transmitter of the generator window.
+TX_TESTS="-p wvt-gui --features uhd-sim --locked generator::"
 
 check_rust() (
     set -ex
@@ -54,6 +56,7 @@ check_rust() (
     cargo "+$RUST_MIN" check --workspace --exclude wvt-gui --all-targets --locked
     WVT_NEED_GPU=1 cargo test --workspace --locked
     cargo test $RADIO_TESTS
+    cargo test $TX_TESTS
 )
 check_mac() (
     set -ex

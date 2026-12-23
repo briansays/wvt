@@ -172,9 +172,9 @@ fn run(all: Vec<OsString>) -> Run {
             print(table.help(
                 "usage: wvt-rs [options] [file]\n\n\
                  The functions of wvt that need no window: --analyze-out, --extract-out, --audio-out, --gen-out,\n\
-                 --no-gui with --record or --publish, and the lists; and the window for recordings and live\n\
-                 streams, if wvt-rs is built with it. The options are those of wvt; the ones for the generator,\n\
-                 the Analysis window and the GPU have no function in wvt-rs yet.\n",
+                 --no-gui with --record or --publish, and the lists; and the window for recordings, live\n\
+                 streams and the signal generator, if wvt-rs is built with it. The options are those of wvt; the\n\
+                 ones for the Analysis window and the GPU have no function in wvt-rs yet.\n",
             ));
             return Ok(());
         }
@@ -210,7 +210,7 @@ fn run(all: Vec<OsString>) -> Run {
         return generate_or_transmit(&o, cfg, &limits);
     }
     let publish = prepare_device(&mut o, &setup)?;
-    run_files_and_streams(&setup, &o, files.last().map(|f| f.as_ref()), publish)
+    run_files_and_streams(&setup, &o, &limits, files.last().map(|f| f.as_ref()), publish)
 }
 
 // ---- the lists and the configuration --------------------------------------------------
@@ -709,7 +709,13 @@ fn record_config(o: &Options, prefix: &BString) -> RecordConfig {
         ..Default::default()
     }
 }
-fn run_files_and_streams(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
+fn run_files_and_streams(
+    setup: &Setup,
+    o: &Options,
+    limits: &TxLimits,
+    file: Option<&BStr>,
+    publish: Option<PublishConfig>,
+) -> Run {
     let audio = audio_params(o);
     let have = |s: &BString| !s.is_empty();
     if have(&o.analyze_out) {
@@ -769,11 +775,11 @@ fn run_files_and_streams(setup: &Setup, o: &Options, file: Option<&BStr>, publis
     if o.headless && !have(&o.screenshot) && !have(&o.session_out) {
         return Err(usage("--headless needs --screenshot or --session-out"));
     }
-    window(setup, o, file, publish)
+    window(setup, o, limits, file, publish)
 }
 
 #[cfg(not(feature = "window"))]
-fn window(_: &Setup, _: &Options, _: Option<&BStr>, _: Option<PublishConfig>) -> Run {
+fn window(_: &Setup, _: &Options, _: &TxLimits, _: Option<&BStr>, _: Option<PublishConfig>) -> Run {
     Err(usage(
         "this wvt-rs is built without its window: use a function without one (--analyze-out, --extract-out, \
          --audio-out, --gen-out, --no-gui; see --help), or build it with --features window",
@@ -807,10 +813,9 @@ impl wvt_gui::DeviceBook for Devices {
 
 /// The window of the program: the viewer of recordings, and live streams.
 #[cfg(feature = "window")]
-fn window(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
+fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let cfg = &setup.cfg;
     let missing = [
-        (o.have_gen, "the signal generator"),
         (o.analyze.is_some(), "--analyze without --analyze-out"),
         (!o.suppress.is_empty(), "--suppress without --extract-out"),
     ];
@@ -857,6 +862,21 @@ fn window(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<Publi
             band_ci16: o.extract_ci16,
         },
         live,
+        generator: wvt_gui::GeneratorDefaults {
+            file: FileGenConfig {
+                rec: RecordConfig {
+                    name: OutputName::Prefix(wvt_common::os::join(&cfg.siggen_folder, &cfg.siggen_name)),
+                    container: if o.container_given { o.container } else { cfg.siggen_container },
+                    blue: o.blue.layout(),
+                    ..Default::default()
+                },
+                fmt: o.gen_sample,
+                ..Default::default()
+            },
+            limits: limits.clone(),
+        },
+        open_generator: o.have_gen || o.open_gen,
+        waveform: o.have_gen.then(|| o.gen.clone()),
         device: o.have_device.then(|| o.dev.clone()),
         record: o.record.as_ref().map(|prefix| record_config(o, prefix)),
         publish,

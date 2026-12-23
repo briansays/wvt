@@ -11,7 +11,7 @@ use super::live::{default_gain, first_address, Formats, Live, UNKNOWN};
 use crate::plot::text_width;
 use crate::viewer::Viewer;
 
-fn driver_name(driver: &str) -> &'static str {
+pub(super) fn driver_name(driver: &str) -> &'static str {
     match driver {
         "rtlsdr" => "RTL-SDR",
         "uhd" => "USRP",

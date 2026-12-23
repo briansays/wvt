@@ -1,15 +1,19 @@
 //! The whole window with events in place of a mouse and a keyboard. It is laid out, not drawn.
+mod generator;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bstr::ByteSlice;
 use egui::{pos2, vec2, Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Shape};
+use wvt_common::num::fmt_si;
 use wvt_common::os;
 use wvt_io::format::SampleFormat;
 use wvt_io::marker::MeasPlot;
 use wvt_io::recorder::{OutputName, RecordConfig};
 use wvt_io::snapshot::SnapPlot;
 use wvt_live::device::StreamConfig;
+use wvt_siggen::bus::bus;
 
 use super::{App, LiveDefaults};
 use crate::axis::View;
@@ -42,7 +46,12 @@ impl Bench {
         std::fs::write(&file, samples.flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).unwrap();
         let ctx = Context::default();
         super::style(&ctx);
-        let mut app = App::new(Viewer::new(Defaults::default(), Arc::new(|| ())), &LiveDefaults::default(), false);
+        let mut app = App::new(
+            Viewer::new(Defaults::default(), Arc::new(|| ())),
+            &LiveDefaults::default(),
+            &Default::default(),
+            false,
+        );
         let o = Overrides {
             format: Some((SampleFormat::ALL[0], false)),
             rate: Some(FS),

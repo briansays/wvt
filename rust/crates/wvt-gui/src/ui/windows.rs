@@ -235,7 +235,10 @@ impl App {
             self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
         }
         let live = self.live.on.then_some(&self.live);
-        self.audio.window(ctx, &mut self.viewer, self.dialogs, live);
+        self.audio.window(ctx, &mut self.viewer, self.dialogs, live, self.siggen.open);
+        let (v, live, dialogs) = (&mut self.viewer, &mut self.live, self.dialogs);
+        self.siggen.window(ctx, &mut super::siggen::Around { v, live, dialogs });
+        self.grant();
         help(ctx, &mut self.help_open);
         self.about_window(ctx);
     }
@@ -362,7 +365,12 @@ const MOUSE: [(&str, &str); 10] = [
 ];
 
 fn help(ctx: &Context, open: &mut bool) {
-    let everywhere = [("Ctrl+E", "Export region window"), ("Ctrl+D", "Audio window"), ("Ctrl+Q", "Quit")];
+    let everywhere = [
+        ("Ctrl+E", "Export region window"),
+        ("Ctrl+D", "Audio window"),
+        ("Ctrl+G", "Signal generator"),
+        ("Ctrl+Q", "Quit"),
+    ];
     let text = [
         ("Ctrl+C / Ctrl+X", "Copy / cut the selected text to the system clipboard"),
         ("Ctrl+V", "Paste from the system clipboard"),

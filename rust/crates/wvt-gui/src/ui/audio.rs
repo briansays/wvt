@@ -393,13 +393,23 @@ impl Audio {
     }
 
     // --- the window ---------------------------------------------------------
-    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, dialogs: bool, live: Option<&Live>) {
+    /// `generator`: that window is open too.
+    pub(super) fn window(
+        &mut self,
+        ctx: &Context,
+        v: &mut Viewer,
+        dialogs: bool,
+        live: Option<&Live>,
+        generator: bool,
+    ) {
         if !self.open {
             return;
         }
         let mut open = true;
         let screen = ctx.content_rect();
-        let at = [(screen.right() - LINE * 31.0).max(0.0), LINE * 3.0];
+        // Beside the generator.
+        let left = LINE * if generator { 66.0 } else { 31.0 };
+        let at = [(screen.right() - left).max(0.0), LINE * 3.0];
         let height = (screen.height() - LINE * 5.0).min(LINE * 40.0);
         let window = Window::new("Audio").open(&mut open).collapsible(false).default_pos(at);
         window.default_size([LINE * 29.0, height]).min_width(LINE * 22.0).show(ctx, |ui| {
@@ -705,7 +715,7 @@ impl Audio {
 /// The width of the fields, in characters.
 const FIELD: f32 = 36.0;
 
-fn form(ui: &mut Ui, name: &str, rows: impl FnOnce(&mut Ui)) {
+pub(super) fn form(ui: &mut Ui, name: &str, rows: impl FnOnce(&mut Ui)) {
     let grid = egui::Grid::new(name).num_columns(2).min_col_width(em(ui) * 7.0);
     grid.spacing([8.0, 4.0]).show(ui, rows);
 }

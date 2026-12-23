@@ -3675,6 +3675,7 @@ dependencies = [
  "wvt-io",
  "wvt-live",
  "wvt-net",
+ "wvt-siggen",
 ]
 
 [[package]]
