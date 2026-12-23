@@ -189,6 +189,8 @@ pub struct Viewer {
     pub db: (f32, f32),
     pub auto_db: bool,
     pub colormap: usize,
+    /// Of the persistence spectra, live and in the analysis: rare signals show.
+    pub density_log: bool,
     pub show_peak: bool,
     pub left_frac: f32,
     pub spec_frac: f32,
@@ -227,9 +229,10 @@ pub struct Viewer {
     pub defaults: Defaults,
     /// Asks for a frame, from any thread.
     pub wake: Wake,
-    /// The Analysis and the Suppression window of the session that was opened. The windows are
-    /// not here yet: saving the session again keeps what it says about them.
-    other_windows: (Json, Json),
+    /// The Analysis window in the session that was opened, until the window takes it.
+    pub analysis: Option<Json>,
+    /// The Suppression window is not here yet: saving the session again keeps what it says.
+    suppress: Json,
 }
 
 /// Warnings of an empty spectrum, so that they don't flood the log.
@@ -283,6 +286,7 @@ impl Viewer {
             db: (d.db_min.unwrap_or(-110.0) as f32, d.db_max.unwrap_or(-20.0) as f32),
             auto_db: d.db_min.is_none() && d.db_max.is_none(),
             colormap,
+            density_log: true,
             show_peak: true,
             left_frac: 0.45,
             spec_frac: 0.25,
@@ -310,7 +314,8 @@ impl Viewer {
             overview: None,
             defaults,
             wake,
-            other_windows: (Json::Null, Json::Null),
+            analysis: None,
+            suppress: Json::Null,
         }
     }
 
@@ -806,7 +811,7 @@ impl Viewer {
     }
 
     // --- sessions (issue #76) -----------------------------------------------
-    pub fn session(&self) -> Session {
+    pub fn session(&self, analysis: Json) -> Session {
         let d = &self.demod;
         Session {
             file: os::absolute(self.path()),
@@ -864,16 +869,17 @@ impl Viewer {
             points: self.points.shown,
             pt: self.points.at,
             bookmarks: self.bookmarks.clone(),
-            analysis: self.other_windows.0.clone(),
-            suppress: self.other_windows.1.clone(),
+            analysis,
+            suppress: self.suppress.clone(),
             ..Default::default()
         }
     }
-    pub fn save_session(&self, path: &[u8], overwrite: bool) -> Result<(), String> {
+    /// `analysis`: the state of its window.
+    pub fn save_session(&self, path: &[u8], overwrite: bool, analysis: Json) -> Result<(), String> {
         if self.file.is_none() {
             return Err("no file is open".into());
         }
-        self.session().save(path, overwrite)
+        self.session(analysis).save(path, overwrite)
     }
     fn open_session(&mut self, path: &BStr) -> bool {
         let s = match Session::load(path) {
@@ -942,7 +948,7 @@ impl Viewer {
         (self.show_time_markers, self.show_freq_markers) = (s.t_markers, s.f_markers);
         (self.time_markers, self.freq_markers) = ([s.tm1, s.tm2], [s.fm1, s.fm2]);
         self.points = Points::new(s.points, s.pt);
-        self.other_windows = (s.analysis.clone(), s.suppress.clone());
+        (self.analysis, self.suppress) = (Some(s.analysis.clone()), s.suppress.clone());
         self.bookmarks.clone_from(&s.bookmarks);
         if s.t1 > s.t0 {
             self.set_view(s.t0, s.t1);

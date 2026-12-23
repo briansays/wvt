@@ -1,0 +1,459 @@
+//! The Analysis window: one tab for each kind of `wvt_dsp::analysis`, for recordings only. Every
+//! tab has the same input: a region of the recording, through the channel filter of the viewer.
+//! Only the open tab calculates; each tab keeps its last result, so that it shows again at once.
+mod levels;
+mod session;
+
+use std::sync::Arc;
+
+use egui::{vec2, Color32, Context, ScrollArea, Ui, Window};
+use wvt_common::log_debug;
+use wvt_common::num::fmt_si;
+use wvt_dsp::analysis::{compute, recording_gaps, AnaKind, AnaRegion, AnaReq, AnaRes, HistQty, Output, RdRef};
+use wvt_dsp::engine::ChannelReader;
+use wvt_dsp::filter::WindowType;
+use wvt_dsp::worker::Worker;
+
+use super::fields::{choose, combo, label, si_field, weak, width, LINE, WARN};
+use super::pictures::Picture;
+use super::windows::Snapshots;
+use crate::axis::View;
+use crate::plot::em;
+use crate::viewer::{Viewer, Wake};
+
+const A: Color32 = Color32::from_rgb(153, 217, 255);
+const B: Color32 = Color32::from_rgb(230, 102, 77);
+const C: Color32 = Color32::from_rgb(128, 230, 128);
+const KINDS: usize = AnaKind::ALL.len();
+
+/// Which samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Region {
+    View,
+    Markers,
+    Bookmark,
+    Segment,
+}
+impl Region {
+    /// With the names in a session and in the list.
+    const ALL: [(Region, &'static str, &'static str); 4] = [
+        (Region::View, "view", "View"),
+        (Region::Markers, "markers", "Time markers"),
+        (Region::Bookmark, "bookmark", "Bookmark"),
+        (Region::Segment, "segment", "Whole segment"),
+    ];
+}
+
+/// How the bits of a demodulation are written, with the names in a session.
+const BIT_VIEWS: [&str; 3] = ["text", "hex", "raster"];
+
+/// The settings that only change what is shown, or where the request gets a value from.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Look {
+    pub(super) max_hold: bool,
+    min_hold: bool,
+    pub(super) quantity: HistQty,
+    pub(super) log_counts: bool,
+    /// The constellation has one point for each symbol of the Symbols tab.
+    symbols_only: bool,
+    point_density: bool,
+    /// The template is a bookmark, not between the time markers.
+    template_bookmark: bool,
+    template: usize,
+    /// Look for the template in the view, not in the whole segment.
+    search_view: bool,
+    cyclo_range: f64,
+    /// Meters and m/s, not seconds and Hz.
+    meters: bool,
+    viewer_cursors: bool,
+    bits: usize,
+    invert: bool,
+    lsb_first: bool,
+    row_bits: i64,
+    row_offset: i64,
+    pattern: String,
+    rows_at_pattern: bool,
+    error_plot: i64,
+    bits_file: String,
+}
+impl Default for Look {
+    fn default() -> Look {
+        Look {
+            max_hold: true,
+            min_hold: false,
+            quantity: HistQty::I,
+            log_counts: false,
+            symbols_only: false,
+            point_density: true,
+            template_bookmark: false,
+            template: 0,
+            search_view: false,
+            cyclo_range: 40.0,
+            meters: false,
+            viewer_cursors: false,
+            bits: 0,
+            invert: false,
+            lsb_first: false,
+            row_bits: 64,
+            row_offset: 0,
+            pattern: String::new(),
+            rows_at_pattern: false,
+            error_plot: 0,
+            bits_file: "~/wvt-recordings/bits.txt".into(),
+        }
+    }
+}
+
+/// What a tab keeps.
+struct Tab {
+    result: Option<Arc<AnaRes>>,
+    /// The axes of its plot. A new result sets them once; then they pan and zoom freely.
+    x: View,
+    y: View,
+    fit: bool,
+}
+
+pub struct Analysis {
+    pub open: bool,
+    pub(super) tab: AnaKind,
+    pub(super) region: Region,
+    bookmark: usize,
+    /// Through the channel filter of the viewer, when that is on.
+    use_channel: bool,
+    pub(super) max_samples: f64,
+    /// The settings of all tabs. The kind and the region are set for each request.
+    pub(super) req: AnaReq,
+    pub(super) look: Look,
+    worker: Worker<AnaReq, AnaRes>,
+    tabs: [Tab; KINDS],
+    density: Picture,
+    points: Picture,
+    /// The report of a tab that has no plots yet.
+    report: Option<(AnaKind, String)>,
+    /// `Viewer::opened` of the results.
+    recording: u32,
+}
+
+impl Analysis {
+    pub fn new(wake: Wake) -> Analysis {
+        let empty = |_| Tab { result: None, x: View::new(0.0, 1.0), y: View::new(0.0, 1.0), fit: false };
+        Analysis {
+            open: false,
+            tab: AnaKind::Measure,
+            region: Region::View,
+            bookmark: 0,
+            use_channel: true,
+            max_samples: 16e6,
+            req: AnaReq::default(),
+            look: Look::default(),
+            worker: Worker::new("analysis", |r: &AnaReq, c, p| compute(r, c, Some(p)), move || wake()),
+            tabs: std::array::from_fn(empty),
+            density: Picture::default(),
+            points: Picture::default(),
+            report: None,
+            recording: 0,
+        }
+    }
+    /// The settings before a bad one of the window stay; those of a tab only if all are good.
+    pub fn open_on(&mut self, tab: AnaKind, options: &str, rate: f64) -> Result<(), String> {
+        (self.open, self.tab) = (true, tab);
+        let mut rest = Vec::new();
+        for option in options.split(',') {
+            match option.split_once('=') {
+                Some(("cursors", v)) => self.look.viewer_cursors = v != "0",
+                Some(("bits", v)) => {
+                    let bad = || format!("bits wants text, hex or raster (got '{v}')");
+                    self.look.bits = BIT_VIEWS.iter().position(|b| *b == v).ok_or_else(bad)?;
+                }
+                _ => rest.push(option),
+            }
+        }
+        let mut r = self.req.clone();
+        r.reg.src.fs = rate;
+        r.set_options(&rest.join(","))?;
+        self.max_samples = r.reg.max_samples as f64;
+        self.req = r;
+        Ok(())
+    }
+    /// Of the open tab, and the axes of its plot.
+    #[cfg(test)]
+    pub(super) fn shown(&self) -> (Option<&AnaRes>, View, View) {
+        let t = &self.tabs[self.tab as usize];
+        (t.result.as_deref(), t.x, t.y)
+    }
+    pub fn busy(&self) -> bool {
+        self.worker.busy()
+    }
+
+    // --- the results --------------------------------------------------------
+    pub fn poll(&mut self, v: &Viewer) {
+        if self.recording != v.opened {
+            self.recording = v.opened;
+            self.tabs.iter_mut().for_each(|t| t.result = None);
+            self.report = None;
+            self.worker.invalidate();
+        }
+        while let Some(r) = self.worker.take() {
+            // For a file or a format that is not open any more.
+            if r.req.reg.src != v.source() {
+                continue;
+            }
+            let (kind, samples, ms) = (r.req.kind, r.used, r.seconds * 1e3);
+            match &r.out {
+                Err(e) => log_debug!("analysis", "{}: {e}", kind.name()),
+                Ok(_) => log_debug!("analysis", "{}: {samples} samples in {ms:.0} ms", kind.name()),
+            }
+            match kind {
+                AnaKind::Spectrum => self.density.stale(),
+                AnaKind::Constellation => self.points.stale(),
+                _ => {}
+            }
+            if self.report.as_ref().is_some_and(|(k, _)| *k == kind) {
+                self.report = None;
+            }
+            let t = &mut self.tabs[kind as usize];
+            (t.result, t.fit) = (Some(Arc::new(r)), true);
+        }
+    }
+    /// The rate and the time of a symbol center that the Symbols tab found.
+    fn symbol_clock(&self) -> Option<(f64, f64)> {
+        match &self.tabs[AnaKind::Symbols as usize].result.as_ref()?.out {
+            Ok(Output::Symbols(s)) if s.rate > 0.0 => Some((s.rate, s.t0)),
+            _ => None,
+        }
+    }
+
+    // --- the request --------------------------------------------------------
+    /// The samples and the channel; or why there are none.
+    fn region(&self, v: &Viewer) -> Result<AnaRegion, String> {
+        let (t0, t1) = match self.region {
+            Region::View => (v.time.min, v.time.max),
+            Region::Markers if !v.show_time_markers => {
+                return Err("Turn on the time markers (View > Time markers, or T), and put them on the signal.".into())
+            }
+            Region::Markers => ends(v.time_markers),
+            Region::Bookmark => {
+                let none = "There is no bookmark. Add one with the bookmark button (or B), or select a bookmark.";
+                let b = v.bookmarks.get(self.bookmark).ok_or(none)?;
+                (b.t0, b.t1)
+            }
+            Region::Segment => (v.begin(), v.end()),
+        };
+        let (s0, s1) = samples(v, t0, t1);
+        if s1 - s0 < 16 {
+            return Err("The region is too short. Select a longer region.".into());
+        }
+        let chan = (self.use_channel && v.demod.chan_on).then_some(v.demod.chan);
+        Ok(AnaRegion { src: v.source(), s0, s1, chan, max_samples: self.max_samples as i64 })
+    }
+    /// The template of a search in input samples; or why there is none.
+    fn template(&self, v: &Viewer) -> Result<(i64, i64), String> {
+        let (t0, t1) = if self.look.template_bookmark {
+            let none = "Select the bookmark that has the signal to find.";
+            let b = v.bookmarks.get(self.look.template).ok_or(none)?;
+            (b.t0, b.t1)
+        } else if v.show_time_markers {
+            ends(v.time_markers)
+        } else {
+            return Err("Turn on the time markers (T) and put them around the signal to find.".into());
+        };
+        Ok(((t0 * v.fs).round() as i64, (t1 * v.fs).round() as i64))
+    }
+    fn request(&self, reg: AnaRegion, v: &Viewer) -> Result<AnaReq, String> {
+        let mut r = AnaReq { kind: self.tab, reg, ..self.req.clone() };
+        match self.tab {
+            AnaKind::Spectrum => r.spectrum.band = v.show_freq_markers.then(|| ends(v.freq_markers)),
+            AnaKind::Correlation if r.corr.search => {
+                r.corr.template = self.template(v)?;
+                r.corr.range = if self.look.search_view { samples(v, v.time.min, v.time.max) } else { v.seg };
+            }
+            AnaKind::RangeDoppler => {
+                r.rdop.gaps = recording_gaps(&v.annotations);
+                r.rdop.template = if r.rdop.reference == RdRef::Template { self.template(v)? } else { (0, 0) };
+            }
+            AnaKind::Constellation => {
+                let clock = self.symbol_clock().filter(|_| self.look.symbols_only);
+                (r.cons.symbol_rate, r.cons.symbol_t0) = clock.unwrap_or_default();
+            }
+            _ => {}
+        }
+        Ok(r.only_kind())
+    }
+
+    // --- the window ---------------------------------------------------------
+    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, snapshots: &mut Snapshots) {
+        if !self.open {
+            return;
+        }
+        let screen = ctx.content_rect();
+        let size = vec2(LINE * 62.0, LINE * 42.0).min(screen.size() - egui::Vec2::splat(LINE * 6.0));
+        let mut open = true;
+        let window = Window::new("Analysis").id(egui::Id::unique("analysis")).open(&mut open).collapsible(false);
+        let window = window.default_pos(screen.min + egui::Vec2::splat(LINE * 4.0)).default_size(size);
+        window.show(ctx, |ui| {
+            if v.file.is_none() {
+                ui.label(weak("Open a file first. The analysis tools work on the file viewer's data."));
+                return;
+            }
+            self.contents(ui, v, snapshots);
+        });
+        self.open = open;
+    }
+
+    fn contents(&mut self, ui: &mut Ui, v: &mut Viewer, snapshots: &mut Snapshots) {
+        ui.horizontal_wrapped(|ui| self.input_row(ui, v));
+        let reg = self.region(v);
+        ui.label(weak(match &reg {
+            Ok(g) => described(g),
+            Err(_) => " ".into(),
+        }));
+        ui.horizontal_wrapped(|ui| {
+            for k in AnaKind::ALL {
+                ui.selectable_value(&mut self.tab, k, k.label());
+            }
+        });
+        let k = self.tab as usize;
+        let request = reg.and_then(|g| self.request(g, v));
+        if let Ok(r) = &request {
+            if self.tabs[k].result.as_ref().is_none_or(|old| old.req != *r) {
+                self.worker.submit(r);
+            }
+        }
+        let result = self.tabs[k].result.clone();
+        self.status(ui, request.as_ref().err(), result.as_deref());
+        ui.separator();
+        // An old result stays until the new one is there.
+        let shown = result.as_deref().filter(|r| r.out.is_ok() && request.is_ok());
+        match self.tab {
+            AnaKind::Measure => self.measurements(ui, shown, snapshots),
+            AnaKind::Spectrum => self.spectrum(ui, shown, v, snapshots),
+            AnaKind::Histogram => self.histogram(ui, shown, snapshots),
+            AnaKind::Constellation => self.constellation(ui, shown, v, snapshots),
+            _ => self.text_report(ui, shown),
+        }
+    }
+
+    fn input_row(&mut self, ui: &mut Ui, v: &Viewer) {
+        ui.label("Region");
+        let all = Region::ALL.map(|(r, _, name)| (r, name.to_string()));
+        ui.scope(|ui| choose(ui, "region", &mut self.region, 15.0, all)).response.on_hover_text(
+            "The samples to analyze: the time range of the view, between the time markers,\n\
+             of a bookmark, or the whole loaded segment.",
+        );
+        if self.region == Region::Bookmark {
+            bookmark(ui, "bookmark", v, &mut self.bookmark);
+        }
+        ui.checkbox(&mut self.use_channel, "Channel filter").on_hover_text(
+            "On: analyze the output of the viewer's channel filter (when it is on).\n\
+             Off: analyze the full band of the file.",
+        );
+        label(ui, "Max samples", width(ui, 8.0));
+        let tip = "The most samples that the histogram, constellation, correlation, symbol,\n\
+                   cyclostationary, demodulation and phase noise tabs hold in memory (8 bytes each).\n\
+                   The measurement, spectrum, pulse and detection tabs read the whole region in blocks.";
+        if let Some(n) = si_field(ui, "max samples", self.max_samples, "", 8.0, tip) {
+            self.max_samples = n.clamp(1e4, 256e6);
+        }
+    }
+
+    fn status(&self, ui: &mut Ui, why: Option<&String>, result: Option<&AnaRes>) {
+        if let Some(why) = why {
+            ui.colored_label(WARN, why);
+        } else if self.worker.busy() {
+            let part = self.worker.progress().map_or(String::new(), |p| format!(" {:.0} %", (p * 100.0).floor()));
+            ui.label(weak(format!("Calculating...{part}")));
+        } else if let Some(r) = result {
+            match &r.out {
+                Err(e) => drop(ui.colored_label(WARN, e)),
+                Ok(_) => {
+                    let cut = "  (the first part of the region only: see Max samples)";
+                    let cut = if r.used < r.wanted { cut } else { "" };
+                    let used = fmt_si(r.used as f64, "", 4);
+                    ui.label(weak(format!("{used} samples in {:.0} ms{cut}", r.seconds * 1e3)));
+                }
+            }
+        } else {
+            ui.label(" ");
+        }
+    }
+
+    /// In place of the controls and the plots that a tab does not have yet.
+    fn text_report(&mut self, ui: &mut Ui, r: Option<&AnaRes>) {
+        ui.label(weak("The settings and the plots of this tab are not in wvt-rs yet. This is its report:"));
+        let Some(r) = r else { return };
+        let (_, text) = self.report.take().filter(|(k, _)| *k == r.req.kind).unwrap_or_else(|| {
+            let lines: Vec<String> = r.report().lines().take(200).map(str::to_owned).collect();
+            (r.req.kind, lines.join("\n"))
+        });
+        ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| ui.monospace(&text));
+        self.report = Some((r.req.kind, text));
+    }
+}
+
+/// The input as text.
+fn described(g: &AnaRegion) -> String {
+    let rd = ChannelReader::new(&g.src, g.chan);
+    let (fs, n) = (g.src.fs, rd.out_index(g.s1) - rd.out_index(g.s0));
+    let time = |s: i64, digits| fmt_si(s as f64 / fs, "s", digits);
+    let band = match &g.chan {
+        Some(c) => format!("channel at {}, {} wide", fmt_si(rd.center(), "Hz", 7), fmt_si(c.bw, "Hz", 4)),
+        None => "full band".into(),
+    };
+    format!(
+        "{} to {} ({}), {} samples at {}, {band}",
+        time(g.s0, 7),
+        time(g.s1, 7),
+        time(g.s1 - g.s0, 4),
+        fmt_si(n as f64, "", 4),
+        fmt_si(rd.rate(), "S/s", 5)
+    )
+}
+
+fn ends([a, b]: [f64; 2]) -> (f64, f64) {
+    (a.min(b), a.max(b))
+}
+/// The samples of a time range, inside the segment.
+fn samples(v: &Viewer, t0: f64, t1: f64) -> (i64, i64) {
+    let inside = |s: f64| (s as i64).clamp(v.seg.0, v.seg.1);
+    (inside((t0 * v.fs).floor()), inside((t1 * v.fs).ceil()))
+}
+
+// --- the controls that the tabs share ---------------------------------------
+fn bookmark(ui: &mut Ui, name: &str, v: &Viewer, at: &mut usize) {
+    let now = v.bookmarks.get(*at).map_or("(none)".into(), |b| b.name.to_string());
+    combo(ui, name, &now, 18.0, |ui| {
+        for (k, b) in v.bookmarks.iter().enumerate() {
+            ui.selectable_value(at, k, b.name.to_string());
+        }
+    });
+}
+fn fft_size(ui: &mut Ui, n: &mut i64) {
+    label(ui, "FFT size", width(ui, 9.0));
+    // Also one from the command line that the list does not have.
+    let other = Some(*n).filter(|n| *n < 256);
+    let all = other.into_iter().chain((8..=20).map(|k| 1 << k));
+    choose(ui, "fft size", n, 9.0, all.map(|n| (n, n.to_string())));
+}
+fn fft_window(ui: &mut Ui, w: &mut WindowType) {
+    label(ui, "Window", width(ui, 15.0));
+    choose(ui, "fft window", w, 15.0, WindowType::ALL.map(|w| (w, w.name().to_string())));
+}
+/// "-" for a value that is not known.
+fn number(v: f64, decimals: usize, unit: &str) -> String {
+    if v.is_finite() {
+        format!("{v:.decimals$} {unit}")
+    } else {
+        "-".into()
+    }
+}
+/// From the smallest to the largest value, and `more` on both sides.
+fn around<'a>(values: impl IntoIterator<Item = &'a f64>, more: f64) -> View {
+    let none = (f64::INFINITY, f64::NEG_INFINITY);
+    let finite = values.into_iter().filter(|v| v.is_finite());
+    let (lo, hi) = finite.fold(none, |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    if lo <= hi {
+        View::new(lo - more, hi + more)
+    } else {
+        View::new(-more, more)
+    }
+}

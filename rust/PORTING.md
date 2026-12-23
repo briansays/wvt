@@ -41,7 +41,7 @@ processing on the CPU, the generator and the audio) and 3 (the network and `wvt-
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
 hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
 region, the audio, the live window and the generator are done (streams and transmissions with
-simulated devices); the analysis and the suppression follow.
+simulated devices), and the first four tabs of the analysis. The other tabs and the suppression follow.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -96,11 +96,14 @@ crates stay at the `rust-version` of `Cargo.toml`.
 | `app/app`, `app/app_menu`, `app/app_audio`, `app/app_export`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
 | `app/app_live` | `wvt_gui::ui::{live, device, stream}`, `history` | 7f45085 |
 | `app/app_siggen`, `app/app_chain` | `wvt_gui::ui::{siggen, chain, transmit}` | 7f45085 |
+| `app/app_analysis` (the window, the first four tabs, the session) | `wvt_gui::ui::analysis` | 7f45085 |
 | ImPlot | `wvt_gui::plot`, `axis` | |
 | `app/platform_headless`, `app/sw_renderer` | `wvt_gui::offscreen` | |
 
-Not in the window yet, so there is no button for it: the Analysis and the Suppression windows. A
-session that wvt-rs opens keeps their settings when it is saved.
+Not in the window yet, so there is no button for it: the Suppression window. A session that wvt-rs
+opens keeps its settings when it is saved. The Analysis window has all its tabs; those after the
+Constellation show their report as text, without controls and plots, until they are ported. All
+the settings are in the sessions.
 
 - `ui/tests.rs` moves a made-up mouse over the whole window and finds the controls by their
   texts. It needs no graphics driver. `ui/tests/generator.rs` does so with the generator; the

@@ -387,7 +387,7 @@ pub(super) fn color_bar(ui: &mut Ui, height: f32, v: &Viewer) -> Rect {
     p.add(mesh);
     let range = View::new(v.db.0.into(), v.db.1.into());
     let font = TextStyle::Body.resolve(ui.style());
-    let ticks = crate::axis::y_ticks(range, bar.height(), em);
+    let ticks = crate::axis::y_ticks(range, Format::Plain, bar.height(), em);
     for db in ticks.at {
         let y = bar.bottom() - ((db - range.min) / range.span()) as f32 * bar.height();
         p.hline(bar.right() - 4.0..=bar.right(), y, Stroke::new(1.0, Color32::BLACK));

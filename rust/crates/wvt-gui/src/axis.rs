@@ -70,6 +70,8 @@ pub enum Format {
     /// An SI prefix for each value.
     Value(&'static str),
     Plain,
+    /// The axis has the base-10 logarithms of the values.
+    Log,
 }
 
 impl Format {
@@ -77,6 +79,7 @@ impl Format {
     pub fn text(self, value: f64, axis: View, step: f64) -> String {
         match self {
             Format::Plain => fmt_si_free(value),
+            Format::Log => wvt_common::num::fmt_g(10f64.powf(value), 3),
             Format::Value(unit) => fmt_si(value, unit, 4),
             Format::Si { unit, offset } => {
                 let largest = (axis.min - offset).abs().max((axis.max - offset).abs());
@@ -158,11 +161,13 @@ pub fn x_ticks(axis: View, format: Format, width: f32, em: f32, text_width: impl
 }
 
 /// Ticks for a y axis of `height` points.
-pub fn y_ticks(axis: View, height: f32, em: f32) -> Ticks {
+pub fn y_ticks(axis: View, format: Format, height: f32, em: f32) -> Ticks {
     if !(axis.span() > 0.0 && axis.span().is_finite() && height >= 1.0) {
         return Ticks::default();
     }
     let step = step_from(axis.span() * f64::from(em * 1.5 / height));
+    // Whole powers of ten, when there is one.
+    let step = if format == Format::Log && axis.span() >= 1.0 { step.max(1.0) } else { step };
     Ticks { at: multiples(axis.min, axis.max, step).collect(), step }
 }
 
@@ -201,7 +206,7 @@ mod tests {
         let t = x_ticks(View::new(98.83e6, 101.23e6), Format::Si { unit: "Hz", offset: 100.03e6 }, 800.0, 15.0, wide);
         assert!(t.at.iter().any(|v| (v - 100.03e6).abs() < 1.0), "{t:?}");
         assert_eq!(
-            y_ticks(View::new(-95.0, -15.0), 330.0, 15.0).at,
+            y_ticks(View::new(-95.0, -15.0), Format::Plain, 330.0, 15.0).at,
             [-90.0, -80.0, -70.0, -60.0, -50.0, -40.0, -30.0, -20.0]
         );
     }
@@ -214,7 +219,9 @@ mod tests {
                 let lo = lo + format.offset();
                 let axis = View::new(lo, lo + span);
                 for size in [40.0, 150.0, 500.0, 1400.0, 3000.0] {
-                    for t in [x_ticks(axis, format, size, 15.0, |s| s.len() as f32 * 8.0), y_ticks(axis, size, 15.0)] {
+                    for t in
+                        [x_ticks(axis, format, size, 15.0, |s| s.len() as f32 * 8.0), y_ticks(axis, format, size, 15.0)]
+                    {
                         let mut texts: Vec<_> = t.at.iter().map(|v| format.text(*v, axis, t.step)).collect();
                         let all = texts.len();
                         texts.dedup();

@@ -173,8 +173,8 @@ fn run(all: Vec<OsString>) -> Run {
                 "usage: wvt-rs [options] [file]\n\n\
                  The functions of wvt that need no window: --analyze-out, --extract-out, --audio-out, --gen-out,\n\
                  --no-gui with --record or --publish, and the lists; and the window for recordings, live\n\
-                 streams and the signal generator, if wvt-rs is built with it. The options are those of wvt; the\n\
-                 ones for the Analysis window and the GPU have no function in wvt-rs yet.\n",
+                 streams, the analysis and the signal generator, if wvt-rs is built with it. The options are those\n\
+                 of wvt; the ones for the GPU have no function in wvt-rs yet.\n",
             ));
             return Ok(());
         }
@@ -815,12 +815,8 @@ impl wvt_gui::DeviceBook for Devices {
 #[cfg(feature = "window")]
 fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let cfg = &setup.cfg;
-    let missing = [
-        (o.analyze.is_some(), "--analyze without --analyze-out"),
-        (!o.suppress.is_empty(), "--suppress without --extract-out"),
-    ];
-    if let Some((_, what)) = missing.into_iter().find(|m| m.0) {
-        return Err(usage(format!("the window of wvt-rs does not have this yet: use wvt for {what}")));
+    if !o.suppress.is_empty() {
+        return Err(usage("the window of wvt-rs does not have this yet: use wvt for --suppress without --extract-out"));
     }
     if o.gpu == GpuMode::On {
         return Err(Exit::error(1, "gpu", "wvt-rs does not use the GPU yet: drop --gpu on (and WVT_GPU, gpu)"));
@@ -898,6 +894,7 @@ fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, pu
         view: o.view,
         channel: o.chan,
         export: o.export_window,
+        analysis: o.analyze.map(|kind| (kind, o.analyze_opts.to_string())),
         audio: wvt_gui::AudioStart {
             play: o.have_audio.then(|| audio_params(o)),
             device: o.audio_device.to_string(),

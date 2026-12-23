@@ -7,6 +7,8 @@ use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const RUST: &str = env!("CARGO_BIN_EXE_wvt-rs");
@@ -602,8 +604,14 @@ fn stream(publisher: &Path, subscriber: &Path, address: &str, format: Option<For
 fn port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
+/// The streams are in real time: with all of them at once, a busy computer loses samples.
+static STREAMS: [Mutex<()>; 2] = [Mutex::new(()), Mutex::new(())];
+static NEXT_STREAM: AtomicUsize = AtomicUsize::new(0);
+
 fn both_ways(scheme: &str, format: Option<Format>) {
     let Some(cpp) = cpp() else { return };
+    let turn = &STREAMS[NEXT_STREAM.fetch_add(1, Ordering::Relaxed) % STREAMS.len()];
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     let rust = Path::new(RUST);
     for (from, to) in [(cpp.as_path(), rust), (rust, cpp.as_path())] {
         stream(from, to, &format!("{scheme}127.0.0.1:{}", port()), format);
@@ -866,9 +874,9 @@ fn viewer_sessions() {
     let mut r = Random(5);
     let noise: Vec<u8> = (0..400_000).map(|_| r.below(256) as u8).collect();
     p.write("noise.cs8", noise);
-    // The other windows are not in wvt-rs yet: their settings are not in its sessions.
+    // The Suppression window is not in wvt-rs yet: its settings are not in its sessions.
     let viewer = |text: &str| {
-        let own = |l: &&str| !l.starts_with("  \"analysis\"") && !l.starts_with("  \"suppress\"");
+        let own = |l: &&str| !l.starts_with("  \"suppress\"");
         text.lines().filter(own).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join("\n")
     };
     let read = |k: usize, name: &str| {
@@ -877,12 +885,17 @@ fn viewer_sessions() {
     };
     let same_view = |name: &str| assert_eq!(viewer(&read(0, name)), viewer(&read(1, name)), "{name}");
     let file = ["-f", "ci8", "-r", "1M", "-c", "433.92M", "noise.cs8"];
-    let cases: [&[&str]; 5] = [
+    let cases: [&[&str]; 9] = [
         &[],
         &["--view", "0.01:0.02", "--chan", "100k:50k"],
         &["--segment", "0.05:-1"],
         &["--segment", "0.05:0.1", "--view", "0:0.06"],
         &["--view", "0.5:0.6", "--chan", "-1M:20M"],
+        // The Analysis window, which is also in the sessions without it.
+        &["--analyze", "measure"],
+        &["--analyze", "spectrum", "--analyze-opt", "nfft=1000,window=flattop,overlap=75,density=1,density-step=2"],
+        &["--analyze", "histogram", "--analyze-opt", "bins=77,max-samples=20000,cursors=1,bits=hex"],
+        &["--analyze", "constellation", "--analyze-opt", "carrier=1.5k,power=8,rate=9600,t0=0.1,smooth=9"],
     ];
     for (k, more) in cases.into_iter().enumerate() {
         let name = format!("s{k}.json");
@@ -903,6 +916,17 @@ fn viewer_sessions() {
         ("\"squelch\": false", "\"squelch\": true"),
         ("\"time\": false", "\"time\": true"),
         ("\"auto_db\": true", "\"auto_db\": false"),
+        ("\"region\": \"view\"", "\"region\": \"bookmark\""),
+        ("\"tab\": \"measure\"", "\"tab\": \"histogram\""),
+        ("\"overlap\": 0.5", "\"overlap\": 7"),
+        ("\"density_log\": true", "\"density_log\": false"),
+        ("\"show\": \"I\"", "\"show\": \"FM\""),
+        ("\"carrier\": \"x^N peak\"", "\"carrier\": \"Mean frequency\""),
+        ("\"blocks\": 1024", "\"blocks\": 1025"),
+        ("\"view\": \"text\"", "\"view\": \"raster\""),
+        ("\"pattern\": \"\"", "\"pattern\": \"0xA5 01\""),
+        ("\"reference\": \"mean\"", "\"reference\": \"pulse\""),
+        ("\"per_decade\": 20", "\"per_decade\": 1"),
         ("\"bookmarks\": []", "\"bookmarks\": [{\"name\": \"here\", \"t0_s\": 0.01, \"t1_s\": 0.02}]"),
     ] {
         assert!(s.contains(from), "no {from} in {s}");

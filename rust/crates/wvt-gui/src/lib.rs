@@ -17,6 +17,7 @@ use std::time::Duration;
 use bstr::{BStr, BString};
 use egui::{ColorImage, Context, Event, ViewportCommand};
 use wvt_common::{log, log_error, log_info, os};
+use wvt_dsp::analysis::AnaKind;
 use wvt_dsp::live_detect::SignalOptions;
 use wvt_io::recorder::RecordConfig;
 use wvt_io::snapshot::RgbImage;
@@ -53,6 +54,8 @@ pub struct Start {
     /// Open the export window, for the channel or the view.
     pub export: bool,
     pub audio: AudioStart,
+    /// Open the Analysis window on this tab, with these settings (KEY=VALUE,...).
+    pub analysis: Option<(AnaKind, String)>,
     /// Open the generator window, with this waveform.
     pub open_generator: bool,
     pub waveform: Option<WaveformParams>,
@@ -144,6 +147,12 @@ impl Program {
             if start.export {
                 app.export.open_for(&app.viewer);
             }
+            app.restore();
+            if let Some((tab, options)) = &start.analysis {
+                if let Err(e) = app.analysis.open_on(*tab, options, app.viewer.fs) {
+                    log_error!("main", "--analyze-opt: {e}");
+                }
+            }
         }
         let live = app.live.on.then_some(&app.live);
         app.audio.start(&start.audio, &mut app.viewer, live);
@@ -156,8 +165,7 @@ impl Program {
     }
     /// The next frame comes without an input.
     fn active(&self) -> bool {
-        let computing = !self.app.live.on && self.app.viewer.busy();
-        self.automatic() || computing || self.app.snapshots.hides_pointer()
+        self.automatic() || self.app.busy() || self.app.snapshots.hides_pointer()
     }
     /// Takes the pointer away while a snapshot is made.
     fn filter(&self, events: &mut Vec<Event>) {
@@ -179,7 +187,7 @@ impl Program {
         }
         self.frame += 1;
         let live = &self.app.live;
-        let busy = if live.on { live.scanning() } else { self.app.viewer.busy() };
+        let busy = if live.on { live.scanning() } else { self.app.busy() };
         self.idle = if busy { 0 } else { self.idle + 1 };
         // A stream is never idle: the waterfall must have some rows.
         let complete = if live.running() { live.rows_received >= 90 } else { self.idle > 10 };
@@ -211,7 +219,9 @@ impl Program {
         if !self.session_out.is_empty() {
             let saved = match self.app.live.on {
                 true => Err("no file is open".into()),
-                false => self.app.viewer.save_session(&self.session_out, false),
+                false => {
+                    self.app.viewer.save_session(&self.session_out, false, self.app.analysis.to_json(&self.app.viewer))
+                }
             };
             match saved {
                 Ok(()) => log::status("main", format_args!("session {} written", self.session_out)),
@@ -243,7 +253,7 @@ fn headless(start: &Start) -> Result<bool, String> {
         if p.after_frame() == Next::Picture {
             let areas = p.app.snapshots.areas;
             p.picture(o.picture(), &areas, scale, 0.0);
-        } else if p.app.live.on || p.app.viewer.busy() {
+        } else if p.app.live.on || p.app.busy() {
             std::thread::sleep(Duration::from_millis(16));
         }
     }

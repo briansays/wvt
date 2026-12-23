@@ -1,10 +1,12 @@
 //! The window: the viewer of a recording, or a live stream.
+mod analysis;
 mod audio;
 mod chain;
 mod device;
 mod export;
 mod fields;
 mod live;
+mod pictures;
 mod siggen;
 mod spectrum;
 mod stream;
@@ -24,6 +26,7 @@ use crate::dialogs;
 use crate::plot::{em, text_width};
 use crate::points::interval;
 use crate::viewer::{series_at, Viewer};
+use analysis::Analysis;
 use audio::Audio;
 pub use audio::AudioStart;
 use export::Export;
@@ -73,6 +76,7 @@ pub struct App {
     pub snapshots: Snapshots,
     pub export: Export,
     pub audio: Audio,
+    pub analysis: Analysis,
     pub siggen: Generator,
     /// A menu of a plot changed the view.
     view_set: bool,
@@ -84,6 +88,7 @@ impl App {
         let live = Live::new(live, &viewer);
         let audio = Audio::new(&viewer.defaults);
         let siggen = Generator::new(generator, &viewer);
+        let analysis = Analysis::new(viewer.wake.clone());
         let export = Export::new(&viewer.defaults);
         let snapshots = Snapshots::new(viewer.defaults.snapshot_folder.as_ref());
         App {
@@ -101,9 +106,21 @@ impl App {
             snapshots,
             export,
             audio,
+            analysis,
             siggen,
             view_set: false,
             fps: 0.0,
+        }
+    }
+
+    /// The plots or the analysis are not complete.
+    pub fn busy(&self) -> bool {
+        !self.live.on && (self.viewer.busy() || self.analysis.busy())
+    }
+    /// The windows get what the session that was opened says about them.
+    pub fn restore(&mut self) {
+        if let Some(a) = self.viewer.analysis.take() {
+            self.analysis.restore(&a, &mut self.viewer);
         }
     }
 
@@ -175,6 +192,8 @@ impl App {
         } else {
             self.viewer.poll();
         }
+        self.restore();
+        self.analysis.poll(&self.viewer);
         self.siggen.poll(&mut self.viewer);
         if self.siggen.tx.on() || self.siggen.file.active() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
@@ -312,6 +331,8 @@ impl App {
                 "Ctrl+D",
                 "Play a channel of the recording, or write it to a WAV file",
             );
+            let tip = "Measure and take apart the signal in a part of the recording";
+            ui.add_enabled_ui(!live, |ui| toggle(ui, &mut self.analysis.open, "Analysis", "Ctrl+Y", tip));
             let tip = "Make a waveform: write it to a file, show it in the live window, or transmit it";
             toggle(ui, &mut self.siggen.open, "Signal generator", "Ctrl+G", tip);
         });
@@ -781,6 +802,8 @@ impl App {
         self.quit |= ctrl_q;
         let ctrl_e = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E));
         self.audio.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D));
+        let ctrl_y = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Y));
+        self.analysis.open ^= ctrl_y && !self.live.on;
         self.siggen.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G));
         if ctrl_e && self.on_file() {
             self.export.toggle(&self.viewer);

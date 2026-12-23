@@ -99,7 +99,8 @@ pub fn plot(ui: &mut Ui, name: &str, o: Options, x: Axis, y: Axis, draw: impl Fn
     let em = em(ui);
     let font = font(ui);
     let head = if o.legend.is_empty() { em * 0.7 } else { em * 1.7 };
-    let rect = Rect::from_min_max(outer.min + vec2(y_axis_width(ui), head), outer.max - vec2(em * 1.6, em * 2.0));
+    let foot = if x.label.is_empty() { em * 2.0 } else { em * 2.7 };
+    let rect = Rect::from_min_max(outer.min + vec2(y_axis_width(ui), head), outer.max - vec2(em * 1.6, foot));
     if rect.width() < 8.0 || rect.height() < 8.0 {
         return;
     }
@@ -192,10 +193,14 @@ pub fn plot(ui: &mut Ui, name: &str, o: Options, x: Axis, y: Axis, draw: impl Fn
         let at = pos2(mx.screen(*v), rect.bottom() + 3.0);
         outside.text(at, Align2::CENTER_TOP, x.format.text(*v, mx.view, ticks.step), font.clone(), label);
     }
-    let y_values = y_ticks(my.view, rect.height(), em);
+    let y_values = y_ticks(my.view, y.format, rect.height(), em);
     for v in &y_values.at {
         let at = pos2(rect.left() - 5.0, my.screen(*v));
         outside.text(at, Align2::RIGHT_CENTER, y.format.text(*v, my.view, y_values.step), font.clone(), label);
+    }
+    if !x.label.is_empty() {
+        let at = pos2(rect.center().x, outer.bottom());
+        outside.text(at, Align2::CENTER_BOTTOM, x.label, font.clone(), label);
     }
     if !y.label.is_empty() {
         let text = outside.layout_no_wrap(y.label.to_owned(), font.clone(), label);
@@ -277,6 +282,31 @@ impl Plot<'_> {
     /// Clipped to the plot.
     pub fn painter(&self) -> &egui::Painter {
         &self.painter
+    }
+    /// A texture over `x` and `y`. Its first row is at the top.
+    pub fn picture(&self, texture: egui::TextureId, x: View, y: View) {
+        if let Some((rect, uv)) = self.visible(x, y) {
+            let uv = Rect { min: pos2(uv.min.x, 1.0 - uv.min.y), max: pos2(uv.max.x, 1.0 - uv.max.y) };
+            self.painter.image(texture, rect, uv, Color32::WHITE);
+        }
+    }
+    /// Bars of the same width beside each other over `x`, from the bottom of the plot.
+    pub fn bars(&self, x: View, heights: impl ExactSizeIterator<Item = f64>, color: Color32) {
+        let width = x.span() / heights.len().max(1) as f64;
+        let mut mesh = egui::Mesh::default();
+        for (k, h) in heights.enumerate().filter(|(_, h)| *h > self.y.view.min) {
+            let from = x.min + k as f64 * width;
+            mesh.add_colored_rect(self.area(View::new(from, from + width), View::new(self.y.view.min, h)), color);
+        }
+        self.painter.add(mesh);
+    }
+    /// A small mark at each point.
+    pub fn dots(&self, xs: &[f64], ys: &[f64], color: Color32) {
+        let mut mesh = egui::Mesh::default();
+        for (x, y) in xs.iter().zip(ys).filter(|(x, y)| self.x.view.contains(**x) && self.y.view.contains(**y)) {
+            mesh.add_colored_rect(Rect::from_center_size(self.at(*x, *y), Vec2::splat(2.5)), color);
+        }
+        self.painter.add(mesh);
     }
     pub fn vline(&self, x: f64, color: Color32) {
         if self.x.view.contains(x) {

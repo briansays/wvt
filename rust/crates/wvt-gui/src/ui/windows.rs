@@ -148,8 +148,7 @@ impl Snapshots {
             ui.heading("Save plot snapshots");
             ui.label("Plots to save, as they show on the screen:");
             let mut count = 0;
-            // The Analysis window is not here yet.
-            for p in SnapPlot::ALL.into_iter().filter(|p| *p != SnapPlot::Analysis) {
+            for p in SnapPlot::ALL {
                 let area = self.visible(p);
                 let mut on = area.is_some() && self.selected[p as usize];
                 ui.horizontal(|ui| {
@@ -233,6 +232,7 @@ impl App {
         self.session_window(ctx);
         if !self.live.on {
             self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
+            self.analysis.window(ctx, &mut self.viewer, &mut self.snapshots);
         }
         let live = self.live.on.then_some(&self.live);
         self.audio.window(ctx, &mut self.viewer, self.dialogs, live, self.siggen.open);
@@ -274,18 +274,19 @@ impl App {
                 let ready = self.viewer.file.is_some() && !s.path.is_empty();
                 if ui.add_enabled(ready, wide_button(ui, "Save")).clicked() {
                     let path: BString = os::expand_home(s.path.as_bytes());
-                    s.message = Some(match self.viewer.save_session(&path, s.replace) {
-                        Ok(()) => {
-                            log_info!("app", "saved session {path}");
-                            self.viewer.status = format!("Saved {path}");
-                            (format!("Saved {path}"), false)
-                        }
-                        Err(e) => {
-                            log_error!("app", "session not saved: {e}");
-                            let hint = ": tick \"Replace an existing file\", or change the name";
-                            (format!("{e}{}", if e.ends_with(" exists") { hint } else { "" }), true)
-                        }
-                    });
+                    s.message =
+                        Some(match self.viewer.save_session(&path, s.replace, self.analysis.to_json(&self.viewer)) {
+                            Ok(()) => {
+                                log_info!("app", "saved session {path}");
+                                self.viewer.status = format!("Saved {path}");
+                                (format!("Saved {path}"), false)
+                            }
+                            Err(e) => {
+                                log_error!("app", "session not saved: {e}");
+                                let hint = ": tick \"Replace an existing file\", or change the name";
+                                (format!("{e}{}", if e.ends_with(" exists") { hint } else { "" }), true)
+                            }
+                        });
                 }
                 close = ui.add(wide_button(ui, "Close")).clicked();
             });
@@ -368,6 +369,7 @@ fn help(ctx: &Context, open: &mut bool) {
     let everywhere = [
         ("Ctrl+E", "Export region window"),
         ("Ctrl+D", "Audio window"),
+        ("Ctrl+Y", "Analysis window"),
         ("Ctrl+G", "Signal generator"),
         ("Ctrl+Q", "Quit"),
     ];

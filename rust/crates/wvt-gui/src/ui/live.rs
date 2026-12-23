@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bstr::{BString, ByteSlice};
-use egui::{pos2, vec2, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Tooltip, Ui};
-use wvt_common::num::{fmt_g, fmt_si};
+use egui::{pos2, vec2, Rect, Ui};
+use wvt_common::num::fmt_si;
 use wvt_common::{log_debug, log_error, log_info, log_warn};
-use wvt_dsp::density::{fast_db, DensityImage};
+use wvt_dsp::density::DensityImage;
 use wvt_dsp::filter::WindowType;
 use wvt_io::recorder::RecordConfig;
 use wvt_io::snapshot::SnapPlot;
@@ -16,6 +16,7 @@ use wvt_live::live::{LiveEngine, LiveParams, Stats};
 use wvt_net::format::{self, StreamFormat};
 
 use super::fields::{choose, label, number, options, row, si_field, width};
+use super::pictures::Picture;
 use super::spectrum::{color_bar, color_bar_width, db_fields, key, split, AVG, PEAK};
 use super::stream::Outputs;
 use super::{App, HOVER};
@@ -128,9 +129,8 @@ pub struct Live {
     pub(super) hover_ago: (Option<f64>, Option<f64>),
     pub density: Option<DensityImage>,
     /// The colors are logarithmic.
-    density_log: bool,
     /// The picture, and the colormap and the scale that it has.
-    density_picture: Option<(TextureHandle, usize, bool)>,
+    density_picture: Picture,
 }
 
 impl Live {
@@ -171,8 +171,7 @@ impl Live {
             fit_level: true,
             hover_ago: (None, None),
             density: None,
-            density_log: true,
-            density_picture: None,
+            density_picture: Picture::default(),
         }
     }
 
@@ -361,7 +360,7 @@ impl Live {
         let r = self.engine.take_rows();
         if let Some(d) = self.engine.take_density() {
             self.density = Some(d);
-            self.density_picture = self.density_picture.take().map(|(t, ..)| (t, usize::MAX, false));
+            self.density_picture.stale();
         }
         let new = !r.spans.is_empty();
         let same = |h: &History| {
@@ -401,56 +400,8 @@ impl Live {
         let Some(d) = self.density.as_ref().filter(|d| self.params.density && d.levels > 0 && d.peak > 0.0) else {
             return;
         };
-        let look = (v.colormap, self.density_log);
-        if self.density_picture.as_ref().is_none_or(|(_, map, log)| (*map, *log) != look) {
-            let image = density_picture(d, look.0, look.1);
-            let old = self.density_picture.take().map(|(t, ..)| t);
-            let texture = match old {
-                Some(mut t) => {
-                    t.set(image, DENSITY_LOOK);
-                    t
-                }
-                None => p.ui.ctx().load_texture("density", image, DENSITY_LOOK),
-            };
-            self.density_picture = Some((texture, look.0, look.1));
-        }
-        let Some((texture, ..)) = &self.density_picture else { return };
-        let levels = View::new(d.db0, d.db0 + d.levels as f64 * d.step);
-        if let Some((rect, uv)) = p.visible(View::new(d.f0, d.f1), levels) {
-            // The first row of the picture is the highest level.
-            let uv = Rect { min: pos2(uv.min.x, 1.0 - uv.min.y), max: pos2(uv.max.x, 1.0 - uv.max.y) };
-            p.painter().image(texture.id(), rect, uv, Color32::WHITE);
-        }
-        let Some((f, db)) = p.pointer else { return };
-        if let Some(part) = d.at(f, db).filter(|v| *v > 0.0) {
-            let text =
-                format!("{}, {db:.1} dBFS\n{} % of the FFTs", fmt_si(f, "Hz", 8), fmt_g(100.0 * f64::from(part), 3));
-            pointer_note(p, "density", &text);
-        }
+        self.density_picture.density(p, d, v);
     }
-}
-const DENSITY_LOOK: TextureOptions = TextureOptions {
-    magnification: egui::TextureFilter::Nearest,
-    minification: egui::TextureFilter::Linear,
-    ..TextureOptions::NEAREST
-};
-/// The colors go up to the largest fraction; logarithmic: over 4 decades. Nothing is transparent.
-fn density_picture(d: &DensityImage, map: usize, log: bool) -> ColorImage {
-    let colors = colormap::ALL[map].table();
-    let color = |v: &f32| {
-        if *v <= 0.0 {
-            return Color32::TRANSPARENT;
-        }
-        let part = if log { 1.0 + fast_db(v / d.peak) / 40.0 } else { v / d.peak };
-        colors[(part * 255.0).clamp(12.0, 255.0) as usize]
-    };
-    let rows = d.frac.chunks_exact(d.cols).rev();
-    ColorImage::new([d.cols, d.levels], rows.flatten().map(color).collect())
-}
-/// A text at the pointer.
-pub(super) fn pointer_note(p: &Plot, name: &str, text: &str) {
-    let (ctx, layer, id) = (p.ui.ctx().clone(), p.ui.layer_id(), p.ui.scope_id().with(name));
-    Tooltip::always_open(ctx, layer, id, egui::PopupAnchor::Pointer).show(|ui| ui.label(text));
 }
 
 /// Of a device that was not open yet.
@@ -567,7 +518,7 @@ impl App {
                 ui.add_enabled_ui(on, |ui| number(ui, &mut p.density_step, 0.1..=10.0, 0.02))
             });
             let tip = "A logarithmic color scale shows rare signals. Off: in proportion to the time.";
-            row(ui, "Log colors", tip, |ui| ui.add_enabled(on, egui::Checkbox::without_text(&mut l.density_log)));
+            row(ui, "Log colors", tip, |ui| ui.add_enabled(on, egui::Checkbox::without_text(&mut v.density_log)));
         });
         l.signal_controls(ui, v);
     }

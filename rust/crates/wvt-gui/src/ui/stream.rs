@@ -14,7 +14,8 @@ use wvt_net::tcp::default_publish_address;
 
 use super::device::tip;
 use super::fields::{choose, container_rows, number, options, room, row, si_field, weak, width, ERROR, WARN};
-use super::live::{first_address, pointer_note, Live, LiveDefaults};
+use super::live::{first_address, Live, LiveDefaults};
+use super::pictures::pointer_note;
 use crate::dialogs;
 use crate::plot::{em, text_width, Plot};
 use crate::viewer::Viewer;
