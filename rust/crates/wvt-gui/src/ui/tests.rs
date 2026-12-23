@@ -896,8 +896,8 @@ fn live_signals() {
     (o.trigger.before_s, o.trigger.after_s, o.count) = (0.05, 0.02, 2);
     let record = RecordConfig { name: OutputName::Prefix(prefix.to_str().unwrap().into()), ..Default::default() };
     b.app.live.detect(o, true, Some(&record));
-    b.frame(vec![]);
-    assert!(b.shows("waiting to record"));
+    // A signal can start before the next frame: then it waits after that recording.
+    b.wait("the wait", |b| b.shows("waiting to record"));
     b.wait("two recordings", |b| b.app.live.out.signals.recordings() == 2);
     b.frame(vec![]);
     assert!(b.app.viewer.status.starts_with("Recorded ") && !b.shows("waiting to record"));
