@@ -87,8 +87,11 @@ them before you build.
 | macOS | `brew install librtlsdr` | `brew install uhd` |
 
 The Signal Hound BB60 needs the Signal Hound SDK. Refer to [Signal Hound BB60](#signal-hound-bb60).
-The Epiq Sidekiq needs the Sidekiq SDK, on Linux only. Refer to [Epiq Sidekiq](#epiq-sidekiq). For
-an NVIDIA GPU, install the CUDA toolkit. Refer to [GPU processing](#gpu-processing).
+The Epiq Sidekiq needs the Sidekiq SDK, on Linux only. Refer to [Epiq Sidekiq](#epiq-sidekiq).
+
+For an NVIDIA GPU, the driver is not sufficient: install the CUDA toolkit 12.0 or later too, from NVIDIA
+or, on Ubuntu 24.04, with `sudo apt install nvidia-cuda-toolkit`. The packages of Ubuntu 22.04 are too
+old. Refer to [GPU processing](#gpu-processing).
 
 #### Build wvt
 

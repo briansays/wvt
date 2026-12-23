@@ -71,8 +71,14 @@ mod gpu {
         let version = version(&nvcc);
         assert!(version >= (12, 0), "CUDA {}.{} is older than 12.0", version.0, version.1);
         let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-        let lib = [if windows { "lib/x64" } else { "lib64" }, "lib"].map(|l| home.join(l));
-        let lib = lib.into_iter().find(|l| l.exists()).expect("the CUDA toolkit has a folder with libraries");
+        // The packages of Debian and Ubuntu are in /usr, with the libraries in the folder of the system;
+        // /usr/lib64 is there too, without them.
+        let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+        let system = format!("lib/{arch}-linux-gnu");
+        let folders: &[&str] = if windows { &["lib/x64"] } else { &["lib64", "lib", &system] };
+        let file = if windows { "cufft.lib" } else { "libcufft_static.a" };
+        let lib = folders.iter().map(|l| home.join(l)).find(|l| l.join(file).exists());
+        let lib = lib.unwrap_or_else(|| panic!("no {file} in {folders:?} of the CUDA toolkit {}", home.display()));
 
         // As in CMakeLists.txt: RTX 20xx to 40xx, A100 and H100, and PTX for newer GPUs.
         println!("cargo:rerun-if-env-changed=WVT_CUDA_ARCHS");
