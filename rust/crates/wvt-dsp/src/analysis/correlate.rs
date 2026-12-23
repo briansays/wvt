@@ -6,7 +6,7 @@ use super::math::*;
 use crate::detect::Image;
 use crate::fft::Fft;
 use crate::filter::{make_window, WindowType};
-use crate::parallel::{parallel_chunks, parallel_map};
+use crate::parallel::parallel_chunks;
 use crate::Cf32;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,8 +129,7 @@ pub(super) fn search(c: &Ctx, p: &CorrelationParams) -> Result<(SearchRes, Searc
         let e = "The template has no signal (all zeros). Put the time markers on the signal to find.";
         return Err(e.into());
     }
-    let fft = Fft::get(nf);
-    fft.forward(&mut h);
+    Fft::get(nf).forward(&mut h);
     let step = nf as i64 - len + 1; // the valid lags in a block
     let positions = sb - sa - len + 1;
     let blocks = (positions + step - 1) / step;
@@ -138,47 +137,42 @@ pub(super) fn search(c: &Ctx, p: &CorrelationParams) -> Result<(SearchRes, Searc
         p.reset(blocks);
     }
     // Each block: read, FFT, times conj(h), inverse FFT, score.
-    let parts = parallel_map(blocks as usize, 1, |range| {
-        let mut x = vec![[0f32; 2]; nf];
-        let mut cum = vec![0f64; nf + 1];
-        let mut env = vec![0f32; POINTS];
-        let mut found: Vec<(i64, f32)> = Vec::new();
-        for b in range {
-            if (c.cancelled)() {
-                break;
-            }
-            let first = b as i64 * step;
-            let have = (sb - sa - first).min(nf as i64) as usize;
-            x[have..].fill([0.0; 2]);
-            c.read_here(sa + first, &mut x[..have]);
-            for k in 0..nf {
-                cum[k + 1] = cum[k] + f64::from(norm(x[k]));
-            }
-            fft.forward(&mut x);
-            x.iter_mut().zip(&h).for_each(|(x, &h)| *x = mul_conj(*x, h));
-            inverse_fft(&fft, &mut x);
-            // The best of the scores in a row that are over the threshold.
-            let mut run: Option<(i64, f32)> = None;
-            for k in 0..step.min(positions - first) as usize {
-                let e = cum[k + len as usize] - cum[k];
-                let score = if e > 0.0 { (f64::from(abs(x[k])) / nf as f64 / (energy * e).sqrt()) as f32 } else { 0.0 };
-                let pos = first + k as i64;
-                let o = &mut env[((pos * POINTS as i64 / positions) as usize).min(POINTS - 1)];
-                *o = o.max(score);
-                if f64::from(score) >= p.threshold {
-                    if run.is_none_or(|r| score > r.1) {
-                        run = Some((sa + pos, score));
-                    }
-                } else {
-                    found.extend(run.take());
+    let samples = |b: usize, x: &mut [Cf32], cum: &mut Vec<f64>| {
+        let first = b as i64 * step;
+        let have = (sb - sa - first).min(nf as i64) as usize;
+        x[have..].fill([0.0; 2]);
+        c.read_here(sa + first, &mut x[..have]);
+        cum.clear();
+        cum.push(0.0);
+        let mut sum = 0.0;
+        cum.extend(x.iter().map(|&v| {
+            sum += f64::from(norm(v));
+            sum
+        }));
+    };
+    let start = || (vec![0f32; POINTS], Vec::<(i64, f32)>::new());
+    let parts = c.fourier(nf).each(blocks as usize, Some(&h), samples, start, |(env, found), b, x, cum| {
+        let first = b as i64 * step;
+        // The best of the scores in a row that are over the threshold.
+        let mut run: Option<(i64, f32)> = None;
+        for k in 0..step.min(positions - first) as usize {
+            let e = cum[k + len as usize] - cum[k];
+            let score = if e > 0.0 { (f64::from(abs(x[k])) / nf as f64 / (energy * e).sqrt()) as f32 } else { 0.0 };
+            let pos = first + k as i64;
+            let o = &mut env[((pos * POINTS as i64 / positions) as usize).min(POINTS - 1)];
+            *o = o.max(score);
+            if f64::from(score) >= p.threshold {
+                if run.is_none_or(|r| score > r.1) {
+                    run = Some((sa + pos, score));
                 }
-            }
-            found.extend(run);
-            if let Some(p) = c.progress {
-                p.add(1);
+            } else {
+                found.extend(run.take());
             }
         }
-        (env, found)
+        found.extend(run);
+        if let Some(p) = c.progress {
+            p.add(1);
+        }
     });
     c.check()?;
     let mut env = vec![0f32; POINTS];
@@ -268,7 +262,7 @@ pub(super) fn cyclo(c: &Ctx, p: &CycloParams, used: &mut i64) -> Result<CycloRes
     for (p, row) in x.chunks_exact_mut(np).enumerate() {
         row.iter_mut().zip(&y[p * l..]).zip(&w).for_each(|((o, v), w)| *o = v.map(|x| x * w));
     }
-    if !fft_blocks(&mut x, np, false, c.cancelled) {
+    if !c.fourier(np).blocks(&mut x, false) {
         return Err(Stop::Cancelled);
     }
     // By channel, so that the products below go through the memory in order.
@@ -296,44 +290,34 @@ pub(super) fn cyclo(c: &Ctx, p: &CycloParams, used: &mut i64) -> Result<CycloRes
     // The products of channel k1 with each channel k2 over the blocks, and an FFT of
     // each. The picture has the largest of its cells, the profile of each alpha. Each
     // thread keeps its own.
-    let fft = Fft::get(blocks);
     let quarter = blocks / 4;
-    let parts = parallel_map(np, 1, |range| {
-        let mut img = vec![0f32; nf * na];
-        let mut prof = vec![0f32; na_full];
-        let mut buf = vec![[0f32; 2]; blocks];
-        for k1 in range {
-            if (c.cancelled)() {
-                break;
-            }
-            for k2 in 0..np {
-                let pair = chan[k1 * blocks..][..blocks].iter().zip(&chan[k2 * blocks..]);
-                buf.iter_mut().zip(pair).for_each(|(o, (&a, &b))| *o = mul_conj(a, b));
-                fft.forward(&mut buf);
-                // The frequency (f1 + f2) / 2 in half bins; row 0 is the largest.
-                let row = &mut img[(nf - 1 - (k1 + k2)) * na..][..na];
-                // The index of alpha = (k1 - k2) rate / np, less a quarter of the FFT.
-                // alpha = 0 is at np * quarter, the middle.
-                let base = (np + k1 - k2) * quarter;
-                let outer = buf[blocks - quarter..].iter().chain(&buf[..quarter]);
-                for (q, &v) in outer.enumerate() {
-                    let Some(ai) = (base + q).checked_sub(quarter).filter(|&a| a < na_full) else { continue };
-                    let v = abs(v);
-                    prof[ai] = prof[ai].max(v);
-                    let cell = &mut row[ai * na / na_full];
-                    *cell = cell.max(v);
-                }
-            }
+    let product = |i: usize, o: &mut [Cf32], (): &mut ()| {
+        let pair = chan[i / np * blocks..].iter().zip(&chan[i % np * blocks..]);
+        o.iter_mut().zip(pair).for_each(|(o, (&a, &b))| *o = mul_conj(a, b));
+    };
+    let start = || (vec![0f32; nf * na], vec![0f32; na_full]);
+    let parts = c.fourier(blocks).each(np * np, None, product, start, |(img, prof), i, buf, ()| {
+        let (k1, k2) = (i / np, i % np);
+        // The frequency (f1 + f2) / 2 in half bins; row 0 is the largest.
+        let row = &mut img[(nf - 1 - (k1 + k2)) * na..][..na];
+        // The index of alpha = (k1 - k2) rate / np, less a quarter of the FFT.
+        // alpha = 0 is at np * quarter, the middle.
+        let base = (np + k1 - k2) * quarter;
+        let outer = buf[blocks - quarter..].iter().chain(&buf[..quarter]);
+        for (q, &v) in outer.enumerate() {
+            let Some(ai) = (base + q).checked_sub(quarter).filter(|&a| a < na_full) else { continue };
+            let v = abs(v);
+            prof[ai] = prof[ai].max(v);
+            let cell = &mut row[ai * na / na_full];
+            *cell = cell.max(v);
         }
-        (img, prof)
     });
     c.check()?;
     let largest = |mut a: Vec<f32>, b: &[f32]| {
         a.iter_mut().zip(b).for_each(|(a, &b)| *a = a.max(b));
         a
     };
-    let start = (vec![0f32; nf * na], vec![0f32; na_full]);
-    let (img, prof) = parts.iter().fold(start, |a, b| (largest(a.0, &b.0), largest(a.1, &b.1)));
+    let (img, prof) = parts.iter().fold(start(), |a, b| (largest(a.0, &b.0), largest(a.1, &b.1)));
     let reference = prof[na_full / 2].max(1e-30);
     let to_db = |&v: &f32| db((v / reference).into());
     let alpha: Vec<f64> = (0..na_full).map(|k| -rate + k as f64 * da).collect();

@@ -17,22 +17,25 @@ RUST_DEV=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust/rust-toolchain.toml)
 RUST_MIN=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' rust/Cargo.toml)
 
 LIST="rust     the workflow files, format, clippy (also for Windows), the oldest Rust version, cargo test
-mac      the C++ program with the Rust modules: build, self-tests, comparison
+mac      the C++ program with the Rust modules: build, self-tests, comparison; the GPU (Metal) in Rust
 linux    in Docker: clippy, cargo test, and the C++ program with the Rust modules
 windows  in Docker: compiles and links for Windows with MinGW, without libzmq: C++, C++ with Rust; runs nothing
 tidy     in Docker: clang-tidy of the C++ code
 asan     in Docker: the C++ self-tests with the address sanitizer
 tsan     in Docker: the C++ self-tests with the thread sanitizer
+cuda     in Docker: compiles and links wvt-rs with CUDA (the image is a download of 3 GB); no GPU is used
 fuzz     in Docker: the C++ parsers, FUZZ seconds each (default 60)"
 
 # A command in the image; build folders and downloads stay in the volume wvt-check.
 in_docker() {
-    docker build -q -t wvt-check --build-arg "RUST_MIN=$RUST_MIN" --build-arg "RUST_DEV=$RUST_DEV" rust/docker > /dev/null || return 1
+    local image=${IMAGE:-wvt-check} file=${DOCKERFILE:-Dockerfile}
+    docker build -q -t "$image" -f "rust/docker/$file" --build-arg "RUST_MIN=$RUST_MIN" --build-arg "RUST_DEV=$RUST_DEV" rust/docker \
+        > /dev/null || return 1
     # The sanitizers need memory at fixed places: setarch -R, which seccomp refuses.
     docker run --rm --init --security-opt seccomp=unconfined -v "$ROOT:/src:ro" -v wvt-check:/build \
         -e "JOBS=$JOBS" -e "RUST_MIN=$RUST_MIN" -e "FUZZ=${FUZZ:-60}" -e WVT_NEED_GPU=1 \
         -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=line-tables-only -e CARGO_HOME=/build/cargo \
-        -e CARGO_TARGET_DIR=/build/target -w /src/rust wvt-check bash -euxc "$1"
+        -e CARGO_TARGET_DIR=/build/target -w /src/rust "$image" bash -euxc "$1"
 }
 NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"
 SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
@@ -40,6 +43,8 @@ SIM="-DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON"
 # The SDK of the Sidekiq is not for Windows.
 RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features rtlsdr-sim,bb60-sim,uhd-sim"
 RADIO_TESTS="-p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim --locked --lib --test rtlsdr --test bb60 --test uhd --test skiq"
+# The GPU against the CPU; without a GPU they only check the rules.
+GPU_TESTS="--release -p wvt-gpu -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --locked --lib --test gpu_check --test gpu"
 # The transmitter of the generator window.
 TX_TESTS="-p wvt-gui --features uhd-sim --locked generator::"
 
@@ -68,6 +73,12 @@ check_mac() (
     cmake -S . -B "$OUT/mac" -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $SIM
     cmake --build "$OUT/mac" -j "$JOBS"
     ctest --test-dir "$OUT/mac" --output-on-failure
+    cd rust
+    export CARGO_TARGET_DIR=$OUT/target
+    cargo clippy --workspace --all-targets --locked --features wvt-cli/window,wvt-gpu/gpu -- -D warnings
+    export WVT_REQUIRE_GPU=1
+    cargo test $GPU_TESTS
+    cargo test -p wvt-gui --features wvt-gpu/gpu --locked --lib
 )
 check_linux() {
     in_docker "cargo clippy --workspace --all-targets --locked --features wvt-cli/window -- -D warnings
@@ -97,6 +108,13 @@ check_tidy() {
         cmake -S /src -B /build/tidy -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON \
             -DWVT_WITH_CUDA=OFF $SIM -DWVT_WITH_ZMQ=ON
         tools/run-clang-tidy.sh /build/tidy"
+}
+check_cuda() {
+    # A target folder of its own: this system is older than that of the other checks.
+    IMAGE=wvt-check-cuda DOCKERFILE=cuda.Dockerfile in_docker "export CARGO_TARGET_DIR=/build/target-cuda
+        cargo test $GPU_TESTS
+        cargo build --release -p wvt-cli --features gpu --locked
+        /build/target-cuda/release/wvt-rs --list-devices"
 }
 sanitize() {
     in_docker "cmake -G Ninja -S /src -B /build/$1 -DWVT_SANITIZE=$1 -DCMAKE_BUILD_TYPE=RelWithDebInfo $NO_RADIO $SIM \

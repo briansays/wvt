@@ -198,7 +198,9 @@ fn all_tabs() {
         b.click_with(tab, PointerButton::Primary, Modifiers::NONE);
         b.analysed();
         assert_eq!((b.app.analysis.tab, b.result().req.kind), (k, k));
-        let texts = |b: &Bench| b.texts.iter().filter(|t| !t.0.contains(" fps")).cloned().collect::<Vec<_>>();
+        // Not the frame rate, nor what is at the left of it.
+        let still = |t: &str| !t.contains(" fps") && !t.ends_with(" |");
+        let texts = |b: &Bench| b.texts.iter().filter(|t| still(&t.0)).cloned().collect::<Vec<_>>();
         let before = texts(&b);
         for _ in 0..5 {
             b.frame(vec![]);

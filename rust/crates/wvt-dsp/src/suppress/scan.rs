@@ -46,7 +46,7 @@ pub fn scan(r: &ScanReq, cancelled: CancelFn, progress: Option<&Progress>) -> Op
         file.read(&src.fp, s, y);
         !cancelled()
     };
-    let grids = spectrogram(&layout, r.s0, &mut read, true, cancelled, progress)?;
+    let grids = spectrogram(&layout, r.s0, &mut read, true, cancelled, progress, None)?;
 
     let (nfft, bin_hz) = (layout.nfft, fs / layout.nfft as f64);
     let mid = (nfft / 2) as f64;
@@ -222,9 +222,9 @@ pub fn render(r: &RenderReq, cancelled: CancelFn, progress: Option<&Progress>) -
         file.read(&src.fp, s, y);
         !cancelled()
     };
-    let [before, _] = spectrogram(l, r.scan.s0, &mut from_file, false, cancelled, None)?;
+    let [before, _] = spectrogram(l, r.scan.s0, &mut from_file, false, cancelled, None, None)?;
     let mut suppressed = |s: i64, y: &mut [_]| sup.read(s, y, cancelled);
-    let [after, _] = spectrogram(l, r.scan.s0, &mut suppressed, false, cancelled, progress)?;
+    let [after, _] = spectrogram(l, r.scan.s0, &mut suppressed, false, cancelled, progress, None)?;
 
     let m = Mask::new(&r.boxes, &r.params, src.fs);
     let (fs, bin_hz) = (src.fs, src.fs / l.nfft as f64);

@@ -3614,6 +3614,7 @@ dependencies = [
  "wvt-audio",
  "wvt-common",
  "wvt-dsp",
+ "wvt-gpu",
  "wvt-gui",
  "wvt-io",
  "wvt-live",
@@ -3640,6 +3641,7 @@ dependencies = [
  "rustfft",
  "tempfile",
  "wvt-common",
+ "wvt-gpu",
  "wvt-io",
 ]
 
@@ -3658,6 +3660,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wvt-gpu"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "wvt-common",
+ "wvt-io",
+]
+
+[[package]]
 name = "wvt-gui"
 version = "0.1.0"
 dependencies = [
@@ -3672,6 +3683,7 @@ dependencies = [
  "wvt-audio",
  "wvt-common",
  "wvt-dsp",
+ "wvt-gpu",
  "wvt-io",
  "wvt-live",
  "wvt-net",
@@ -3703,6 +3715,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "wvt-common",
  "wvt-dsp",
+ "wvt-gpu",
  "wvt-io",
  "wvt-net",
  "wvt-siggen",

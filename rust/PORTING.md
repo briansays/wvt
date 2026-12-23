@@ -10,6 +10,7 @@ port, until the last module is done.
 |---|---|
 | `crates/wvt-common` | `src/common`: JSON, number text, time, paths and files, log, sample ring |
 | `crates/wvt-io` | `src/io`: sample formats, mapped files, BLUE, SigMF, sessions, recorder, WAV, snapshots |
+| `crates/wvt-gpu` | `src/gpu`: when to use the GPU, and what to do after an error. The kernels for Metal and CUDA are those of the C++ code |
 | `crates/wvt-dsp` | `src/dsp`: FFT, filters, the engine, detection, suppression, export, analysis |
 | `crates/wvt-siggen` | `src/siggen`: waveforms, chain files, playback, previews, output to files, transmit limits |
 | `crates/wvt-audio` | `src/audio`: demodulation to audio, the sound card, playback of files and live streams, export to WAV |
@@ -18,7 +19,7 @@ port, until the last module is done.
 | `crates/wvt-gui` | `src/app/app*`: the window, so far the viewer of recordings and the live streams |
 | `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window, and the start of the window |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
-| `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
+| `cpp/` | `gpu_shim.cpp`, the C functions around the GPU kernels; and the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
 | `sim/` | simulated radio libraries, for tests without hardware (those of the BB60 and the Sidekiq are in `tools/`) |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
 | `fuzz/` | cargo-fuzz targets (nightly Rust) |
@@ -41,7 +42,7 @@ processing on the CPU, the generator and the audio) and 3 (the network and `wvt-
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
 hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
 region, the audio, the live window and the generator are done (streams and transmissions with
-simulated devices), and the analysis and the suppression. The GPU kernels follow.
+simulated devices), the analysis, the suppression and the GPU.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -62,10 +63,12 @@ A change to one of these C++ files after the commit in the table must be made in
 | `siggen/siggen` | `wvt_siggen::{params, chain, describe, generator, playback, bus}` | 7f45085 | no |
 | `siggen/siggen_out` (without `TxEngine`) | `wvt_siggen::{file_job, preview, tx_limits}` | 7f45085 | no |
 | `dsp/dsp`, `dsp/density`, `dsp/measure` | `wvt_dsp::{fft, filter, parallel, density, measure}` | 7f45085 | no |
-| `dsp/engine` (without the GPU paths) | `wvt_dsp::{engine, worker}` | 7f45085 | no |
+| `dsp/engine` | `wvt_dsp::{engine, worker}` | 7f45085 | no |
+| `gpu/gpu`, `gpu/gpu_common` | `wvt_gpu`, `rust/cpp/gpu_shim.cpp` | 7f45085 | no |
+| `gpu/gpu_metal`, `gpu/gpu_cuda` | not ported: Rust links them | | |
 | `dsp/detect`, `dsp/live_detect` | `wvt_dsp::{detect, live_detect}` | 8ca04d2 | no |
 | `dsp/suppress`, `dsp/suppress_scan` | `wvt_dsp::suppress` | 8ca04d2 | no |
-| `dsp/extract` (without the GPU path) | `wvt_dsp::extract` | 7f45085 | no |
+| `dsp/extract` | `wvt_dsp::extract` | 7f45085 | no |
 | `dsp/analysis`, `dsp/analysis_json` | `wvt_dsp::analysis` | 7f45085 | no |
 | `audio/audio_dsp` | `wvt_audio::{demod, filter}` | 7f45085 | no |
 | `audio/audio_out`, `audio/audio_engine` | `wvt_audio::{ring, output, engine, export}` | 7f45085 | no |
@@ -73,7 +76,7 @@ A change to one of these C++ files after the commit in the table must be made in
 | `net/zmq_format`, `net/zmq_format_proto`, `net/protobuf_wire`, `net/proto_schema` | `wvt_net::{format, pb}` | ea96b97 | yes: `wvt` then needs no libprotobuf |
 | `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
 | `device/sdr_device`, `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
-| `device/live`, `device/live_signals` (without the GPU) | `wvt_live::{live, signals}` | ea96b97 | no |
+| `device/live`, `device/live_signals` | `wvt_live::{live, signals}` | ea96b97 | no |
 | `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; not tested with a real device yet |
 | `device/sdr_bb60` | `wvt_live::bb60` | 958bab2 | yes, with the Signal Hound SDK or `WVT_BB_SIM`; not tested with a real device yet |
 | `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; not tested with a real card yet |
@@ -116,6 +119,23 @@ A trial before the port, with the live waterfall of the simulator on an Apple M5
 per frame, against 4.7 ms in C++, and 887 MB of memory against 689 MB. New colors for all
 rows took 30 to 40 ms; now the texture holds levels and the shader makes the colors.
 
+## The GPU
+
+Without the feature `gpu` of `wvt-cli` all signals are processed on the CPU, and `--gpu on` is an
+error. With it, `crates/wvt-gpu/build.rs` compiles `src/gpu/gpu_metal.mm` (macOS) or
+`src/gpu/gpu_cuda.cu` (Linux and Windows, with nvcc of the CUDA toolkit 12.0 or later) without a
+change, and `cpp/gpu_shim.cpp`. The headers in `cpp/gpu` take the place of `src/io/iq_file.h` and
+`src/common/progress.h`: the kernels read the file that Rust has mapped. A change to the kernels
+in C++ is thus also one in Rust; a change to `gpu_common.cpp` or `gpu_backend.h` is not.
+
+- `tests/gpu_check.rs` of `wvt-dsp` has the checks of `tools/gpu_check.cpp`, and more for the
+  detection, range and Doppler, and the export; `tests/gpu.rs` of `wvt-live` has the live rows.
+- On an Apple M5, the waterfall of 60 M samples (ci16) takes 88 ms on the GPU and 84 ms on the CPU,
+  against 117 and 103 ms in C++.
+- The program with Metal is tested on an Apple M5. That with CUDA only compiles, links and says
+  that there is no GPU (`rust/check.sh cuda`): it has not run on an NVIDIA GPU. On Windows it has
+  not been compiled.
+
 ## Commands
 
 ```sh
@@ -129,6 +149,9 @@ cargo clippy --workspace --all-targets --features wvt-cli/window -- -D warnings
 cargo fmt --all --check
 
 cargo run --release -p wvt-cli --features window -- FILE    # the window
+
+cargo run --release -p wvt-cli --features window,gpu -- FILE           # with Metal or CUDA
+WVT_REQUIRE_GPU=1 cargo test --release -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --test gpu_check --test gpu
 
 cargo test -p wvt-audio -- --ignored        # a second of muted audio on the sound card
 
@@ -220,8 +243,7 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Binary numbers in a format file** (`match.type = u8 @ 4 == 0b1`) are an error on every
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
-- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the other
-  windows, and `--gpu on`. `--help` has no part about the mouse and the keys.
+- **`wvt-rs`** has all the options of wvt. `--help` has no part about the mouse and the keys.
 - **The size of the window** is in points of the display when `ui.scale` is 1, so `--geometry`
   gives the same size on a Retina display and on another one. In C++ it is in pixels.
 - **`--headless --screenshot`** needs a graphics driver; on Linux, that of Mesa in software is
@@ -259,4 +281,3 @@ the window hands the waveform to the device.
 - Windows: the version number in `os::system_description`.
 - `common/os`: the console and the display scale. They come with the modules that need them.
 - `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
-- `device/live`: the GPU (the UI phase).

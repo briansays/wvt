@@ -49,26 +49,7 @@ pub struct SdrProfile {
     pub direct_sampling: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GpuMode {
-    #[default]
-    Auto,
-    On,
-    Off,
-}
-impl GpuMode {
-    pub fn name(self) -> &'static str {
-        ["auto", "on", "off"][self as usize]
-    }
-    pub fn parse(s: &[u8]) -> Option<GpuMode> {
-        match s.to_ascii_lowercase().as_slice() {
-            b"auto" => Some(GpuMode::Auto),
-            b"on" | b"1" | b"yes" | b"true" => Some(GpuMode::On),
-            b"off" | b"0" | b"no" | b"false" => Some(GpuMode::Off),
-            _ => None,
-        }
-    }
-}
+pub use wvt_gpu::Mode as GpuMode;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {

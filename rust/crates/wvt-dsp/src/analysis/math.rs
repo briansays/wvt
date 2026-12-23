@@ -1,12 +1,14 @@
 //! What the kinds of analysis share: the reads of the region, percentiles,
 //! peaks, interpolation, and the average of spectra (Welch).
 use std::f64::consts::{FRAC_PI_4, TAU};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::AtomicBool;
 
 use num_complex::Complex64;
 use wvt_common::progress::Progress;
 
 use super::CarrierFix;
+pub(super) use crate::blocks::inverse_fft;
+use crate::blocks::Fourier;
 use crate::density::DensityGrid;
 pub(super) use crate::detect::{db, percentile};
 pub(super) use crate::engine::{madd64, norm};
@@ -41,8 +43,13 @@ pub(super) struct Ctx<'a> {
     pub n: i64,
     pub cancelled: CancelFn<'a>,
     pub progress: Option<&'a Progress>,
+    /// Set when the GPU did FFTs.
+    pub gpu: &'a AtomicBool,
 }
 impl Ctx<'_> {
+    pub fn fourier(&self, n: usize) -> Fourier<'_> {
+        Fourier { n, cancelled: self.cancelled, gpu: self.gpu }
+    }
     pub fn rate(&self) -> f64 {
         self.rd.rate()
     }
@@ -115,7 +122,7 @@ pub(super) fn mul(a: Cf32, b: Cf32) -> Cf32 {
     [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 }
 /// a times the conjugate of b.
-pub(super) fn mul_conj(a: Cf32, b: Cf32) -> Cf32 {
+pub(crate) fn mul_conj(a: Cf32, b: Cf32) -> Cf32 {
     mul(a, [b[0], -b[1]])
 }
 pub(super) fn abs(v: Cf32) -> f32 {
@@ -167,33 +174,6 @@ pub(super) fn parabolic(y: &[f64], k: usize) -> (f64, f64) {
         return (0.0, y[k]);
     }
     vertex(y[k - 1], y[k], y[k + 1])
-}
-
-/// `d` holds FFTs of `n` points one after the other: forward (e^-i) or inverse
-/// (e^+i), in place, not scaled. False when cancelled.
-pub(super) fn fft_blocks(d: &mut [Cf32], n: usize, inverse: bool, cancelled: CancelFn) -> bool {
-    let fft = Fft::get(n);
-    let aborted = AtomicBool::new(false);
-    parallel_chunks(d, n, 1, |_, part| {
-        for (k, x) in part.chunks_exact_mut(n).enumerate() {
-            if k & 63 == 0 && cancelled() {
-                aborted.store(true, Relaxed);
-                return;
-            }
-            if inverse {
-                inverse_fft(&fft, x);
-            } else {
-                fft.forward(x);
-            }
-        }
-    });
-    !aborted.into_inner()
-}
-/// The inverse FFT, not scaled.
-pub(super) fn inverse_fft(fft: &Fft, x: &mut [Cf32]) {
-    x.iter_mut().for_each(|v| v[1] = -v[1]);
-    fft.forward(x);
-    x.iter_mut().for_each(|v| v[1] = -v[1]);
 }
 
 /// The sum, the largest and the smallest of the powers of each bin, over `count` FFTs.

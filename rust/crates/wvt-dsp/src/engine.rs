@@ -1,6 +1,6 @@
 //! The waterfall, the channel filter with AM / FM / PM demodulation, and the
-//! power overview, on the CPU. `None` from a function here means cancelled.
-//! The GPU paths of `engine.cpp` come with the GPU port.
+//! power overview. The waterfall and large channel filters run on the GPU when
+//! it is usable (wvt-gpu). `None` from a function here means cancelled.
 use std::f64::consts::{PI, TAU};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
@@ -20,8 +20,7 @@ pub use crate::worker::Worker;
 
 const EPS: f32 = 1e-20;
 
-/// Returns true when the job has to stop.
-pub type CancelFn<'a> = &'a (dyn Fn() -> bool + Sync);
+pub use wvt_gpu::{CancelFn, ChanJob, SpecJob};
 
 pub fn never() -> bool {
     false
@@ -136,30 +135,11 @@ macro_rules! wf_warn {
 // ---------------------------------------------------------------------------
 // Waterfall
 // ---------------------------------------------------------------------------
-/// `rows` rows of `avg` FFTs of size `n` (a power of two). Each row's powers are
-/// summed over its FFTs, fftshifted, scaled by `norm / avg` and max-pooled to
-/// `cols` columns. Samples outside the file are zero.
-pub struct SpecJob<'a> {
-    pub file: &'a IqFile,
-    pub fp: FormatParams,
-    /// The first row start and the row spacing, in samples.
-    pub s0: f64,
-    pub hop: f64,
-    pub rows: usize,
-    pub avg: usize,
-    pub n: usize,
-    pub cols: usize,
-    pub win: &'a [f32],
-    pub norm: f32,
-    /// Gets the FFTs done.
-    pub progress: Option<&'a Progress>,
-}
 
-impl SpecJob<'_> {
-    pub fn fft_start(&self, row: usize, a: usize) -> i64 {
-        let center = madd64(row as f64, self.hop, self.s0) + (a as f64 + 0.5) * self.hop / self.avg as f64;
-        center.round() as i64 - (self.n / 2) as i64
-    }
+/// The first sample of FFT `a` of a row (`specFftStart` for the GPU).
+pub fn fft_start(j: &SpecJob, row: usize, a: usize) -> i64 {
+    let center = madd64(row as f64, j.hop, j.s0) + (a as f64 + 0.5) * j.hop / j.avg as f64;
+    center.round() as i64 - (j.n / 2) as i64
 }
 
 /// Fills `lin` (rows x cols). False when cancelled.
@@ -177,7 +157,7 @@ pub fn spectrogram_cpu(j: &SpecJob, lin: &mut [f32], cancelled: CancelFn) -> boo
                     aborted.store(true, Relaxed);
                     return;
                 }
-                j.file.read(&j.fp, j.fft_start(row, a), &mut buf);
+                j.file.read(&j.fp, fft_start(j, row, a), &mut buf);
                 for (v, w) in buf.iter_mut().zip(j.win) {
                     *v = [v[0] * w, v[1] * w];
                 }
@@ -263,6 +243,8 @@ pub struct WaterfallRes {
     pub ffts_per_row: usize,
     /// The part of the view's samples inside an FFT (< 1 only past the work budget).
     pub coverage: f64,
+    /// Computed on the GPU.
+    pub gpu: bool,
 }
 
 /// `std::clamp` for a range that can be the wrong way round: `hi` wins.
@@ -293,8 +275,10 @@ pub fn compute_waterfall(r: &WaterfallReq, cancelled: CancelFn, progress: Option
     // views; past it, coverage drops below 100 %.
     const MAX_INPUT_SAMPLES: f64 = 256e6;
     let needed = (hop / hop_user).ceil().min(1e9);
-    let budget = (MAX_INPUT_SAMPLES / (rows as f64 * nf)).floor().max(1.0);
-    let avg = (needed.min(budget) as usize).max(r.avg_per_row.clamp(1, 64));
+    let avg_for = |samples: f64| {
+        let budget = (samples / (rows as f64 * nf)).floor().max(1.0);
+        (needed.min(budget) as usize).max(r.avg_per_row.clamp(1, 64))
+    };
 
     res.rows = rows;
     res.cols = cols;
@@ -307,20 +291,39 @@ pub fn compute_waterfall(r: &WaterfallReq, cancelled: CancelFn, progress: Option
 
     let win = make_window(r.window, n);
     let wsum: f64 = win.iter().map(|&w| f64::from(w)).sum();
-    if let Some(p) = progress {
-        p.reset((rows * avg) as i64);
-    }
     let mut lin = vec![0f32; rows * cols];
     let norm = (1.0 / (wsum * wsum)) as f32;
-    let job = SpecJob { file, fp: src.fp, s0: r.s0 as f64, hop, rows, avg, n, cols, win: &win, norm, progress };
-    if !spectrogram_cpu(&job, &mut lin, cancelled) || cancelled() {
+    let job = |avg| {
+        // Also after the GPU failed.
+        if let Some(p) = progress {
+            p.reset((rows * avg) as i64);
+        }
+        SpecJob { file, fp: src.fp, s0: r.s0 as f64, hop, rows, avg, n, cols, win: &win, norm, progress }
+    };
+    let limits = wvt_gpu::limits();
+    let mut avg = avg_for(limits.spec_budget);
+    if wvt_gpu::spectrogram_usable() && (rows * avg) as f64 * nf >= limits.spec_min_input {
+        match wvt_gpu::spectrogram(&job(avg), &mut lin, cancelled) {
+            wvt_gpu::Status::Done => res.gpu = true,
+            wvt_gpu::Status::Cancelled => return None,
+            _ => {}
+        }
+    }
+    if !res.gpu {
+        avg = avg_for(MAX_INPUT_SAMPLES);
+        if !spectrogram_cpu(&job(avg), &mut lin, cancelled) {
+            return None;
+        }
+    }
+    if cancelled() {
         return None;
     }
+    let side = if res.gpu { "GPU" } else { "CPU" };
     res.ffts_per_row = avg;
     res.coverage = (avg as f64 * nf / hop).min(1.0);
     log_debug!(
         "waterfall",
-        "CPU: samples {} to {} of {} ({}), {} fs, {} fc, N {n}, {rows} rows x {cols} cols, hop {hop:.1}, {avg} FFTs per row, \
+        "{side}: samples {} to {} of {} ({}), {} fs, {} fc, N {n}, {rows} rows x {cols} cols, hop {hop:.1}, {avg} FFTs per row, \
          coverage {:.1} %, FFT input {}",
         r.s0,
         r.s1,
@@ -335,7 +338,7 @@ pub fn compute_waterfall(r: &WaterfallReq, cancelled: CancelFn, progress: Option
     log_debug!("waterfall", "row powers (linear): {}", ls.text(""));
     if ls.bad() + ls.neg > 0 {
         wf_warn!(
-            "row powers have {} NaN, {} infinite and {} negative values (CPU): the spectrum of view is NaN or infinite \
+            "row powers have {} NaN, {} infinite and {} negative values ({side}): the spectrum of view is NaN or infinite \
              in those columns",
             ls.nan,
             ls.inf,
@@ -446,19 +449,6 @@ pub fn chan_design(chan: Option<&Channel>, fs: f64) -> ChanDesign {
         decim: if c.decim > 0 { c.decim } else { ((fs / (2.0 * bw)).floor() as usize).max(1) },
         taps: if c.taps > 0 { c.taps } else { ((12.0 * fs / bw).round() as usize).clamp(15, 8191) } | 1,
     }
-}
-
-/// Mixes the input down by `frac` cycles per sample (the phase comes from the
-/// absolute sample index), then y\[j\] = sum over m of h\[m\] x\[in_start + j decim + m\].
-pub struct ChanJob<'a> {
-    pub file: &'a IqFile,
-    pub fp: FormatParams,
-    pub in_start: i64,
-    pub decim: usize,
-    pub frac: f64,
-    pub h: &'a [f32],
-    /// Gets the outputs done.
-    pub progress: Option<&'a Progress>,
 }
 
 /// The sum of h\[m\] x\[m\], in 8 lanes.
@@ -604,6 +594,16 @@ impl ChannelReader {
             h: &self.h,
             progress,
         };
+        // The GPU pays off only on large jobs (a few ms of work for the CPU).
+        let macs = y.len() as f64 * self.h.len() as f64;
+        if threaded && macs >= wvt_gpu::limits().chan_min_macs && wvt_gpu::channel_usable() {
+            let before = progress.map(Progress::done);
+            match wvt_gpu::channelize(&job, y, cancelled) {
+                wvt_gpu::Status::Done => return !cancelled(),
+                wvt_gpu::Status::Cancelled => return false,
+                _ => progress.zip(before).into_iter().for_each(|(p, n)| p.set_done(n)),
+            }
+        }
         channelize_cpu(&job, y, cancelled, threaded) && !cancelled()
     }
 }

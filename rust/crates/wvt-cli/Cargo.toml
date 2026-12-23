@@ -17,6 +17,8 @@ default = ["sound"]
 window = ["dep:wvt-gui"]
 # The list of sound outputs (on Linux it needs the ALSA headers).
 sound = ["wvt-audio/output"]
+# Signal processing on the GPU: Metal on macOS, else CUDA with its toolkit (see wvt-gpu).
+gpu = ["wvt-gpu/gpu"]
 # RTL-SDR receivers (librtlsdr), and for tests the same with a simulated library.
 rtlsdr = ["wvt-live/rtlsdr"]
 rtlsdr-sim = ["rtlsdr", "wvt-live/rtlsdr-sim"]
@@ -35,6 +37,7 @@ bstr.workspace = true
 wvt-audio.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
+wvt-gpu.workspace = true
 wvt-gui = { workspace = true, optional = true }
 wvt-io.workspace = true
 wvt-live = { workspace = true, features = ["zmq"] }

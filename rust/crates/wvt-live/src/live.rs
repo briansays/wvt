@@ -90,6 +90,8 @@ pub struct Stats {
     pub gain: f64,
     /// The fraction of the samples that went into FFTs.
     pub analyzed: f64,
+    /// The last row was computed on the GPU.
+    pub gpu: bool,
     /// Measured seconds between rows.
     pub row_period: f64,
     pub received: i64,
@@ -106,6 +108,7 @@ struct Rows {
     density: Option<DensityImage>,
     analyzed: f64,
     row_period: f64,
+    gpu: bool,
 }
 
 /// What a device thread needs to mark a retune.
@@ -217,6 +220,7 @@ impl LiveEngine {
             pending: LiveRows::default(),
             density: None,
             analyzed: 1.0,
+            gpu: false,
             row_period: 0.0,
         };
         let shared = Arc::new(Shared {
@@ -374,6 +378,7 @@ impl LiveEngine {
             fmt: dev.format(),
             gain: dev.gain(),
             analyzed: rows.analyzed,
+            gpu: rows.gpu,
             row_period: rows.row_period,
             received: ring.written(),
             dropped: ring.dropped_device(),
@@ -442,6 +447,8 @@ impl Shared {
         let mut density: Option<Density> = None;
 
         let (mut raw, mut seg, mut one, mut pw) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut gpu = wvt_gpu::LiveSpectrum::default();
+        let mut side = None; // of the last row, to log a change
         let mut last_end = ring.written();
         let (mut last_row, mut next) = (Instant::now(), Instant::now());
         let mut problems =
@@ -466,16 +473,32 @@ impl Shared {
             if new < len {
                 continue;
             }
-            let max_frames = ((MAX_ANALYZE_RATE / p.rows_per_sec / n as f64) as i64).max(1);
+            // Automatic averaging covers every new sample, up to the rate of the CPU or the GPU.
+            let max_frames = |rate: f64| ((rate / p.rows_per_sec / n as f64) as i64).max(1);
             let fresh = self.fresh_from.load(Acquire);
             let since_retune = (w - fresh) / len;
-            let frames = p.avg.map_or((new / len).clamp(1, max_frames), |a| a.clamp(1, 64) as i64);
-            let frames = frames.min(since_retune); // nothing from before a retune
+            let frames_for = |rate| {
+                let frames = p.avg.map_or((new / len).clamp(1, max_frames(rate)), |a| a.clamp(1, 64) as i64);
+                frames.min(since_retune) // nothing from before a retune
+            };
+            let limits = wvt_gpu::limits();
+            let mut try_gpu = wvt_gpu::live_usable();
+            let mut why = match (try_gpu, wvt_gpu::enabled()) {
+                (true, _) => "the GPU call failed",
+                (_, true) => "waiting after a GPU error",
+                _ => "the GPU is off or not available",
+            };
+            let mut frames = frames_for(if try_gpu { limits.live_max_rate } else { MAX_ANALYZE_RATE });
+            if try_gpu && ((frames * len) as f64) < limits.live_min_input {
+                (try_gpu, why) = (false, "row below the GPU minimum"); // the CPU is faster
+                frames = frames_for(MAX_ANALYZE_RATE);
+            }
             if frames < 1 {
                 continue;
             }
             // The density counts all the new FFTs, also when the row averages only a few.
-            let counted = if p.density { (new / len).min(since_retune).clamp(0, max_frames) } else { 0 };
+            let counted =
+                if p.density { (new / len).min(since_retune).clamp(0, max_frames(MAX_ANALYZE_RATE)) } else { 0 };
             let total = frames.max(counted);
             raw.resize((len * total) as usize * bps, 0);
             if !ring.read(w - len * total, &mut raw) {
@@ -499,7 +522,24 @@ impl Shared {
             seg.resize(n, [0f32; 2]);
             pw.clear();
             pw.resize(n, 0f32);
-            for (k, block) in (0..total).zip(raw.chunks_exact(n * bps)) {
+            let block = n * bps;
+            let averaged = &raw[(total - frames) as usize * block..];
+            let on_gpu = try_gpu && gpu.run(averaged, &fp, &win.shape, &mut pw) == wvt_gpu::Status::Done;
+            if !on_gpu {
+                pw.fill(0.0);
+            }
+            if side != Some(on_gpu) {
+                side = Some(on_gpu);
+                if on_gpu {
+                    log_debug!("live", "spectrum rows on the GPU (FFT {n}, {frames} FFTs per row)");
+                } else {
+                    log_debug!("live", "spectrum rows on the CPU: {why} (FFT {n}, {frames} FFTs per row)");
+                }
+            }
+            // The GPU gives the sum of the FFTs: those of the density run here all the same.
+            // After a failure this one row may be larger than the limit of the CPU.
+            let skip = if on_gpu { total - counted } else { 0 };
+            for (k, block) in (0..total).zip(raw.chunks_exact(block)).skip(skip as usize) {
                 decode(&fp, block, &mut seg);
                 for (s, w) in seg.iter_mut().zip(&win.shape) {
                     *s = [s[0] * w, s[1] * w];
@@ -508,7 +548,7 @@ impl Shared {
                 // The negative frequencies are the second half.
                 one.clear();
                 one.extend(seg[n / 2..].iter().chain(&seg[..n / 2]).map(|s| s[0] * s[0] + s[1] * s[1]));
-                if k >= total - frames {
+                if !on_gpu && k >= total - frames {
                     pw.iter_mut().zip(&one).for_each(|(p, v)| *p += v);
                 }
                 if let Some(d) = density.as_mut().filter(|_| k >= total - counted) {
@@ -526,6 +566,7 @@ impl Shared {
             let now = Instant::now();
             let mut rows = lock(&self.rows);
             let part = need.min(new) as f64 / new as f64;
+            rows.gpu = on_gpu;
             rows.analyzed = rows.analyzed * 0.9 + part * 0.1;
             let dt = (now - last_row).as_secs_f64();
             rows.row_period = if rows.row_period > 0.0 { rows.row_period * 0.9 + dt * 0.1 } else { dt };

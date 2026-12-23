@@ -5,9 +5,9 @@ name: rust
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -70,9 +70,39 @@ jobs:
         run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim --locked --test rtlsdr --test bb60 --test uhd
       - name: The transmitter of the generator window, with a simulated USRP
         run: "cargo test -p wvt-gui --features uhd-sim --locked generator::"
+      - name: The GPU (Metal), if the runner has one
+        if: runner.os == 'macOS'
+        run: cargo test --release -p wvt-gpu -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --locked --lib --test gpu_check --test gpu
       - name: The Sidekiq, with a simulated library (its SDK is not for Windows)
         if: runner.os != 'Windows'
         run: cargo test -p wvt-live --features skiq-sim --locked --lib --test skiq
+
+  cuda:
+    # The runners have no GPU: this checks that the GPU code compiles, links, and gives way to the CPU.
+    name: CUDA (compile only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: nvidia/cuda:12.0.1-devel-ubuntu22.04 # the minimum
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - name: Install packages
+        working-directory: /
+        run: |
+          apt-get $APT_OPTS update
+          DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y --no-install-recommends ca-certificates curl g++ git libasound2-dev pkg-config
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install # that of rust-toolchain.toml
+      - name: The rules without a GPU
+        run: cargo test --release -p wvt-gpu -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --locked --lib --test gpu_check --test gpu
+      - name: wvt-rs
+        run: |
+          cargo build --release -p wvt-cli --features gpu --locked
+          "${CARGO_TARGET_DIR:-target}/release/wvt-rs" --list-devices
 
   bridge:
     name: The C++ program with the Rust modules

@@ -12,6 +12,7 @@ bstr.workspace = true
 num-complex.workspace = true
 regex.workspace = true
 wvt-common.workspace = true
+wvt-gpu.workspace = true
 wvt-io.workspace = true
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

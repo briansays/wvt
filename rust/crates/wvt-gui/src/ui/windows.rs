@@ -313,7 +313,12 @@ impl App {
             ui.separator();
             ui.label(format!("Build: {}", self.about.build));
             ui.label(format!("Renderer: {}", self.about.renderer));
-            ui.label("GPU: not used for signals (CPU only)");
+            let g = wvt_gpu::info();
+            ui.label(match (g.built, g.available) {
+                (false, _) => "GPU: not built in (CPU only)".into(),
+                (_, false) => format!("GPU ({}): not used, {}", g.backend, g.reason),
+                _ => format!("GPU ({}): {}, {}", g.backend, g.name, g.version),
+            });
             ui.label("egui and wgpu");
         });
     }

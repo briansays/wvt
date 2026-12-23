@@ -6,6 +6,7 @@
 //! search, signal detection) read the range in blocks, so a range can be the whole
 //! file. The others hold the samples in memory, and use at most `max_samples` of them
 //! (`AnaRes::used` says how many).
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use wvt_common::progress::Progress;
@@ -25,6 +26,7 @@ mod symbols;
 
 pub use bits::{bit_periods, bit_rows, find_bits, parse_bit_pattern, BitPeriod, PERIOD_BITS};
 pub use correlate::{AutocorrRes, CorrelationParams, CycloParams, CycloRes, Peak, SearchRes};
+pub(crate) use math::mul_conj;
 pub use math::{next_pow2, welch_psd, PowerLine, Psd};
 use math::{Ctx, Stop};
 pub use options::OPTION_HELP;
@@ -184,6 +186,9 @@ pub struct AnaRes {
     pub t0: f64,
     /// The time taken.
     pub seconds: f64,
+    /// FFTs ran on the GPU (the template search, the cyclostationary analysis, the detection,
+    /// range and Doppler).
+    pub gpu: bool,
     /// Or why there is no result.
     pub out: Result<Output, String>,
 }
@@ -200,6 +205,7 @@ pub fn compute(r: &AnaReq, cancelled: CancelFn, progress: Option<&Progress>) -> 
         used: 0,
         t0: 0.0,
         seconds: 0.0,
+        gpu: false,
         out: Err("No file is open.".into()),
     };
     if g.src.file.is_none() {
@@ -220,7 +226,8 @@ pub fn compute(r: &AnaReq, cancelled: CancelFn, progress: Option<&Progress>) -> 
     );
     let n = if streams { res.wanted } else { res.wanted.min(g.max_samples.max(16)) };
     res.used = n;
-    let c = Ctx { rd: &rd, j0, n, cancelled, progress };
+    let gpu = AtomicBool::new(false);
+    let c = Ctx { rd: &rd, j0, n, cancelled, progress, gpu: &gpu };
     let out = match r.kind {
         AnaKind::Measure => measure(&c, &r.measure).map(Output::Measure),
         AnaKind::Spectrum => spectrum(&c, &r.spectrum).map(Output::Spectrum),
@@ -249,6 +256,7 @@ pub fn compute(r: &AnaReq, cancelled: CancelFn, progress: Option<&Progress>) -> 
         Err(Stop::Cancelled) => return None,
     };
     res.seconds = start.elapsed().as_secs_f64();
+    res.gpu = gpu.into_inner();
     Some(res)
 }
 
@@ -258,7 +266,7 @@ pub fn compute(r: &AnaReq, cancelled: CancelFn, progress: Option<&Progress>) -> 
 fn detection(c: &Ctx, p: &DetectParams, chan_bw: Option<f64>) -> Result<DetectRes, Stop> {
     let l = Layout::new(p, c.n, c.rate())?;
     let mut read = |j: i64, y: &mut [crate::Cf32]| c.read(j, y).is_ok();
-    let grids = detect::spectrogram(&l, c.j0, &mut read, false, c.cancelled, c.progress);
+    let grids = detect::spectrogram(&l, c.j0, &mut read, false, c.cancelled, c.progress, Some(c.gpu));
     let [grid, _] = grids.ok_or(Stop::Cancelled)?;
     // The searched bins: the passband of the channel filter, or all of them.
     let bins = chan_bw.map_or((0, l.nfft), |bw| {

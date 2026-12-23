@@ -267,6 +267,8 @@ pub struct Status {
     pub suppressed: usize,
     /// The time taken.
     pub seconds: f64,
+    /// The filter ran on the GPU.
+    pub gpu: bool,
 }
 
 /// What the thread and the callers share.
@@ -279,6 +281,7 @@ struct Shared {
     progress: AtomicU64,
     clipped: AtomicI64,
     suppressed: AtomicUsize,
+    gpu: AtomicBool,
     end: Mutex<Status>,
 }
 
@@ -357,6 +360,7 @@ impl ExtractJob {
             progress: AtomicU64::new(0),
             clipped: AtomicI64::new(0),
             suppressed: AtomicUsize::new(0),
+            gpu: AtomicBool::new(false),
             end: Mutex::default(),
         });
         let job = shared.clone();
@@ -388,6 +392,7 @@ impl ExtractJob {
             progress: f64::from_bits(s.progress.load(Relaxed)),
             clipped: s.clipped.load(Relaxed),
             suppressed: s.suppressed.load(Relaxed),
+            gpu: s.gpu.load(Relaxed),
             ..s.lock().clone()
         }
     }
@@ -573,8 +578,11 @@ impl Shared {
                 h: &h,
                 progress: None,
             };
-            if !channelize_cpu(&job, y, &cancelled, true) {
-                return false;
+            match wvt_gpu::channelize(&job, y, &cancelled) {
+                wvt_gpu::Status::Done => self.gpu.store(true, Relaxed),
+                wvt_gpu::Status::Cancelled => return false,
+                _ if channelize_cpu(&job, y, &cancelled, true) => {}
+                _ => return false,
             }
             if let Some(limit) = clip_limit(p.fmt) {
                 self.clipped.fetch_add(count_over(y, limit), Relaxed);
@@ -609,7 +617,8 @@ impl Shared {
             Outcome::Failed(why)
         } else {
             let size = fmt_si(r.bytes as f64, "B", 4);
-            log_info!("extract", "export done: {}, {} samples, {size} in {seconds:.2} s", p.data_path, r.samples);
+            let side = if self.gpu.load(Relaxed) { " (filter on the GPU)" } else { "" };
+            log_info!("extract", "export done: {}, {} samples, {size} in {seconds:.2} s{side}", p.data_path, r.samples);
             let clipped = self.clipped.load(Relaxed);
             if clipped > 0 && c.suppress.is_empty() {
                 log_warn!("extract", "{clipped} ci16 values were clipped; use cf32 to keep them");

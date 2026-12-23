@@ -1,6 +1,7 @@
 //! The whole window with events in place of a mouse and a keyboard. It is laid out, not drawn.
 mod analysis;
 mod generator;
+mod gpu;
 mod suppress;
 
 use std::sync::Arc;

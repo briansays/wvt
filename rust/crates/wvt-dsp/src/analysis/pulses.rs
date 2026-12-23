@@ -9,7 +9,7 @@ use super::math::*;
 use crate::detect::Image;
 use crate::fft::Fft;
 use crate::filter::{make_window, moving_average, WindowType};
-use crate::parallel::{parallel_chunks, parallel_map};
+use crate::parallel::parallel_map;
 use crate::Cf32;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -620,58 +620,43 @@ pub(super) fn range_doppler(c: &Ctx, p: &RangeDopplerParams, pulse: &PulseParams
     }
     // 5. The matched filter of each pulse interval.
     let nf = next_pow2((n_del + len + 1) as i64).max(1 << 10);
-    let fft = Fft::get(nf);
     let mut h = vec![[0f32; 2]; nf];
     h.iter_mut().zip(&reference).zip(&wr).for_each(|((o, v), w)| *o = v.map(|x| x * w));
-    fft.forward(&mut h);
+    Fft::get(nf).forward(&mut h);
     let scale = (1.0 / (nf as f64 * gain)) as f32;
     if let Some(p) = c.progress {
         p.reset(m as i64);
     }
-    let intervals = parallel_map(m, 1, |range| {
-        let mut x = vec![[0f32; 2]; nf];
-        let mut out = Vec::with_capacity(range.len() * n_del);
-        for k in range {
-            if (c.cancelled)() {
-                break;
-            }
-            let at = (t0 + pri * k as f64) * rate;
-            c.read_here(at.floor() as i64 + d0, &mut x);
-            fft.forward(&mut x);
-            x.iter_mut().zip(&h).for_each(|(x, &h)| *x = mul_conj(*x, h));
-            inverse_fft(&fft, &mut x);
-            let f = (at - at.floor()) as f32; // the pulse is between two samples
-            out.extend(x[..=n_del].windows(2).map(|w| [0, 1].map(|i| (w[0][i] + f * (w[1][i] - w[0][i])) * scale)));
-            if let Some(p) = c.progress {
-                p.add(1);
-            }
+    let place = |k: usize| (t0 + pri * k as f64) * rate;
+    let interval = |k: usize, x: &mut [Cf32], (): &mut ()| c.read_here(place(k).floor() as i64 + d0, x);
+    let intervals = c.fourier(nf).each(m, Some(&h), interval, Vec::new, |out: &mut Vec<Cf32>, k, x, ()| {
+        let f = (place(k) - place(k).floor()) as f32; // the pulse is between two samples
+        out.extend(x[..=n_del].windows(2).map(|w| [0, 1].map(|i| (w[0][i] + f * (w[1][i] - w[0][i])) * scale)));
+        if let Some(p) = c.progress {
+            p.add(1);
         }
-        out
-    })
-    .concat();
+    });
+    let intervals = intervals.concat();
     c.check()?;
     // 6. At each delay: zero Doppler out, the window, the FFT over the pulses, and
     // dB with the columns from -prf / 2.
     let wd = make_window(p.doppler_window, m);
     let total: f64 = wd.iter().map(|&w| f64::from(w)).sum();
-    let mut level = vec![0f32; n_del * n_dop];
-    let fft = Fft::get(n_dop);
-    parallel_chunks(&mut level, n_dop, 1, |first, part| {
-        let mut s = vec![[0f32; 2]; n_dop];
-        for (d, row) in (first..).zip(part.chunks_exact_mut(n_dop)) {
-            s.fill([0.0; 2]);
-            s.iter_mut().zip(intervals[d..].iter().step_by(n_del)).for_each(|(o, v)| *o = *v);
-            if p.remove_zero {
-                let sum = s[..m].iter().fold([0f32; 2], |a, v| [a[0] + v[0], a[1] + v[1]]);
-                let mean = sum.map(|v| v / m as f32);
-                s[..m].iter_mut().for_each(|v| *v = [v[0] - mean[0], v[1] - mean[1]]);
-            }
-            s.iter_mut().zip(&wd).for_each(|(v, w)| *v = v.map(|x| x * (w / total as f32)));
-            fft.forward(&mut s);
-            let shifted = s[n_dop / 2..].iter().chain(&s[..n_dop / 2]);
-            row.iter_mut().zip(shifted).for_each(|(o, &v)| *o = db(norm(v).into()) as f32);
+    let over_pulses = |d: usize, s: &mut [Cf32], (): &mut ()| {
+        s.fill([0.0; 2]);
+        s.iter_mut().zip(intervals[d..].iter().step_by(n_del)).for_each(|(o, v)| *o = *v);
+        if p.remove_zero {
+            let sum = s[..m].iter().fold([0f32; 2], |a, v| [a[0] + v[0], a[1] + v[1]]);
+            let mean = sum.map(|v| v / m as f32);
+            s[..m].iter_mut().for_each(|v| *v = [v[0] - mean[0], v[1] - mean[1]]);
         }
+        s.iter_mut().zip(&wd).for_each(|(v, w)| *v = v.map(|x| x * (w / total as f32)));
+    };
+    let level = c.fourier(n_dop).each(n_del, None, over_pulses, Vec::new, |out: &mut Vec<f32>, _, s, ()| {
+        let shifted = s[n_dop / 2..].iter().chain(&s[..n_dop / 2]);
+        out.extend(shifted.map(|&v| db(norm(v).into()) as f32));
     });
+    let level = level.concat();
     c.check()?;
     let fc = Some(c.rd.center()).filter(|&f| f > 0.0);
     let mut r = RangeDopplerRes {

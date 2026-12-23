@@ -1,0 +1,24 @@
+[package]
+name = "wvt-gpu"
+description = "The GPU kernels of wvt (Metal, CUDA), and when to use them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# On macOS Metal; elsewhere CUDA, which needs the CUDA toolkit 12.0 or later (nvcc: from
+# $CUDA_HOME, $CUDA_PATH, the PATH or /usr/local/cuda). $WVT_CUDA_ARCHS sets the GPUs, for
+# example "89" or "75-real 89". Without this feature all calls say that there is no GPU.
+gpu = ["dep:cc"]
+
+[dependencies]
+wvt-common.workspace = true
+wvt-io.workspace = true
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[lints]
+workspace = true

@@ -1,7 +1,6 @@
 //! wvt-rs: the functions of wvt that need no window, and with the feature `window` the viewer of
-//! recordings. It takes the options of wvt and gives the same files, texts and exit codes. The
-//! other windows and the GPU are not here yet: the options for them are read, and an error says
-//! so when a run needs them.
+//! recordings and live streams. It takes the options of wvt and gives the same files, texts and
+//! exit codes.
 mod cli;
 mod config;
 mod file_runs;
@@ -174,7 +173,7 @@ fn run(all: Vec<OsString>) -> Run {
                  The functions of wvt that need no window: --analyze-out, --extract-out, --audio-out, --gen-out,\n\
                  --no-gui with --record or --publish, and the lists; and the window for recordings, live\n\
                  streams, the analysis and the signal generator, if wvt-rs is built with it. The options are those\n\
-                 of wvt; the ones for the GPU have no function in wvt-rs yet.\n",
+                 of wvt.\n",
             ));
             return Ok(());
         }
@@ -270,7 +269,10 @@ fn list_devices(cfg: &Config) {
         let p = cfg.profile_for(d).map_or(String::new(), |p| format!("   [config sdr.{}]", p.index));
         print(format!("{:<8} {:<28} {}{p}\n", d.driver, d.args, d.label));
     }
-    print("\nGPUs (--gpu-device N):\n  none: wvt-rs does not use the GPU yet\n");
+    print("\nGPUs (--gpu-device N):\n");
+    for gpu in wvt_gpu::list_devices() {
+        print(format!("  {gpu}\n"));
+    }
 }
 
 fn write_config(cfg: &Config, dir: &Dir, to: &WriteTo, force: bool) -> Run {
@@ -811,15 +813,19 @@ impl wvt_gui::DeviceBook for Devices {
     }
 }
 
+/// Looks for the GPU: the analysis, its channel filter and the window can use it.
+fn start_gpu(o: &Options) -> Run {
+    let device = o.gpu_device.and_then(|d| d.try_into().ok());
+    wvt_gpu::init(o.gpu, device).map_err(|e| Exit::error(1, "gpu", &e))
+}
+
 /// The window of the program: the viewer of recordings, and live streams.
 #[cfg(feature = "window")]
 fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let cfg = &setup.cfg;
     let suppression = (!o.suppress.is_empty()).then(|| file_runs::suppression(o.suppress.as_ref()));
     let suppression = suppression.and_then(|r| r.map_err(|e| log_error!("main", "--suppress: {e}")).ok());
-    if o.gpu == GpuMode::On {
-        return Err(Exit::error(1, "gpu", "wvt-rs does not use the GPU yet: drop --gpu on (and WVT_GPU, gpu)"));
-    }
+    start_gpu(o)?;
     let whole = |v: i64, default: usize| usize::try_from(v).unwrap_or(default);
     let live = wvt_gui::LiveDefaults {
         book: std::sync::Arc::new(Devices(cfg.clone())),

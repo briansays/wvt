@@ -352,6 +352,21 @@ impl App {
             ui.add_enabled_ui(!live, |ui| toggle(ui, &mut self.suppression.open, "Suppression", "Ctrl+U", tip));
             let tip = "Make a waveform: write it to a file, show it in the live window, or transmit it";
             toggle(ui, &mut self.siggen.open, "Signal generator", "Ctrl+G", tip);
+            let gpu = wvt_gpu::info();
+            if gpu.available {
+                ui.separator();
+                let tip = format!(
+                    "Compute the waterfall, the live spectrum and the channel filter on the {}.\n\
+                     Off: use the CPU (to compare, or after a driver problem).",
+                    gpu.model
+                );
+                let mut on = wvt_gpu::enabled();
+                toggle(ui, &mut on, "Use the GPU", "", &tip);
+                if on != wvt_gpu::enabled() {
+                    wvt_gpu::set_enabled(on);
+                    self.viewer.redo_waterfall();
+                }
+            }
         });
         ui.menu_button("Help", |ui| {
             if item(ui, true, "Keyboard and mouse", "", "") {
@@ -795,6 +810,37 @@ impl App {
         }
         s
     }
+    /// "GPU" and its model, or "CPU": where the waterfall or the live spectrum was computed, with
+    /// the details. `None` in a build without a GPU backend.
+    fn gpu_tag(&self) -> Option<(String, String)> {
+        let g = wvt_gpu::info();
+        if !g.built {
+            return None;
+        }
+        let live = self.live.on;
+        let used = if !live {
+            self.viewer.waterfall.as_ref().map_or_else(wvt_gpu::spectrogram_usable, |w| w.gpu)
+        } else if self.live.running() {
+            self.live.stats.gpu
+        } else {
+            wvt_gpu::live_usable()
+        };
+        let tag = if used { format!("GPU {}", g.model) } else { "CPU".into() };
+        if !g.available {
+            return Some((tag, format!("Processing on the CPU: no GPU can be used ({})", g.reason)));
+        }
+        let mut tip = format!("{}\n{}", g.name, g.version);
+        if !wvt_gpu::enabled() {
+            tip += "\nSwitched off in the Tools menu: the CPU does the work.";
+        } else if !used {
+            tip += &format!("\nThis {} was computed on the CPU.", if live { "spectrum" } else { "view" });
+        }
+        let notes = wvt_gpu::fallback_notes();
+        if !notes.is_empty() {
+            tip += &format!("\n{notes}");
+        }
+        Some((tag, tip))
+    }
     fn status_bar(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
         let (text, state) = if self.live.on {
@@ -810,10 +856,22 @@ impl App {
             if snapshot.clicked() {
                 self.snapshots.open = true;
             }
-            let right = format!("{state}{} | {:.0} fps", self.about.renderer, self.fps);
-            let room = ui.available_width() - text_width(ui, &right) - em(ui);
+            let right = format!("{} | {:.0} fps", self.about.renderer, self.fps);
+            let gpu = self.gpu_tag();
+            let tag = gpu.as_ref().map_or(String::new(), |g| format!("{} |", g.0));
+            let room = ui.available_width() - text_width(ui, &format!("{state}{tag} {right}")) - em(ui);
             elided_label(ui, &text, room);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(weak(right)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Not in the texts: a space at the end of one has no width.
+                ui.spacing_mut().item_spacing.x = text_width(ui, " ");
+                ui.label(weak(right));
+                if let Some((_, tip)) = gpu {
+                    ui.label(weak(tag)).on_hover_text(tip);
+                }
+                if !state.is_empty() {
+                    ui.label(weak(state.trim_end()));
+                }
+            });
         });
     }
 

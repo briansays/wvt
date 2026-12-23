@@ -247,7 +247,8 @@ impl Export {
             Outcome::Done => {
                 let name = bstr::BStr::new(os::base_name(&job.plan().data_path));
                 let (bytes, time) = (fmt_si(s.bytes as f64, "B", 4), fmt_si(s.seconds, "s", 3));
-                let mut text = format!("Wrote {name} ({bytes}, {time})");
+                let side = if s.gpu { ", filter on the GPU" } else { "" };
+                let mut text = format!("Wrote {name} ({bytes}, {time}{side})");
                 if s.suppressed > 0 {
                     text += &format!("; {} signals suppressed", s.suppressed);
                 }
@@ -438,7 +439,8 @@ impl Export {
         } else if self.full_band {
             "Copy of the samples, unchanged".to_string()
         } else {
-            format!("Mixed by {}, {} taps, decimation {}", fmt_si(-p.offset, "Hz", 6), p.taps, p.decim)
+            let side = if wvt_gpu::channel_usable() { " (GPU)" } else { "" };
+            format!("Mixed by {}, {} taps, decimation {}{side}", fmt_si(-p.offset, "Hz", 6), p.taps, p.decim)
         }));
         ui.label(weak(String::from_utf8_lossy(os::base_name(&p.data_path))));
         if p.exists {

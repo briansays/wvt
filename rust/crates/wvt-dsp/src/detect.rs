@@ -8,6 +8,7 @@ use wvt_common::progress::Progress;
 use wvt_io::format::Cf32;
 use wvt_io::meta::SigmfAnnotation;
 
+use crate::blocks::Fourier;
 use crate::engine::{madd64, norm, CancelFn};
 use crate::fft::Fft;
 use crate::filter::{make_window, window_enbw, window_norm, WindowType};
@@ -162,7 +163,8 @@ pub(crate) type ReadFn<'a> = &'a mut dyn FnMut(i64, &mut [Cf32]) -> bool;
 /// The spectrogram from sample `s0` on: the mean power of each bin in each row,
 /// scaled so that a full-scale tone in one bin reads 1. With `squares`, also the
 /// mean of the square of that power (for the spectral kurtosis; else an empty
-/// grid). `progress` counts FFTs.
+/// grid). `progress` counts FFTs. With `gpu`, large blocks of FFTs may run on the GPU,
+/// which sets it.
 pub(crate) fn spectrogram(
     l: &Layout,
     s0: i64,
@@ -170,6 +172,7 @@ pub(crate) fn spectrogram(
     squares: bool,
     cancelled: CancelFn,
     progress: Option<&Progress>,
+    gpu: Option<&AtomicBool>,
 ) -> Option<[DetectGrid; 2]> {
     let nfft = l.nfft;
     let cells = l.rows as usize * nfft;
@@ -188,6 +191,12 @@ pub(crate) fn spectrogram(
         if !read(s0 + first * l.hop, &mut y) {
             return None;
         }
+        let windowed = |f: usize, x: &mut [Cf32]| {
+            for ((x, y), w) in x.iter_mut().zip(&y[f * l.hop as usize..]).zip(&w) {
+                *x = [y[0] * w, y[1] * w];
+            }
+        };
+        let batch = gpu.and_then(|gpu| Fourier { n: nfft, cancelled, gpu }.batch(count as usize, windowed));
         let aborted = AtomicBool::new(false);
         // Each thread adds up its FFTs in rows of its own.
         let row_of = |f: usize| (first + f as i64) / l.ffts_per_row;
@@ -201,10 +210,14 @@ pub(crate) fn spectrogram(
                     aborted.store(true, Relaxed);
                     break;
                 }
-                for ((x, y), w) in x.iter_mut().zip(&y[f * l.hop as usize..]).zip(&w) {
-                    *x = [y[0] * w, y[1] * w];
-                }
-                fft.forward(&mut x);
+                let x = match &batch {
+                    Some(done) => &done[f * nfft..][..nfft],
+                    None => {
+                        windowed(f, &mut x);
+                        fft.forward(&mut x);
+                        &x[..]
+                    }
+                };
                 let shifted = x[nfft / 2..].iter().chain(&x[..nfft / 2]).map(|&v| f64::from(norm(v)) * scale);
                 let at = (row_of(f) - row0) as usize * nfft;
                 let [sum, sum4] = &mut sums;

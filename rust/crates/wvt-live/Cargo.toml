@@ -33,6 +33,7 @@ bstr.workspace = true
 libc.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
+wvt-gpu.workspace = true
 wvt-io.workspace = true
 wvt-net.workspace = true
 wvt-siggen.workspace = true

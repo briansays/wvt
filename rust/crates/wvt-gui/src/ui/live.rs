@@ -623,11 +623,12 @@ impl App {
         }
         let t = &l.stats;
         let mut right = format!(
-            "{} | {} @ {} | FFT sees {:.0}%",
+            "{} | {} @ {} | FFT sees {:.0}%{}",
             t.description,
             fmt_si(t.rate, "S/s", 4),
             fmt_si(t.fc, "Hz", 9),
-            t.analyzed.min(1.0) * 100.0
+            t.analyzed.min(1.0) * 100.0,
+            if t.gpu { " (GPU)" } else { "" }
         );
         if t.gap_events > 0 {
             let what = if l.cfg.driver == "zmq" { "network loss" } else { "overflows" };

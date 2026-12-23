@@ -691,6 +691,10 @@ impl Viewer {
         }
         self.overview_worker.submit(&OverviewReq { src, s0, s1: Some(s1), ..Default::default() });
     }
+    /// Computes the waterfall again, after a change that its request does not show.
+    pub fn redo_waterfall(&mut self) {
+        self.waterfall_worker.invalidate();
+    }
     /// Takes the results of the workers. They can be of an earlier view, or of an earlier file.
     pub fn poll(&mut self) {
         if self.file.as_ref().is_some_and(|f| f.truncated()) && !self.trunc_warned {
@@ -726,11 +730,12 @@ impl Viewer {
         // Issue #29: which request the result is for, and the color range it sets.
         log_debug!(
             "app",
-            "waterfall result: samples {} to {}, {} x {}, CPU, dB range {} to {} ({}){}",
+            "waterfall result: samples {} to {}, {} x {}, {}, dB range {} to {} ({}){}",
             req.s0,
             req.s1,
             r.rows,
             r.cols,
+            if r.gpu { "GPU" } else { "CPU" },
             fmt_f(lo.into(), 0),
             fmt_f(hi.into(), 0),
             self.range_text(),

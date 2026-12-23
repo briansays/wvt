@@ -456,8 +456,9 @@ impl Analysis {
                 Ok(_) => {
                     let cut = "  (the first part of the region only: see Max samples)";
                     let cut = if r.used < r.wanted { cut } else { "" };
+                    let side = if r.gpu { " (FFTs on the GPU)" } else { "" };
                     let used = fmt_si(r.used as f64, "", 4);
-                    ui.label(weak(format!("{used} samples in {:.0} ms{cut}", r.seconds * 1e3)));
+                    ui.label(weak(format!("{used} samples in {:.0} ms{side}{cut}", r.seconds * 1e3)));
                 }
             }
         } else {

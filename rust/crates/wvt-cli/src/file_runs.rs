@@ -20,7 +20,6 @@ use wvt_io::sigmf_annotate;
 use wvt_siggen::file_job::{FileGenConfig, FileGenJob};
 use wvt_siggen::params::WaveformParams;
 
-use crate::config::GpuMode;
 use crate::interrupt::{catch, interrupted};
 use crate::options::Options;
 use crate::{print, Exit, Run};
@@ -160,9 +159,7 @@ pub fn analyze(path: &BStr, o: &Options, kind: AnaKind, json: bool) -> Run {
         let (a, b) = r.corr.range;
         r.corr.range = (a.clamp(seg.0, seg.1), b.clamp(seg.0, seg.1));
     }
-    if o.gpu == GpuMode::On {
-        return Err(Exit::error(1, "gpu", "wvt-rs does not use the GPU yet: drop --gpu on (and WVT_GPU, gpu)"));
-    }
+    crate::start_gpu(o)?;
     catch(false);
     let res = analysis::compute(&r, &interrupted, None).ok_or_else(|| fail(1, "cancelled".into()))?;
     let text = if json { res.report_json() } else { res.report() };
