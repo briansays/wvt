@@ -16,7 +16,7 @@ ROOT=$PWD OUT=$PWD/build-check JOBS=${JOBS:-6}
 RUST_DEV=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust/rust-toolchain.toml)
 RUST_MIN=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' rust/Cargo.toml)
 
-LIST="rust     format, clippy (also for Windows), the oldest Rust version, cargo test
+LIST="rust     the workflow files, format, clippy (also for Windows), the oldest Rust version, cargo test
 mac      the C++ program with the Rust modules: build, self-tests, comparison
 linux    in Docker: clippy, cargo test, and the C++ program with the Rust modules
 windows  in Docker: compiles and links for Windows with MinGW, without libzmq: C++, C++ with Rust; runs nothing
@@ -45,6 +45,10 @@ TX_TESTS="-p wvt-gui --features uhd-sim --locked generator::"
 
 check_rust() (
     set -ex
+    # GitHub starts nothing when it cannot read the workflows.
+    if command -v ruby > /dev/null; then
+        for f in .github/workflows/*.yml; do ruby -ryaml -e 'YAML.load_file(ARGV[0]).fetch("jobs")' "$f"; done
+    fi
     cd rust
     export CARGO_TARGET_DIR=$OUT/target
     cargo fmt --all --check
