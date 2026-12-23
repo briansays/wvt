@@ -171,7 +171,10 @@ pub fn y_ticks(axis: View, format: Format, height: f32, em: f32) -> Ticks {
     if !(axis.span() > 0.0 && axis.span().is_finite() && height >= 1.0) {
         return Ticks::default();
     }
-    let step = step_from(axis.span() * f64::from(em * 1.5 / height));
+    let step = |lines: f32| step_from(axis.span() * f64::from(em * lines / height));
+    // One label is no scale: then they can be closer together.
+    let wide = step(1.5);
+    let step = if multiples(axis.min, axis.max, wide).nth(1).is_some() { wide } else { step(1.15) };
     // Whole powers of ten, when there is one.
     let step = if format.decades(axis) { step.max(1.0) } else { step };
     Ticks { at: multiples(axis.min, axis.max, step).collect(), step }
@@ -211,6 +214,7 @@ mod tests {
         // Round after the offset.
         let t = x_ticks(View::new(98.83e6, 101.23e6), Format::Si { unit: "Hz", offset: 100.03e6 }, 800.0, 15.0, wide);
         assert!(t.at.iter().any(|v| (v - 100.03e6).abs() < 1.0), "{t:?}");
+        assert_eq!(y_ticks(View::new(0.7, 9.2), Format::Plain, 80.0, 15.0).at, [2.0, 4.0, 6.0, 8.0]);
         assert_eq!(
             y_ticks(View::new(-95.0, -15.0), Format::Plain, 330.0, 15.0).at,
             [-90.0, -80.0, -70.0, -60.0, -50.0, -40.0, -30.0, -20.0]

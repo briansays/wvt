@@ -2,6 +2,7 @@
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions, Tooltip};
 use wvt_common::num::{fmt_g, fmt_si};
 use wvt_dsp::density::{fast_db, DensityImage};
+use wvt_dsp::detect::Image;
 
 use crate::axis::View;
 use crate::colormap;
@@ -15,19 +16,21 @@ const LOOK: TextureOptions = TextureOptions {
     ..TextureOptions::NEAREST
 };
 
+pub type Look = [f64; 5];
+
 /// A picture that is made again only when its numbers or its colors change.
 #[derive(Default)]
 pub struct Picture {
     texture: Option<TextureHandle>,
-    /// The colormap, and whether the colors are logarithmic.
-    look: Option<(usize, bool)>,
+    /// How it was made: the colormap, the range of the colors ...
+    look: Option<Look>,
 }
 impl Picture {
     /// The numbers are new.
     pub fn stale(&mut self) {
         self.look = None;
     }
-    fn texture(&mut self, p: &Plot, look: (usize, bool), make: impl FnOnce() -> ColorImage) -> TextureId {
+    fn texture(&mut self, p: &Plot, look: Look, make: impl FnOnce() -> ColorImage) -> TextureId {
         if let (Some(t), true) = (&self.texture, self.look == Some(look)) {
             return t.id();
         }
@@ -46,9 +49,9 @@ impl Picture {
         if d.levels == 0 || d.peak <= 0.0 {
             return;
         }
-        let look = (v.colormap, v.density_log);
-        let texture = self.texture(p, look, || density_image(d, look.0, look.1));
-        p.picture(texture, View::new(d.f0, d.f1), View::new(d.db0, d.db0 + d.levels as f64 * d.step));
+        let look = [v.colormap as f64, f64::from(u8::from(v.density_log)), 0.0, 0.0, 0.0];
+        let place = (View::new(d.f0, d.f1), View::new(d.db0, d.db0 + d.levels as f64 * d.step));
+        self.show(p, look, place, || density_image(d, v.colormap, v.density_log));
         let Some((f, db)) = p.pointer else { return };
         if let Some(part) = d.at(f, db).filter(|v| *v > 0.0) {
             let text =
@@ -61,7 +64,25 @@ impl Picture {
         if cols == 0 || counts.len() < cols {
             return;
         }
-        let texture = self.texture(p, (map, true), || counts_image(counts, cols, map));
+        self.show(p, [map as f64, 0.0, 0.0, 0.0, 0.0], (x, y), || counts_image(counts, cols, map));
+    }
+    /// Levels with the colors from `lo` to `hi`. `down`: the first row is at the largest y.
+    pub fn levels(&mut self, p: &Plot, d: &Image, at: (View, View), down: bool, (lo, hi): (f32, f32), map: usize) {
+        if d.w == 0 || d.h == 0 {
+            return;
+        }
+        self.show(p, [map as f64, lo.into(), hi.into(), 0.0, 0.0], at, || {
+            let colors = colormap::ALL[map].table();
+            let color = |v: &f32| colors[((v - lo) / (hi - lo).max(1e-6) * 255.0).clamp(0.0, 255.0) as usize];
+            let rows = d.px.chunks_exact(d.w);
+            let pixels =
+                if down { rows.flatten().map(color).collect() } else { rows.rev().flatten().map(color).collect() };
+            ColorImage::new([d.w, d.h], pixels)
+        });
+    }
+    /// Its first row is at the largest y.
+    pub fn show(&mut self, p: &Plot, look: Look, (x, y): (View, View), make: impl FnOnce() -> ColorImage) {
+        let texture = self.texture(p, look, make);
         p.picture(texture, x, y);
     }
 }

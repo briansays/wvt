@@ -3,7 +3,8 @@ use egui::{pos2, vec2, Align, Align2, Layout, Rect, Role, ScrollArea, Sense, Tex
 
 use crate::plot::em;
 
-/// Each column is as wide as the widest text that it showed. The row that was clicked. `cell` gives the text of a row and a column.
+/// Each column is as wide as the widest text that it showed. The row that was clicked, and
+/// whether it was a double click. `cell` gives the text of a row and a column.
 pub fn table(
     ui: &mut Ui,
     name: &str,
@@ -12,7 +13,7 @@ pub fn table(
     rows: usize,
     selected: Option<usize>,
     cell: impl Fn(usize, usize) -> String,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let (em, font) = (em(ui), TextStyle::Body.resolve(ui.style()));
     let line = em * 1.27;
     let id = ui.make_persistent_id((name, "widths"));
@@ -56,7 +57,7 @@ pub fn table(
                     ui.painter().rect_filled(place, 0.0, back);
                     texts(ui, place, &|k| cell(row, k), v.text_color());
                     if r.clicked() {
-                        clicked = Some(row);
+                        clicked = Some((row, r.double_clicked()));
                     }
                 }
             });

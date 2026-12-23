@@ -1,11 +1,16 @@
 //! The Analysis window: one tab for each kind of `wvt_dsp::analysis`, for recordings only. Every
 //! tab has the same input: a region of the recording, through the channel filter of the viewer.
 //! Only the open tab calculates; each tab keeps its last result, so that it shows again at once.
+mod bits;
 mod levels;
+mod maps;
 mod pulses;
 mod session;
 mod symbols;
 mod table;
+
+#[cfg(test)]
+pub(super) use bits::{file_of, Writing};
 
 use std::sync::Arc;
 
@@ -27,6 +32,7 @@ use crate::viewer::{Viewer, Wake};
 const A: Color32 = Color32::from_rgb(153, 217, 255);
 const B: Color32 = Color32::from_rgb(230, 102, 77);
 const C: Color32 = Color32::from_rgb(128, 230, 128);
+const CURSOR: Color32 = Color32::from_rgba_premultiplied(178, 62, 62, 178);
 const HZ: Format = Format::Si { unit: "Hz", offset: 0.0 };
 const SECONDS: Format = Format::Si { unit: "s", offset: 0.0 };
 const KINDS: usize = AnaKind::ALL.len();
@@ -67,19 +73,19 @@ pub(super) struct Look {
     template: usize,
     /// Look for the template in the view, not in the whole segment.
     search_view: bool,
-    cyclo_range: f64,
+    pub(super) cyclo_range: f64,
     /// Meters and m/s, not seconds and Hz.
     meters: bool,
     pub(super) viewer_cursors: bool,
     bits: usize,
     invert: bool,
     lsb_first: bool,
-    row_bits: i64,
+    pub(super) row_bits: i64,
     row_offset: i64,
     pattern: String,
     rows_at_pattern: bool,
-    error_plot: i64,
-    bits_file: String,
+    pub(super) error_plot: i64,
+    pub(super) bits_file: String,
 }
 impl Default for Look {
     fn default() -> Look {
@@ -125,6 +131,14 @@ impl Tab {
     }
 }
 
+/// A list of signals or symbols stays after a click on one of them, although the click moves the
+/// view or the channel and so the region. A change of the settings of the tab ends that.
+#[derive(Default)]
+struct Hold {
+    signals: bool,
+    symbols: bool,
+}
+
 pub struct Analysis {
     pub open: bool,
     pub(super) tab: AnaKind,
@@ -145,8 +159,23 @@ pub struct Analysis {
     pub(super) trace: Option<View>,
     /// The pulse that was clicked.
     pub(super) pulse: Option<usize>,
-    /// The report of a tab that has no plots yet.
-    report: Option<(AnaKind, String)>,
+    /// The map of the open tab: that of another one is made again.
+    map: Picture,
+    map_of: AnaKind,
+    /// What was clicked on the Range-Doppler, the Detection and the Demodulation tab.
+    pub(super) echo: Option<usize>,
+    pub(super) signal: Option<usize>,
+    pub(super) symbol: Option<usize>,
+    hold: Hold,
+    /// The result shown is not for the region of now: see [`Hold`].
+    pub(super) stale: bool,
+    /// The question before the signals go into the metadata.
+    annotate: bool,
+    pub(super) raster: bits::Raster,
+    /// The symbols in view on the plot of the decisions.
+    decided: Option<View>,
+    /// What came of Save bits.
+    pub(super) saved: Option<Result<String, String>>,
     /// `Viewer::opened` of the results.
     recording: u32,
 }
@@ -170,7 +199,17 @@ impl Analysis {
             eye: Picture::default(),
             trace: None,
             pulse: None,
-            report: None,
+            map: Picture::default(),
+            map_of: AnaKind::Cyclo,
+            echo: None,
+            signal: None,
+            symbol: None,
+            hold: Hold::default(),
+            stale: false,
+            annotate: false,
+            raster: bits::Raster::default(),
+            decided: None,
+            saved: None,
             recording: 0,
         }
     }
@@ -210,7 +249,9 @@ impl Analysis {
         if self.recording != v.opened {
             self.recording = v.opened;
             self.tabs.iter_mut().for_each(|t| t.result = None);
-            (self.report, self.trace, self.pulse) = (None, None, None);
+            (self.trace, self.decided, self.pulse, self.echo) = (None, None, None, None);
+            (self.signal, self.symbol, self.hold) = (None, None, Hold::default());
+            self.raster.clear();
             self.worker.invalidate();
         }
         while let Some(r) = self.worker.take() {
@@ -227,10 +268,16 @@ impl Analysis {
                 AnaKind::Spectrum => self.density.stale(),
                 AnaKind::Constellation => self.points.stale(),
                 AnaKind::Symbols => self.eye.stale(),
+                AnaKind::Demod => {
+                    self.symbol = None;
+                    self.raster.clear();
+                }
+                AnaKind::RangeDoppler => self.echo = None,
+                AnaKind::Detect => self.signal = None,
                 _ => {}
             }
-            if self.report.as_ref().is_some_and(|(k, _)| *k == kind) {
-                self.report = None;
+            if kind == self.map_of {
+                self.map.stale();
             }
             let t = &mut self.tabs[kind as usize];
             (t.result, t.fit) = (Some(Arc::new(r)), true);
@@ -337,16 +384,27 @@ impl Analysis {
         });
         let k = self.tab as usize;
         let request = reg.and_then(|g| self.request(g, v));
-        if let Ok(r) = &request {
-            if self.tabs[k].result.as_ref().is_none_or(|old| old.req != *r) {
-                self.worker.submit(r);
-            }
-        }
         let result = self.tabs[k].result.clone();
+        let old = result.as_deref().map(|r| &r.req);
+        let current = old.is_some() && old == request.as_ref().ok();
+        self.hold.signals &= self.tab != AnaKind::Detect || old.is_some_and(|r| r.detect == self.req.detect);
+        self.hold.symbols &= self.tab != AnaKind::Demod || old.is_some_and(|r| r.digital == self.req.digital);
+        self.stale = !current
+            && match self.tab {
+                AnaKind::Detect => self.hold.signals,
+                AnaKind::Demod => self.hold.symbols,
+                _ => false,
+            };
+        if let (Ok(r), false) = (&request, current || self.stale) {
+            self.worker.submit(r);
+        }
+        if std::mem::replace(&mut self.map_of, self.tab) != self.tab {
+            self.map.stale();
+        }
         self.status(ui, request.as_ref().err(), result.as_deref());
         ui.separator();
         // An old result stays until the new one is there.
-        let shown = result.as_deref().filter(|r| r.out.is_ok() && request.is_ok());
+        let shown = result.as_deref().filter(|r| r.out.is_ok() && (request.is_ok() || self.stale));
         match self.tab {
             AnaKind::Measure => self.measurements(ui, shown, snapshots),
             AnaKind::Spectrum => self.spectrum(ui, shown, v, snapshots),
@@ -356,7 +414,10 @@ impl Analysis {
             AnaKind::Correlation => self.correlation(ui, shown, v, snapshots),
             AnaKind::Symbols => self.symbols(ui, shown, v, snapshots),
             AnaKind::PhaseNoise => self.phase_noise(ui, shown, snapshots),
-            _ => self.text_report(ui, shown),
+            AnaKind::Cyclo => self.cyclo(ui, shown, v, snapshots),
+            AnaKind::Demod => self.demodulation(ui, shown, v, snapshots),
+            AnaKind::Detect => self.detection(ui, shown, v, snapshots),
+            AnaKind::RangeDoppler => self.range_doppler(ui, shown, v, snapshots),
         }
     }
 
@@ -404,16 +465,16 @@ impl Analysis {
         }
     }
 
-    /// In place of the controls and the plots that a tab does not have yet.
-    fn text_report(&mut self, ui: &mut Ui, r: Option<&AnaRes>) {
-        ui.label(weak("The settings and the plots of this tab are not in wvt-rs yet. This is its report:"));
-        let Some(r) = r else { return };
-        let (_, text) = self.report.take().filter(|(k, _)| *k == r.req.kind).unwrap_or_else(|| {
-            let lines: Vec<String> = r.report().lines().take(200).map(str::to_owned).collect();
-            (r.req.kind, lines.join("\n"))
-        });
-        ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| ui.monospace(&text));
-        self.report = Some((r.req.kind, text));
+    /// Says that the result is not for the region of now, with a way to get that one.
+    fn stale_note(&mut self, ui: &mut Ui, text: &str) {
+        if self.stale {
+            ui.horizontal(|ui| {
+                ui.colored_label(WARN, text);
+                if ui.small_button("Update").clicked() {
+                    self.hold = Hold::default();
+                }
+            });
+        }
     }
 }
 
@@ -503,6 +564,10 @@ fn readout<S: Into<egui::WidgetText>>(
 /// An axis that always shows all of `view`.
 fn whole<'a>(view: &'a mut View, format: Format, label: &'a str) -> Axis<'a> {
     Axis { limits: *view, min_span: 0.0, fit: None, view, format, label }
+}
+/// An axis to pan and zoom over the part `least` to all of `all`.
+fn over<'a>(view: &'a mut View, all: View, least: f64, format: Format, label: &'a str) -> Axis<'a> {
+    Axis { view, limits: all, min_span: least, fit: Some(all), format, label }
 }
 type Fixed<'a> = (View, Format, &'a str);
 /// A plot of all its data, which the mouse does not move.

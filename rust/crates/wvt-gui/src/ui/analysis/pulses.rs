@@ -104,7 +104,7 @@ impl Analysis {
                 }
             };
             let size = vec2((room.x * 0.55).floor(), room.y);
-            if let Some(k) = table(ui, "pulses", size, &columns, all.pulses.len(), self.pulse, cell) {
+            if let Some((k, _)) = table(ui, "pulses", size, &columns, all.pulses.len(), self.pulse, cell) {
                 self.pulse = Some(k);
                 let u = &all.pulses[k];
                 v.set_view(u.toa - 0.5 * u.width, u.toa + 1.5 * u.width);
@@ -224,7 +224,7 @@ fn peaks_table(ui: &mut Ui, height: f32, names: (&'static str, &'static str), pe
         0 => fmt_si(peaks[row].x, "s", 7),
         _ => format!("{:.3}", peaks[row].v),
     };
-    table(ui, "peaks", vec2(ui.available_width(), height), &columns, peaks.len(), None, cell)
+    table(ui, "peaks", vec2(ui.available_width(), height), &columns, peaks.len(), None, cell).map(|(k, _)| k)
 }
 
 fn hits(ui: &mut Ui, r: &AnaRes, s: &SearchRes, v: &mut Viewer, snapshots: &mut Snapshots) {

@@ -6,7 +6,6 @@ use wvt_io::snapshot::SnapPlot;
 
 use super::*;
 
-const CURSOR: Color32 = Color32::from_rgba_premultiplied(178, 62, 62, 178);
 const HANDLE: Color32 = Color32::from_rgba_premultiplied(204, 122, 41, 204);
 /// The most symbol values to copy.
 const VALUES: usize = 100_000;

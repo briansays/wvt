@@ -283,7 +283,7 @@ impl Plot<'_> {
     pub fn painter(&self) -> &egui::Painter {
         &self.painter
     }
-    /// A texture over `x` and `y`. Its first row is at the top.
+    /// A texture over `x` and `y`. Its first row is at the largest y.
     pub fn picture(&self, texture: egui::TextureId, x: View, y: View) {
         if let Some((rect, uv)) = self.visible(x, y) {
             let uv = Rect { min: pos2(uv.min.x, 1.0 - uv.min.y), max: pos2(uv.max.x, 1.0 - uv.max.y) };

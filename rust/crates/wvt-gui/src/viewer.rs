@@ -19,6 +19,7 @@ use wvt_io::format::{FormatParams, SampleFormat};
 use wvt_io::iq_file::IqFile;
 use wvt_io::meta::{guess_meta, SigmfAnnotation};
 use wvt_io::session::{self, Bookmark, Session};
+use wvt_io::sigmf_annotate::meta_path;
 
 use crate::axis::View;
 use crate::colormap;
@@ -456,8 +457,7 @@ impl Viewer {
         self.file_start = Some(g.start_time).filter(|t| *t > 0.0);
         self.bookmarks.clear();
         self.bookmark = None;
-        self.annotations = g.annotations;
-        self.longest_annotation = self.annotations.iter().filter_map(|a| a.count).max().unwrap_or(0);
+        self.set_annotations(g.annotations);
         if !self.annotations.is_empty() {
             log_info!("app", "{} SigMF annotations", self.annotations.len());
         }
@@ -592,6 +592,18 @@ impl Viewer {
         self.points.map(|t| t, |f| f + d);
         self.fc = fc;
         self.source_changed(false);
+    }
+    fn set_annotations(&mut self, all: Vec<SigmfAnnotation>) {
+        self.annotations = all;
+        self.longest_annotation = self.annotations.iter().filter_map(|a| a.count).max().unwrap_or(0);
+    }
+    /// This metadata file changed: shows its annotations when it is that of the open recording.
+    pub fn reload_annotations(&mut self, meta: &[u8]) {
+        let ours = self.file.as_ref().and_then(|f| meta_path(f.path()));
+        if ours.is_some_and(|m| m == meta) {
+            self.set_annotations(guess_meta(meta).annotations);
+        }
+        self.show_annotations = true;
     }
     pub fn set_channel(&mut self, offset: f64, bw: f64) {
         self.demod.chan_on = true;

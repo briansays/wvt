@@ -1,8 +1,8 @@
 //! The Analysis window.
-use wvt_dsp::analysis::{AnaKind, AnaRes, HistQty, Output};
+use wvt_dsp::analysis::{AnaKind, AnaRes, HistQty, Output, RdRef};
 use wvt_dsp::filter::WindowType;
 
-use super::super::analysis::Region;
+use super::super::analysis::{file_of, Region, Writing};
 use super::*;
 
 /// The window, on this tab.
@@ -374,4 +374,285 @@ fn phase_noise() {
     let p = b.result().req.phase;
     assert_eq!((p.per_decade, p.integrate), (5, (1e3, 10e3)));
     assert!(b.shows("Integration"));
+}
+
+/// The field after a label.
+fn beside(b: &mut Bench, label: &str, value: &str) {
+    let at = b.texts.iter().rfind(|t| t.0 == label).unwrap_or_else(|| panic!("no {label}")).1;
+    b.time += 1.0;
+    b.click_with(at.right_center() + vec2(25.0, 0.0), PointerButton::Primary, Modifiers::NONE);
+    b.frame(vec![Event::Text(value.into())]);
+    b.press(Key::Enter);
+}
+
+#[test]
+fn cyclostationary() {
+    let mut b = lab(AnaKind::Cyclo);
+    assert!(b.shows("Strongest cycle frequencies:  ") && b.shows("64 channels, "), "{:?}", b.texts);
+    assert!(b.shows("Spectral correlation") && b.shows("The largest value at each alpha"));
+    b.click("64");
+    b.set("32");
+    b.click("1024");
+    b.set("256");
+    beside(&mut b, "Range", "500");
+    b.analysed();
+    let p = b.result().req.cyclo;
+    assert_eq!((p.np, p.max_p, b.app.analysis.look.cyclo_range), (32, 256, 120.0));
+    assert!(b.shows("32 channels, 256 blocks"));
+    // Both plots move together.
+    let before = b.app.analysis.shown().1;
+    b.wheel(b.at(SnapPlot::Analysis, 0.5, 0.5), 3.0);
+    assert!(b.app.analysis.shown().1.span() < before.span());
+}
+
+#[test]
+fn range_doppler() {
+    let mut b = lab(AnaKind::RangeDoppler);
+    let Ok(Output::RangeDoppler(d)) = &b.result().out else { panic!("{:?}", b.result().out) };
+    let d = d.clone();
+    assert!(d.pulses >= 18 && near(d.pri, 0.01, 1e-6));
+    let text = format!("{} pulses, PRI 10 ms (PRF 100 Hz)", d.pulses);
+    assert!(b.shows(&text) && b.shows("Doppler resolution") && b.shows("Delay"), "{:?}", b.texts);
+    let list = format!("{} points", d.points.len());
+    assert!(b.shows(&list) && !d.points.is_empty());
+    let first = format!("{:.1} dB", d.points[0].db);
+    b.click(&first);
+    assert_eq!(b.app.analysis.echo, Some(0));
+    b.click(&first);
+    assert_eq!(b.app.analysis.echo, None);
+
+    b.set("Meters and m/s");
+    assert!(b.shows("Speed (toward the radar)") && b.shows("Unambiguous: 1.499 Mm"), "{:?}", b.texts);
+    assert!(near(b.app.analysis.shown().2.max, d.range_of(d.delays.1), 1.0));
+    b.click("Mean of the pulses");
+    b.set("One pulse");
+    b.set("Remove zero Doppler");
+    let p = b.result().req.rdop.clone();
+    assert!(p.reference == RdRef::Pulse && p.remove_zero);
+    b.click("One pulse");
+    b.set("Template");
+    assert!(b.shows("Turn on the time markers (T) and put them around the signal to find."));
+}
+
+/// The list, the map, and what the buttons do with a signal.
+#[test]
+fn detection() {
+    let mut b = lab(AnaKind::Detect);
+    // The tone is weak in its pauses, but it is there.
+    b.set("Auto threshold");
+    beside(&mut b, "Threshold", "-30");
+    b.click("1024");
+    b.click("256");
+    b.type_into("auto", "1m");
+    b.analysed();
+    let detect = |b: &Bench| match &b.result().out {
+        Ok(Output::Detect(d)) => d.clone(),
+        other => panic!("{other:?}"),
+    };
+    let d = detect(&b);
+    assert!(d.signals.len() >= 15, "{:?}", d.signals.len());
+    let text = format!("{} signals.  Noise ", d.signals.len());
+    assert!(b.shows(&text) && b.shows("Click a signal to show it."));
+
+    // The view goes to the signal, and the list stays although the region is the view.
+    let u = d.signals[2];
+    let start = fmt_si(u.t0, "s", 7);
+    b.set(&start);
+    let v = b.app.viewer.time;
+    assert!(v.min < u.t0 && v.max > u.t1 && v.span() < 2.0 * u.duration(), "{v:?} {u:?}");
+    assert!(b.app.analysis.stale && b.app.analysis.signal == Some(2) && detect(&b) == d);
+    assert!(b.shows("This list is for the region and channel before you selected a signal."));
+    // On the map
+    let of = |t: f64, f: f64| ((t - d.time.0) / (d.time.1 - d.time.0), (d.freq.1 - f) / (d.freq.1 - d.freq.0));
+    let u = d.signals[5];
+    let (x, y) = of((u.t0 + u.t1) / 2.0, u.f_center);
+    b.time += 1.0;
+    b.click_with(b.at(SnapPlot::Analysis, x as f32, y as f32), PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(b.app.analysis.signal, Some(5));
+    b.set("Update");
+    assert!(!b.app.analysis.stale && detect(&b).signals.len() < d.signals.len());
+
+    b.app.analysis.region = Region::Segment;
+    b.analysed();
+    b.click("Add as bookmarks");
+    assert_eq!(b.app.viewer.bookmarks.len(), d.signals.len());
+    b.click("Copy table");
+    assert!(b.copied.lines().count() > d.signals.len());
+    // A double click also tunes.
+    b.time += 1.0;
+    let at = b.text(&start);
+    b.click_with(at, PointerButton::Primary, Modifiers::NONE);
+    assert!(!b.app.viewer.demod.chan_on);
+    b.click_with(at, PointerButton::Primary, Modifiers::NONE);
+    let chan = b.app.viewer.demod.chan;
+    assert!(b.app.viewer.demod.chan_on && near(chan.offset, TONE, 2e3), "{chan:?}");
+    assert!(b.app.viewer.status.starts_with("Channel set to 100.1"), "{}", b.app.viewer.status);
+
+    // Another tab on this signal alone; the list is still there after it. The last text with
+    // the name is the button.
+    b.set("Pulses");
+    let (a, v) = (&b.app.analysis, &b.app.viewer);
+    assert!(a.tab == AnaKind::Pulses && a.region == Region::Markers && v.show_time_markers);
+    let u = d.signals[2];
+    assert!(v.time_markers[0] <= u.t0 && v.time_markers[1] >= u.t1);
+    assert!(b.result().req.reg.chan.is_some());
+    b.click("Detection");
+    b.analysed();
+    assert!(b.app.analysis.stale && detect(&b).signals.len() == d.signals.len());
+    // Other settings: a new list.
+    b.set("Auto threshold");
+    assert!(!b.app.analysis.stale);
+}
+
+/// 2000 random symbols of BPSK at 100 kBd as a SigMF recording.
+fn bpsk() -> Bench {
+    let mut b = Bench::new();
+    let mut state = 1u32;
+    let samples = (0..2000).flat_map(|_| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let v = if state >> 16 & 1 == 1 { 0.5f32 } else { -0.5 };
+        [[v, 0.0]; 10]
+    });
+    let data = samples.flatten().flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
+    std::fs::write(b.dir.path().join("psk.sigmf-data"), data).unwrap();
+    let meta = r#"{"global": {"core:datatype": "cf32_le", "core:sample_rate": 1000000, "core:version": "1.0.0"},
+        "captures": [{"core:sample_start": 0, "core:frequency": 1e8}],
+        "annotations": [{"core:sample_start": 7, "core:sample_count": 9, "core:label": "mine"}]}"#;
+    let path = b.dir.path().join("psk.sigmf-meta");
+    std::fs::write(&path, meta).unwrap();
+    assert!(b.app.viewer.open(&os::from_path(&path), &Overrides::default()), "{}", b.app.viewer.status);
+    b.settle();
+    b.key(Key::Y, Modifiers::COMMAND);
+    b.frame(vec![]);
+    b
+}
+
+#[test]
+fn signals_as_annotations() {
+    let mut b = bpsk();
+    b.app.analysis.tab = AnaKind::Detect;
+    b.analysed();
+    let Ok(Output::Detect(d)) = &b.result().out else { panic!() };
+    let n = d.signals.len();
+    assert!(n > 0 && b.app.viewer.annotations.len() == 1);
+    b.click("Save as annotations");
+    b.frame(vec![]);
+    assert!(b.shows("The signals that wvt saved there before are replaced."));
+    b.click("Cancel");
+    assert_eq!(b.app.viewer.annotations.len(), 1);
+    for _ in 0..2 {
+        b.click("Save as annotations");
+        b.frame(vec![]);
+        b.click("Save");
+        b.frame(vec![]);
+        assert_eq!(b.app.viewer.annotations.len(), n + 1, "{}", b.app.viewer.status);
+    }
+    assert!(b.app.viewer.status.contains(&format!("(replaced {n})")), "{}", b.app.viewer.status);
+    assert!(!b.shows("Other annotations stay."));
+}
+
+#[test]
+fn demodulation_of_psk() {
+    let mut b = bpsk();
+    b.app.analysis.tab = AnaKind::Demod;
+    b.analysed();
+    b.click("2-FSK");
+    b.click("BPSK");
+    beside(&mut b, "Rate", "100k");
+    b.analysed();
+    let Ok(Output::Demod(d)) = &b.result().out else { panic!("{:?}", b.result().out) };
+    let d = d.clone();
+    let e = d.error.as_ref().unwrap();
+    assert!(near(d.rate, 100e3, 50.0) && d.bits.len() > 1950 && e.evm_rms < 0.2, "{} {}", d.rate, e.evm_rms);
+    assert!(b.shows("EVM ") && b.shows("carrier offset") && b.shows("Differential"), "{:?}", b.texts);
+
+    // The error plot: its button and a click in it.
+    b.set("Worst symbol");
+    assert!(b.app.analysis.stale && b.app.analysis.symbol == Some(e.peak_at));
+    let (text, v) = (format!("Symbol {} at ", e.peak_at), b.app.viewer.time);
+    assert!(b.shows(&text) && near(v.span(), 20.0 / d.rate, 1e-6), "{v:?}");
+    b.click("EVM");
+    b.set("Phase error");
+    assert!(b.shows("Degrees") && b.app.analysis.look.error_plot == 2);
+    b.set("Update");
+    assert!(!b.app.analysis.stale);
+}
+
+/// The bits of the tone that is on and off, in each way to show them.
+#[test]
+fn demodulation_and_bits() {
+    let mut b = lab(AnaKind::Demod);
+    b.click("2-FSK");
+    b.click("OOK");
+    beside(&mut b, "Rate", "1k");
+    b.app.analysis.region = Region::Segment;
+    b.analysed();
+    let digital = |b: &Bench| match &b.result().out {
+        Ok(Output::Demod(d)) => d.clone(),
+        other => panic!("{other:?}"),
+    };
+    let d = digital(&b);
+    assert!(d.bits.len() >= 195 && b.shows("threshold ") && b.shows("Amplitude from the threshold"));
+    assert!(d.bits.windows(10).all(|w| w.iter().map(|b| u32::from(*b)).sum::<u32>() == 5), "{:?}", d.bits);
+    // As text
+    let line: String =
+        d.bits[..64].iter().enumerate().map(|(i, b)| format!("{b}{}", if i % 8 == 7 { " " } else { "" })).collect();
+    assert!(b.shows(line.trim_end()), "{line} {:?}", b.texts);
+    b.click("Copy bits");
+    let zeros_and_ones = |s: &str| s.bytes().filter(|c| c.is_ascii_digit()).map(|c| c - b'0').collect::<Vec<u8>>();
+    assert_eq!(zeros_and_ones(&b.copied), d.bits);
+    // The file: it does not get replaced, and Invert does not change it.
+    b.set("Invert");
+    let path = b.dir.path().join("bits.txt");
+    b.app.analysis.look.bits_file = path.to_str().unwrap().into();
+    b.set("Save bits");
+    assert_eq!(zeros_and_ones(&std::fs::read_to_string(&path).unwrap()), d.bits);
+    assert!(b.shows(&format!("Wrote {} bits to ", d.bits.len())));
+    b.set("Save bits");
+    assert!(b.shows("The file exists. Type a new name."));
+    b.set("Invert");
+    b.app.analysis.saved = None;
+
+    // The raster, in rows of the period.
+    b.click("Text");
+    b.set("Raster");
+    assert!(b.shows("Repeats:") && b.shows("Bit in the row"), "{:?}", b.texts);
+    let first = b.texts.iter().find(|t| t.0.starts_with("10 (")).map(|t| t.0.clone());
+    b.set(&first.unwrap_or_else(|| panic!("{:?}", d.periods)));
+    assert_eq!(b.app.analysis.look.row_bits, 10);
+    let hint = b.text("0110... or 0x2dd4");
+    b.time += 1.0;
+    b.click_with(hint, PointerButton::Primary, Modifiers::NONE);
+    b.frame(vec![Event::Text("0x1f".into())]);
+    b.frame(vec![]);
+    let found = b.texts.iter().find_map(|t| t.0.strip_suffix(" found")?.parse::<usize>().ok()).unwrap();
+    assert!(found >= 18, "{found}");
+    b.frame(vec![Event::Text("x".into())]);
+    b.frame(vec![]);
+    assert!(b.shows("Type 0 and 1, or 0x and hexadecimal digits"));
+    b.press(Key::Enter);
+
+    // A click on a bit shows its symbol in the viewer.
+    let label = b.texts.iter().rfind(|t| t.0 == "Bit in the row").unwrap().1;
+    b.time += 1.0;
+    b.click_with(label.center() - vec2(0.0, 100.0), PointerButton::Primary, Modifiers::NONE);
+    b.frame(vec![]);
+    let (bit, symbol) = (b.app.analysis.raster.selected.unwrap(), b.app.analysis.symbol.unwrap());
+    assert_eq!(bit + d.first_bit_symbol, symbol);
+    assert!(b.app.viewer.time.contains(d.sym_t[symbol]) && near(b.app.viewer.time.span(), 0.02, 1e-4));
+}
+
+#[test]
+fn bits_as_text() {
+    let bits: Vec<u8> = (0..300).map(|k| u8::from(k % 8 == 0)).collect();
+    let all = |hex, invert, lsb_first| Writing { hex, invert, lsb_first }.all(&bits);
+    let text = all(false, false, false);
+    assert!(text.starts_with("10000000 10000000 ") && text.lines().count() == 5 && text.ends_with("1000"));
+    assert!(all(false, true, true).starts_with("01111111 "));
+    let hex = all(true, false, false);
+    assert!(hex.starts_with("80808080 80808080 ") && hex.lines().count() == 2 && hex.ends_with("80808080 808"));
+    assert!(all(true, false, true).starts_with("01010101 "));
+    assert!(all(true, true, false).starts_with("7f7f7f7f "));
+    assert_eq!(file_of(&bits, false), [vec![0x80; 37], vec![0x80]].concat());
+    assert_eq!(file_of(&bits[..64], true), format!("{}\n\n", "10000000".repeat(8)).as_bytes());
 }
