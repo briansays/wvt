@@ -7,11 +7,11 @@ fn git(args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// src/app/wvt.rc: UTF-8 for the C libraries, long paths, no scaled bitmaps.
+/// rust/package/windows/wvt.rc: UTF-8 for the C libraries, long paths, no scaled bitmaps.
 fn windows_resources() {
-    let rc = "../../../src/app/wvt.rc";
+    let rc = "../../package/windows/wvt.rc";
     println!("cargo::rerun-if-changed={rc}");
-    println!("cargo::rerun-if-changed=../../../src/app/wvt.manifest");
+    println!("cargo::rerun-if-changed=../../package/windows/wvt.manifest");
     println!("cargo::rerun-if-env-changed=WVT_ZMQ_NO_BUILD");
     // Not for lints of another target (see wvt-live), which may have no resource compiler.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

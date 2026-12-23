@@ -1,13 +1,13 @@
-# The Rust port (rust/PORTING.md). Apart from build.yml, which stays the check
-# of the C++ program: this one runs only when the port or what it links changes.
+# The tests and lints of wvt, its package for Windows, and the C++ program with the Rust modules
+# (rust/PORTING.md). build.yml makes the other packages. It runs only when these files change.
 name: rust
 
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "src/app/wvt.*", "cmake/**", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "docker/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "cmake/**", "config/**", "tools/*.cmake", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "src/app/wvt.*", "cmake/**", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "docker/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "cmake/**", "config/**", "tools/*.cmake", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:

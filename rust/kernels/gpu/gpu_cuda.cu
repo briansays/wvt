@@ -11,7 +11,6 @@
 
 #include "dsp/dsp.h"
 #include "gpu/gpu_backend.h"
-#include "common/log.h"
 
 // Evaluate a CUDA or cuFFT call. On an error they set `err` (call, file,
 // line, message) and `oom`, which the enclosing function must have in scope,

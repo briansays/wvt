@@ -18,11 +18,14 @@ These are compiled into wvt in every build (except where noted).
 | [Dear ImGui](https://github.com/ocornut/imgui) | 1.91.9 | MIT | © 2014-2025 Omar Cornut | `third_party/imgui` | User interface (with the OpenGL2 back end) |
 | ↳ ProggyClean font (embedded in `imgui_draw.cpp`) | — | MIT | © 2004, 2005 Tristan Grimmer | `third_party/imgui` | Default UI font |
 | ↳ stb_truetype, stb_rect_pack, stb_textedit (`imstb_*.h`) | — | MIT or Public Domain | © 2017 Sean Barrett | `third_party/imgui` | Font rasterizing and text editing in ImGui |
+| [Roboto](https://fonts.google.com/specimen/Roboto) Medium | 2.001152 | Apache-2.0 | © 2011 Google Inc. | `rust/crates/wvt-gui/assets` | Font of the user interface |
 | [ImPlot](https://github.com/epezent/implot) | 0.16 | MIT | © 2020 Evan Pezent | `third_party/implot` | Plots |
 | [miniaudio](https://miniaud.io) | 0.11.25 | Public Domain (Unlicense) or MIT-0 | © 2025 David Reid | `third_party/miniaudio` | Audio output |
 | [Native File Dialog](https://github.com/mlabbe/nativefiledialog) | commit 67345b8 (modified) | zlib | © Michael Labbe | `third_party/nativefiledialog` | File dialogs (`WVT_WITH_NFD`, ON by default) |
 | [stb_image_write](https://github.com/nothings/stb) | 1.16 | MIT or Public Domain | © 2017 Sean Barrett | `third_party/stb` | PNG snapshots |
 | [stb_image](https://github.com/nothings/stb) | 2.34 | MIT or Public Domain | © 2017 Sean Barrett | `third_party/stb` | Decoding the About window picture |
+
+The text of the Apache License 2.0 is at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 Native File Dialog is modified. The changes are described in
 `third_party/nativefiledialog/WVT_PATCHES.md`, as the zlib license requires.

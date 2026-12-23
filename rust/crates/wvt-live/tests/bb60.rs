@@ -1,4 +1,4 @@
-//! The BB60 backend with the simulated device of tools/bb_sim: `cargo test -p wvt-live
+//! The BB60 backend with the simulated device of rust/sim/bb_sim: `cargo test -p wvt-live
 //! --features bb60-sim`. The checks of tools/bb_check.cpp, and the errors of the API.
 mod util;
 use util::*;

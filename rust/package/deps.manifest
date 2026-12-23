@@ -1,5 +1,5 @@
-# The packages that the Rust wvt needs on Debian and Ubuntu, for rust/package/offline-bundle.sh.
-# The format is that of scripts/deps.manifest: GROUP  PACKAGE  MIN_VERSION  PURPOSE
+# The packages that the Rust wvt needs on Debian and Ubuntu, for rust/package/offline.sh:
+# GROUP  PACKAGE  MIN_VERSION  PURPOSE
 
 build     build-essential          -       libzmq and the shims are C++
 build     pkg-config               -       finds ALSA, librtlsdr and UHD

@@ -25,7 +25,7 @@ $bad = Get-ChildItem $dir -Recurse -Include *.dll, *.exe | Where-Object {
     $debug | Where-Object { $text.Contains($_) }
 }
 if ($bad) { throw "these need the debug C runtime: $($bad.Name -join ', ')" }
-# The manifest and the version of src/app/wvt.rc.
+# The manifest and the version of windows/wvt.rc.
 foreach ($exe in 'wvt.exe', 'iqgen.exe') {
     $path = Join-Path $dir $exe
     # The number: .NET leaves out all the texts when there is no FileVersion among them.

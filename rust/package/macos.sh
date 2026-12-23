@@ -8,7 +8,7 @@
 # brew install pkgconf librtlsdr uhd. Variables:
 #   VERSION     of the package (default: the last git tag)
 #   IDENTITY    "Developer ID Application: ..." for a release (default "-": ad hoc). The .dmg is then
-#               for scripts/macos-notarize.sh
+#               for rust/package/macos/notarize.sh
 #   BUNDLE_ID   default io.github.briansays.wvt
 #   FEATURES    of wvt-cli (default window,gpu,rtlsdr,uhd)
 #   BB_API_DIR  with the feature bb60, the folder of its library
@@ -37,13 +37,13 @@ strip -S -x -o "$contents/MacOS/wvt" "$CARGO_TARGET_DIR/release/wvt-rs"
 strip -S -x -o "$contents/MacOS/iqgen" "$CARGO_TARGET_DIR/release/iqgen"
 
 sed -e "s/@WVT_BUNDLE_ID@/${BUNDLE_ID:-io.github.briansays.wvt}/" -e "s/@WVT_PLIST_VERSION@/$version/" \
-    -e "s/@WVT_MACOS_MIN@/$MACOSX_DEPLOYMENT_TARGET/" cmake/Info.plist.in > "$contents/Info.plist"
+    -e "s/@WVT_MACOS_MIN@/$MACOSX_DEPLOYMENT_TARGET/" rust/package/macos/Info.plist.in > "$contents/Info.plist"
 plutil -lint -s "$contents/Info.plist"
-cmake -DIN="$root/assets/wvt-icon.png" -DOUT="$contents/Resources/wvt.icns" -DTMP="$out" -P cmake/make_icns.cmake
+cmake -DIN="$root/assets/wvt-icon.png" -DOUT="$contents/Resources/wvt.icns" -DTMP="$out" -P rust/package/macos/make_icns.cmake
 python3 rust/package/documents.py "$contents/Resources" "$contents/Resources/examples" "$target" "$features"
 
 cmake -DAPP="$app" -DEXES="$contents/MacOS/wvt;$contents/MacOS/iqgen" -DDIRS="${BB_API_DIR:-}" \
-    -DIDENTITY="${IDENTITY:--}" -P cmake/macos_bundle.cmake
+    -DIDENTITY="${IDENTITY:--}" -P rust/package/macos/macos_bundle.cmake
 
 dmg=$out/wvt-$version-macos-$arch.dmg
 folder=$(mktemp -d)

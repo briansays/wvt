@@ -1,4 +1,4 @@
-// The simulated BB60 of tools/bb_sim, with two more variables for tests:
+// The simulated BB60 of bb_sim/, with two more variables for tests:
 //   WVT_BB_SIM_FAIL=NAME   the function bbNAME fails
 //   WVT_BB_SIM_LOG=FILE    adds a line for each call that changes the device
 #define _USE_MATH_DEFINES
@@ -22,7 +22,7 @@
 #define bbQueryIQParameters sim_QueryIQParameters
 #define bbGetIQUnpacked sim_GetIQUnpacked
 #define bbGetErrorString sim_GetErrorString
-#include "../../tools/bb_sim/bb_api_sim.cpp"
+#include "bb_sim/bb_api_sim.cpp"
 #undef bbGetSerialNumberList2
 #undef bbOpenDevice
 #undef bbOpenDeviceBySerialNumber

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Signs, notarizes and staples the macOS package (issue #135):
 #
-#   scripts/macos-notarize.sh "Developer ID Application: NAME (TEAM)" build/wvt-1.2-macos-arm64.dmg
+#   rust/package/macos/notarize.sh "Developer ID Application: NAME (TEAM)" build/wvt-1.2-macos-arm64.dmg
 #
 # The wvt.app in the .dmg must have the same identity (WVT_CODESIGN_IDENTITY).
 # The App Store Connect API key is in these variables:

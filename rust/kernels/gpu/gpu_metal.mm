@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "gpu/gpu_backend.h"
-#include "common/log.h"
 
 namespace {
 id<MTLDevice> g_device = nil;  // the device gpuInit chose

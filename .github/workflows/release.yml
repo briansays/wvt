@@ -4,7 +4,7 @@
 # a release, as a test: the packages are in the artifacts of the run.
 #
 # With these repository secrets, the macOS app is signed with a Developer ID and notarized.
-# Without any of them, it is signed ad hoc, as in build.yml, and the notes say so.
+# Without any of them, it is signed ad hoc, and the notes say so.
 #   MACOS_CERTIFICATE           the Developer ID Application certificate and its key (.p12), base64
 #   MACOS_CERTIFICATE_PASSWORD  the password of the .p12 file
 #   NOTARY_KEY                  the App Store Connect API key (.p8), base64
@@ -89,7 +89,7 @@ jobs:
         run: |
           export NOTARY_KEY_FILE=$RUNNER_TEMP/notary.p8
           printf %s "$NOTARY_KEY" | base64 -D > "$NOTARY_KEY_FILE"
-          scripts/macos-notarize.sh "$IDENTITY" build-package/wvt-*-macos-*.dmg
+          rust/package/macos/notarize.sh "$IDENTITY" build-package/wvt-*-macos-*.dmg
       - name: Remove the keys
         if: always()
         run: |

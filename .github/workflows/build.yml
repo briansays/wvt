@@ -1,8 +1,6 @@
-# Builds wvt on pushes to main and on pull requests (issue #3, step 3 of
-# docs/design/cuda-gpu-plan.md). Pushes to other branches build through their pull
-# request only, so each commit builds once; run it by hand with "Run workflow".
-# GitHub's Linux runners have no GPU: the CUDA jobs only check that the GPU code
-# compiles and that a CUDA build runs on the CPU.
+# Builds the packages of wvt and tries them, on pushes to main and on pull requests. rust.yml has
+# the tests, the lints and the package for Windows. Pushes to other branches build through their
+# pull request only; run it by hand with "Run workflow".
 name: build
 
 on:
@@ -15,383 +13,60 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# apt retries a failed download, and a stalled connection times out and is
-# retried instead of hanging the job (a stalled mirror held a job for 40 min).
-# Each job and each install step also has a time limit (GitHub's default is 6 h).
-env:
-  APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+permissions:
+  contents: read
 
 jobs:
-  linux-cpu:
-    name: Linux (CPU, RTL-SDR, UHD)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install packages
-        # --no-install-recommends: libuhd-dev recommends Qt 5, Qt 6 and PyQt (hundreds of MB), which
-        # timed out on a slow mirror (#121). As in docker/Dockerfile, boost comes by name: uhd.h needs
-        # it and libuhd-dev has it only as a recommendation. xauth (xvfb-run) and the Mesa drivers
-        # (OpenGL on Xvfb) are named so that a change in the recommendations does not drop them.
-        timeout-minutes: 20
-        run: |
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y --no-install-recommends build-essential cmake libx11-dev libgl1-mesa-dev \
-            libgl1-mesa-dri librtlsdr-dev libuhd-dev libboost-dev libboost-system-dev libprotobuf-dev libprotoc-dev \
-            xvfb xauth
-      - name: Configure
-        # WVT_BB_SIM and WVT_SKIQ_SIM build the BB60 and Sidekiq backends against simulated devices (no SDK in CI).
-        # WVT_WITH_ZMQ=ON: the configure downloads libzmq and builds it with the draft API (issue #96).
-        # WVT_WITH_PROTOBUF (ON by default): libprotobuf 3.21 here, 3.12 in CUDA 12.0, the current release on macOS (issue #118).
-        run: cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON -DWVT_WITH_CUDA=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON -DWVT_WITH_ZMQ=ON -DWVT_WITH_PROTOBUF=ON
-      - name: Build
-        run: cmake --build build -j "$(nproc)"
-      - name: Self-tests
-        # Xvfb: clipboard_check needs an X server (it skips without one).
-        run: xvfb-run -a ctest --test-dir build --output-on-failure
-      - name: Command line
-        run: |
-          ./build/wvt --help > /dev/null
-          ./build/wvt --list-devices
-          ./build/iqgen /tmp/t.sigmf-data --fmt ci16
-          ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --audio nfm --audio-out /tmp/t.wav --segment 0.5:1.5
-          ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/t.ppm
-
   macos:
-    name: macOS (Apple silicon, Cocoa, Metal, RTL-SDR, UHD)
+    name: macOS package
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the version comes from the tags
       - name: Install packages
         timeout-minutes: 10
-        # No XQuartz: the native Cocoa window (issue #135). Accelerate, Cocoa, OpenGL
-        # and Metal come with macOS.
+        run: brew install pkgconf librtlsdr uhd
+      - run: rustup toolchain install # that of rust-toolchain.toml
+        working-directory: rust
+      - name: Make the package
+        run: rust/package/macos.sh
+      - name: The package starts by itself
+        # Homebrew is moved away: a library that is not in the app makes the start fail.
         run: |
-          brew install pkgconf librtlsdr uhd protobuf
-      - name: Configure
-        run: >
-          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_METAL=ON -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON -DWVT_WITH_ZMQ=ON -DWVT_WITH_PROTOBUF=ON
-      - name: Build
-        run: cmake --build build -j "$(sysctl -n hw.ncpu)"
-      - name: Self-tests
-        run: ctest --test-dir build --output-on-failure
-      - name: Command line
-        run: |
-          ./build/wvt --help > /dev/null
-          ./build/wvt --list-devices
-          ./build/iqgen /tmp/t.sigmf-data --fmt ci16
-          ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --audio nfm --audio-out /tmp/t.wav --segment 0.5:1.5
-          ./build/wvt /tmp/t.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/t.ppm
-          if otool -L build/wvt | grep -i x11; then echo "wvt links X11"; exit 1; fi
-      - name: The app package (.dmg) starts by itself
-        # wvt.app with its Homebrew libraries in Contents/Frameworks, signed ad-hoc
-        # (issue #135). Homebrew is moved away, so a library that is not in the app
-        # makes the start fail.
-        run: |
-          cd build && cpack --config CPackConfig.cmake && cd ..
-          dmg=$(ls build/wvt-*-macos-*.dmg)
-          hdiutil attach -nobrowse -readonly -mountpoint /tmp/wvt-dmg "$dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/wvt-dmg build-package/wvt-*-macos-*.dmg
           test -L /tmp/wvt-dmg/Applications
-          codesign --verify --deep --strict /tmp/wvt-dmg/wvt.app
           mkdir /tmp/empty && cp -R /tmp/wvt-dmg/wvt.app /tmp/empty/
           hdiutil detach /tmp/wvt-dmg
+          codesign --verify --deep --strict /tmp/empty/wvt.app
           sudo mv /opt/homebrew /opt/homebrew.away
           app=/tmp/empty/wvt.app/Contents/MacOS
-          $app/wvt --help > /dev/null
           $app/wvt --list-devices
           $app/iqgen /tmp/a.sigmf-data --fmt ci16
           $app/wvt /tmp/a.sigmf-meta --chan 300k:150k --headless --screenshot /tmp/a.ppm
           sudo mv /opt/homebrew.away /opt/homebrew
-      - name: Keep the app package
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: wvt-macos-arm64
-          path: build/wvt-*-macos-*.dmg
+          path: build-package/wvt-*-macos-*.dmg
           if-no-files-found: error
-
-  macos-xquartz:
-    # The X11 build for macOS (WVT_MACOS_WINDOW=x11) still compiles. It stays
-    # for one release, for comparison with the Cocoa window (issue #135).
-    name: macOS XQuartz build (compile only)
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install packages
-        timeout-minutes: 10
-        run: brew install --cask xquartz
-      - name: Configure
-        run: >
-          cmake -S . -B build -DWVT_WERROR=ON -DWVT_MACOS_WINDOW=x11 -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF
-          -DWVT_WITH_ZMQ=OFF -DWVT_WITH_PROTOBUF=OFF
-      - name: Build
-        run: cmake --build build -j "$(sysctl -n hw.ncpu)" --target wvt clipboard_check
-
-  sanitizers:
-    name: Sanitizers (${{ matrix.sanitize }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        sanitize: [address, thread]
-    env:
-      UBSAN_OPTIONS: print_stacktrace=1
-      TSAN_OPTIONS: second_deadlock_stack=1
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install packages
-        timeout-minutes: 10
-        run: |
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y build-essential cmake libx11-dev libgl1-mesa-dev libprotobuf-dev libprotoc-dev
-      - name: Allow TSan's memory layout
-        # Ubuntu 24.04 randomizes too many address bits for TSan ("unexpected memory mapping").
-        run: sudo sysctl vm.mmap_rnd_bits=28
-      - name: Configure
-        run: >
-          cmake -S . -B build -DWVT_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON -DWVT_WITH_ZMQ=ON
-      - name: Build
-        run: cmake --build build -j "$(nproc)"
-      - name: Self-tests
-        run: ctest --test-dir build --output-on-failure
-
-  fuzz:
-    name: Fuzz the parsers (libFuzzer, 60 s each)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install packages
-        timeout-minutes: 10
-        run: |
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y clang libclang-rt-dev cmake libx11-dev libgl1-mesa-dev libprotobuf-dev libprotoc-dev
-      - name: Configure
-        run: >
-          cmake -S . -B build -DWVT_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF -DWVT_WITH_AUDIO=OFF
-      - name: Build
-        run: cmake --build build -j "$(nproc)" --target fuzz_json fuzz_chain fuzz_meta fuzz_parse_si fuzz_config fuzz_zmq_wire fuzz_zmq_format fuzz_stream_tcp
-      - name: Seed inputs
-        run: ctest --test-dir build -R '^fuzz_' --output-on-failure
-      - name: Fuzz
-        # New inputs go to a copy of the corpus; a crash leaves crash-* files in fuzz-out/.
-        run: |
-          mkdir -p fuzz-out
-          for f in json chain meta parse_si config zmq_wire zmq_format stream_tcp; do
-            echo "::group::fuzz_$f"
-            cp -r tools/fuzz/corpus/$f fuzz-out/corpus-$f
-            (cd fuzz-out && ../build/fuzz_$f -max_total_time=60 -max_len=4096 -print_final_stats=1 corpus-$f)
-            echo "::endgroup::"
-          done
-      - name: Keep the crash inputs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fuzz-crashes
-          path: fuzz-out/crash-*
-
-  windows:
-    # docs/design/windows-port-plan.md, Phase 4. MSVC with the libraries from
-    # vcpkg (vcpkg.json; the runner has vcpkg in VCPKG_INSTALLATION_ROOT). The
-    # BB60 backend uses the simulated device. The runner has a desktop, so the
-    # window tests (session_roundtrip, analysis_window) run with --software.
-    name: Windows (MSVC, vcpkg, RTL-SDR, ZMQ)
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-      # The vcpkg packages take about 20 minutes to build. Restore and save
-      # them in two steps: actions/cache saves only after a job that passes,
-      # and the packages are good also when a later step fails.
-      - name: Restore the vcpkg packages
-        id: vcpkg-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ hashFiles('vcpkg.json') }}
-      - name: Build, self-tests and ZIP package
-        shell: pwsh
-        # build.ps1 finds vcpkg through VCPKG_INSTALLATION_ROOT (set on the runner).
-        env:
-          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
-        run: |
-          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-          scripts/build.ps1 -Werror -BbSim -NoCuda -Test -Package
-      - name: Save the vcpkg packages
-        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ hashFiles('vcpkg.json') }}
-      - name: Command line
-        shell: pwsh
-        run: |
-          $b = "build.windows/Release"
-          & "$b/wvt.exe" --no-log-file --help | Out-Null
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$b/wvt.exe" --no-log-file --list-devices
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$b/iqgen.exe" "$env:RUNNER_TEMP/t.sigmf-data" --fmt ci16
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$b/wvt.exe" --no-log-file "$env:RUNNER_TEMP/t.sigmf-meta" --chan 300k:150k --audio nfm --audio-out "$env:RUNNER_TEMP/t.wav" --segment 0.5:1.5
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: The ZIP package starts by itself
-        # Extract it to a new folder and start wvt.exe from there, so a DLL
-        # that the package does not have makes the job fail (0xc0000135).
-        shell: pwsh
-        run: |
-          $zip = Get-ChildItem build.windows/wvt-*-windows-x64.zip | Select-Object -First 1
-          $dest = Join-Path $env:RUNNER_TEMP 'zip'
-          Expand-Archive $zip.FullName -DestinationPath $dest
-          $exe = Get-ChildItem -Recurse $dest -Filter wvt.exe | Select-Object -First 1
-          # The runner has Visual Studio, so a DLL for the debug C runtime starts
-          # here but not on a usual computer. No file of the package may need one.
-          $debugRuntime = 'ucrtbased.dll', 'vcruntime140d.dll', 'vcruntime140_1d.dll', 'msvcp140d.dll'
-          $bad = Get-ChildItem -Recurse $dest -Include *.dll, *.exe | Where-Object {
-            $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($_.FullName)).ToLowerInvariant()
-            $debugRuntime | Where-Object { $text.Contains($_) }
-          }
-          if ($bad) { Write-Error "files that need the debug C runtime: $($bad.Name -join ', ')"; exit 1 }
-          & $exe.FullName --no-log-file --help | Out-Null
-          if ($LASTEXITCODE) { Write-Error "wvt.exe from the ZIP: exit code $LASTEXITCODE"; exit 1 }
-          & $exe.FullName --no-log-file --list-devices
-          if ($LASTEXITCODE) { Write-Error "wvt.exe --list-devices from the ZIP: exit code $LASTEXITCODE"; exit 1 }
-      - name: Keep the ZIP package
-        uses: actions/upload-artifact@v4
-        with:
-          name: wvt-windows-x64
-          path: build.windows/wvt-*-windows-x64.zip
-          if-no-files-found: error
-
-  windows-cross:
-    # The Windows code compiles with MinGW-w64 on Linux too (compile check only;
-    # the release uses MSVC). No optional libraries: none is installed for MinGW.
-    name: Windows cross compile (MinGW-w64, compile only)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install packages
-        timeout-minutes: 15
-        run: |
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y --no-install-recommends cmake make mingw-w64
-      - name: Configure
-        run: >
-          cmake -S . -B build.mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release
-          -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_BB=OFF -DWVT_WITH_CUDA=OFF -DWVT_WITH_ZMQ=OFF
-          -DWVT_WITH_PROTOBUF=OFF
-      - name: Build
-        # -k: continue after an error, so one run shows the errors of all the files.
-        run: cmake --build build.mingw -j "$(nproc)" -- -k
-
-  clang-tidy:
-    name: clang-tidy (bugprone, cert, concurrency, performance)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install packages
-        # --no-install-recommends, and boost by name: as in the Linux job.
-        timeout-minutes: 20
-        # The version is pinned: a newer clang-tidy can add findings by itself.
-        run: |
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y --no-install-recommends build-essential cmake libx11-dev libgl1-mesa-dev \
-            librtlsdr-dev libuhd-dev libboost-dev libboost-system-dev libprotobuf-dev libprotoc-dev
-          pip install clang-tidy==23.1.3
-      - name: Configure
-        run: >
-          cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON
-          -DWVT_WITH_CUDA=OFF -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON -DWVT_WITH_ZMQ=ON
-      - name: clang-tidy (.clang-tidy; any finding fails)
-        run: tools/run-clang-tidy.sh build
-
-  linux-cuda:
-    name: Linux CUDA ${{ matrix.cuda }} (compile only)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    container: nvidia/cuda:${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - cuda: "12.0"  # the minimum (CMake 3.22)
-            image: 12.0.1-devel-ubuntu22.04
-          - cuda: "12.8"  # adds RTX 50 (sm_120)
-            image: 12.8.1-devel-ubuntu24.04
-    steps:
-      - name: Install packages
-        timeout-minutes: 10
-        run: |
-          apt-get $APT_OPTS update
-          DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y cmake g++ make git libx11-dev libgl-dev libprotobuf-dev libprotoc-dev
-      - uses: actions/checkout@v5
-      - name: Configure
-        run: cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_CUDA=ON -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF
-      - name: Build
-        run: cmake --build build -j "$(nproc)"
-      - name: Self-tests (no GPU, so the CUDA build must run on the CPU)
-        run: |
-          ctest --test-dir build --output-on-failure
-          ./build/wvt --list-devices
-          if ./build/wvt --no-log-file --gpu on; then echo "--gpu on should fail without a GPU"; exit 1; fi
-
-  offline-install:
-    # The offline installer (issue #123): scripts/offline-bundle.sh makes the
-    # bundle in a container with network access; then a fresh container of the
-    # same release, without network (--network none), installs the packages
-    # from it with scripts/build.sh --offline-install, builds and runs the
-    # self-checks (under xvfb-run, from the bundle). Without CUDA: its toolkit
-    # is several GB.
-    name: Offline install (Ubuntu ${{ matrix.ubuntu }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        ubuntu: ["24.04", "22.04"]
-    steps:
-      - uses: actions/checkout@v5
-      - name: Make the bundle (with network)
-        timeout-minutes: 25
-        run: |
-          docker run --rm -v "$PWD:/src" -w /src "ubuntu:${{ matrix.ubuntu }}" \
-            scripts/offline-bundle.sh --no-cuda -o /src/wvt-offline
-          cat wvt-offline/bundle.info
-      - name: Install, build and test (without network)
-        timeout-minutes: 25
-        run: |
-          docker run --rm --network none -v "$PWD:/src" -w /src "ubuntu:${{ matrix.ubuntu }}" \
-            scripts/build.sh --offline-install /src/wvt-offline --no-cuda --werror --test -B /tmp/build
 
   docker:
-    # The Docker image and the Compose file (docker/): the build and the
-    # self-checks in the image, then the image itself: a recording without a
-    # window, and a screenshot on an X server of the runner.
     name: Docker image
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: docker
     steps:
       - uses: actions/checkout@v5
-      - name: Check the Compose file
+      - name: Check the Compose files
         run: |
-          docker compose config -q
-          docker compose --profile sdr --profile cuda --profile test config -q
-      - name: Build and run the self-checks (--target test)
-        run: docker build -f Dockerfile --target test --build-arg WVT_BUILD_HASH="${GITHUB_SHA::7}" ..
+          docker compose --profile sdr --profile cuda config -q
+          docker compose -f compose.yaml -f compose.vendor.yaml --profile sdr --profile cuda config -q
       - name: Build the image
-        run: WVT_BUILD_HASH="${GITHUB_SHA::7}" docker compose build
+        run: WVT_BUILD_HASH="${GITHUB_SHA::7}" docker compose build wvt wvt-web
       - name: Record without a window
         run: |
           export WVT_UID=$(id -u) WVT_GID=$(id -g)
@@ -399,17 +74,71 @@ jobs:
           docker compose run --rm wvt --device sim -c 100M -r 1M --no-gui --record /data/rec --record-duration 1
           size=$(stat -c %s wvt-data/rec_*.sigmf-data)
           test "$size" -eq 4000000 || { echo "the recording has $size bytes, not 4000000"; exit 1; }
-      - name: Screenshot on the X server of the runner (GLX, Mesa)
+      - name: The window, on the X server of the runner and in the web image
         run: |
           export WVT_UID=$(id -u) WVT_GID=$(id -g)
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y xvfb
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends xvfb
           Xvfb :99 -screen 0 1600x950x24 -ac &
           sleep 2
-          WVT_DISPLAY=:99 docker compose run --rm wvt --device sim -r 1M --screenshot /data/shot.ppm
-          grep -q "GLX renderer" wvt-data/logs/*.log || { echo "wvt did not use GLX"; exit 1; }
-          # A black image: the front buffer is not defined with Mesa on Xvfb (X11Window::readFrame).
-          python3 -c "import sys; d=open('wvt-data/shot.ppm','rb').read(); n=sum(1 for b in d[-1000000:] if b > 40); print(n, 'bright bytes'); sys.exit(n < 10000)"
+          WVT_DISPLAY=:99 docker compose run --rm wvt --device sim -r 1M --screenshot /data/x11.ppm
+          docker compose run --rm wvt-web --device sim -r 1M --screenshot /data/web.ppm
+          # Not a black picture
+          python3 - <<'EOF'
+          for name in ("x11", "web"):
+              data = open(f"wvt-data/{name}.ppm", "rb").read()
+              bright = sum(b > 40 for b in data[-1000000:])
+              print(name, len(data), "bytes,", bright, "bright")
+              assert bright > 10000
+          EOF
+
+  offline:
+    # A container without network installs the packages from the bundle and builds. Without CUDA:
+    # its toolkit is several GB.
+    name: Build without network
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Make the bundle, with network
+        run: docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 rust/package/offline.sh bundle /src/wvt-offline --no-cuda
+      - name: Build and run, without network
+        run: |
+          docker run --rm --network none -v "$PWD:/src:ro" -w /src -e CARGO_TARGET_DIR=/tmp/target ubuntu:24.04 bash -ec "
+            rust/package/offline.sh build wvt-offline /opt/wvt
+            cd /tmp
+            /opt/wvt/build/wvt --list-devices
+            /opt/wvt/build/iqgen a.sigmf-data --fmt ci16
+            /opt/wvt/build/wvt a.sigmf-meta --headless --screenshot a.ppm
+            test -s a.ppm"
+
+  fuzz:
+    name: Fuzz the parsers (60 s each)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo +nightly install cargo-fuzz --locked
+      - name: Fuzz
+        run: |
+          cargo +nightly fuzz build
+          for f in json chain meta parse_si zmq_wire zmq_format stream_tcp; do
+            echo "::group::$f"
+            mkdir -p fuzz/corpus/$f
+            cp fuzz/seeds/$f/* fuzz/corpus/$f/ # new inputs go to the copy
+            cargo +nightly fuzz run $f -- -max_total_time=60 -max_len=4096 -print_final_stats=1
+            echo "::endgroup::"
+          done
+      - name: Keep the crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: rust/fuzz/artifacts/
 
   docs:
     name: Documentation (Sphinx)

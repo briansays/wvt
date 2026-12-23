@@ -1,4 +1,4 @@
-// The GPU kernels of wvt (src/gpu/gpu_metal.mm, src/gpu/gpu_cuda.cu) for Rust, as C functions.
+// The GPU kernels of wvt (rust/kernels/gpu) for Rust, as C functions.
 // crates/wvt-gpu/src/backend.rs declares the same structs. The rules around the calls (when to
 // try the GPU, and when to use the CPU after an error) are in Rust: gpu_common.cpp is not used.
 #include <algorithm>

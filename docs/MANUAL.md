@@ -212,31 +212,21 @@ stream from a device without a window, use `--no-gui` (refer to the live view se
 
 #### Run wvt in a container
 
-The `docker/` folder of the repository has the Docker Compose file, and `rust/package/` has the
-Dockerfile. They build wvt on Ubuntu 24.04 with the RTL-SDR, UHD, ZMQ and audio backends, and run it
-with the window on the X server of the computer, or in a web browser with no X server. For the services
-and the settings, refer to `docker/README.md`. Type the commands in the top folder of the repository:
+The `docker/` folder of the repository has a Dockerfile and a Docker Compose file. They build wvt on
+Ubuntu 24.04 with the RTL-SDR, UHD, ZMQ and audio backends, and run it with the window on the X server
+of the computer, or in a web browser with no X server. For the services and the settings, refer to
+`docker/README.md`.
 
 ```sh
-cp docker/.env.example docker/.env    # then set your user ID and display in docker/.env
-export COMPOSE_FILE=docker/compose.yaml:rust/package/compose.yaml
+cd docker
+cp .env.example .env                  # then set your user ID and display in .env
 docker compose run --rm wvt           # the window, the files and the simulator
 docker compose run --rm --service-ports wvt-web   # no X server: http://localhost:6080
 ```
 
 The default image does not have the BB60 or Sidekiq backends, because their SDKs are not open
 source. `docker/compose.vendor.yaml` adds the SDKs from `third_party/` to the build. Refer to
-"Vendor SDKs" in `docker/README.md`.
-
-:::{note}
-Compose uses `compose.vendor.yaml` only if you select it, before the file of `rust/package/`:
-
-```sh
-export COMPOSE_FILE=docker/compose.yaml:docker/compose.vendor.yaml:rust/package/compose.yaml
-```
-
-The build of an image with the vendor SDKs is not tested yet.
-:::
+"Vendor SDKs" in `docker/README.md`. The build of an image with the SDKs is not tested yet.
 
 ### Windows
 
@@ -503,7 +493,7 @@ Without the secrets, the workflow signs the app ad hoc, and the notes of the rel
 some of the secrets are set, the workflow stops.
 
 To notarize a package that you make on your Mac, set `IDENTITY`, make the package, then
-use `scripts/macos-notarize.sh`. Start it without arguments to see how.
+use `rust/package/macos/notarize.sh`. Start it without arguments to see how.
 
 ### Build reference
 
@@ -4503,8 +4493,8 @@ rules and the fallback to the CPU. `backend.rs` in the same folder calls the ker
 
 | Backend | File | FFT |
 |---|---|---|
-| CUDA | `src/gpu/gpu_cuda.cu` | cuFFT |
-| Metal | `src/gpu/gpu_metal.mm` | FFTs up to 4096 points in one pass in the on-chip memory of the GPU. Larger FFTs use MPSGraph |
+| CUDA | `rust/kernels/gpu/gpu_cuda.cu` | cuFFT |
+| Metal | `rust/kernels/gpu/gpu_metal.mm` | FFTs up to 4096 points in one pass in the on-chip memory of the GPU. Larger FFTs use MPSGraph |
 | None | `rust/crates/wvt-gpu/src/stub.rs` | The CPU only |
 
 On a Mac, the GPU reads the memory-mapped file in place, because the CPU and the GPU share the

@@ -137,8 +137,9 @@ check_package() (
 )
 check_image() (
     set -ex
-    docker build -f rust/package/Dockerfile -t wvt:rust .
-    docker compose -f docker/compose.yaml -f rust/package/compose.yaml --profile sdr --profile cuda config -q
+    docker build -f docker/Dockerfile -t wvt:rust .
+    docker compose -f docker/compose.yaml --profile sdr --profile cuda config -q
+    docker compose -f docker/compose.yaml -f docker/compose.vendor.yaml --profile sdr --profile cuda config -q
     docker run --rm --entrypoint sh wvt:rust -exc "
         wvt --device sim -c 100M -r 1M --no-gui --record /data/rec --record-duration 1
         test \$(stat -c %s /data/rec_*.sigmf-data) = 4000000
@@ -162,7 +163,7 @@ check_fuzz() {
         cmake --build /build/fuzz -j \$JOBS --target \$(printf 'fuzz_%s ' \$all)
         cd \$(mktemp -d)
         for f in \$all; do
-            cp -r /src/tools/fuzz/corpus/\$f corpus-\$f
+            cp -r /src/rust/fuzz/seeds/\$f corpus-\$f
             /build/fuzz/fuzz_\$f -max_total_time=\$FUZZ -max_len=4096 corpus-\$f
         done"
 }

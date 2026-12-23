@@ -10,7 +10,7 @@ port, until the cutover. The manual tells how to build and package the Rust prog
 |---|---|
 | `crates/wvt-common` | `src/common`: JSON, number text, time, paths and files, log, sample ring |
 | `crates/wvt-io` | `src/io`: sample formats, mapped files, BLUE, SigMF, sessions, recorder, WAV, snapshots |
-| `crates/wvt-gpu` | `src/gpu`: when to use the GPU, and what to do after an error. The kernels for Metal and CUDA are those of the C++ code |
+| `crates/wvt-gpu` | `src/gpu`: when to use the GPU, and what to do after an error. The kernels are in `kernels/` |
 | `crates/wvt-dsp` | `src/dsp`: FFT, filters, the engine, detection, suppression, export, analysis |
 | `crates/wvt-siggen` | `src/siggen`: waveforms, chain files, playback, previews, output to files, transmit limits |
 | `crates/wvt-audio` | `src/audio`: demodulation to audio, the sound card, playback of files and live streams, export to WAV |
@@ -20,10 +20,11 @@ port, until the cutover. The manual tells how to build and package the Rust prog
 | `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window, and the start of the window |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
 | `cpp/` | `gpu_shim.cpp`, the C functions around the GPU kernels; and the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
-| `sim/` | simulated radio libraries, for tests without hardware (those of the BB60 and the Sidekiq are in `tools/`) |
-| `package/` | the packages of `wvt-rs`, with the name `wvt`: the macOS app, the ZIP for Windows, a Linux folder, an offline build, the Docker image; and the licenses of the crates |
+| `kernels/` | the GPU kernels for Metal and CUDA, and their interface. The C++ program uses them too |
+| `sim/` | simulated radio libraries, for tests without hardware |
+| `package/` | the packages of `wvt-rs`, with the name `wvt`: the macOS app, the ZIP for Windows, a Linux folder, an offline build; and the licenses of the crates. The Docker image is in `../docker` |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
-| `fuzz/` | cargo-fuzz targets (nightly Rust) |
+| `fuzz/` | cargo-fuzz targets (nightly Rust), and their first inputs in `seeds/` |
 
 ## When a module is done
 
@@ -49,13 +50,22 @@ Of phase 6, the cutover, these are done:
 `iqgen`, the macOS app with its `.dmg` (also files from Finder, and an orderly Quit), the Linux
 folder, the build without network, the Docker image, the ZIP for Windows,
 `release.yml` (a version tag makes the Rust packages), and the manual with its pictures. The C++ build is
-no longer in the manual: refer to the manual on `main`. Before the C++ code goes:
+no longer in the manual: refer to the manual on `main`. `docker/` and `build.yml` are for the Rust
+program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `third_party/`. On this branch, only
+`ctest` (`rust/check.sh`, and the job `bridge` of `rust.yml`) still checks the C++ program.
 
-- the tests with a real BB60 and a real Sidekiq, to transmit with a real USRP, #172, and a run on an NVIDIA GPU;
-- `build.yml` without the C++ program; `docker/` with the files of `rust/package/`; `THIRD_PARTY_NOTICES.md`
-  without the libraries that only C++ uses;
-- a place outside `src/`, `tools/`, `cmake/` and `third_party/` for what Rust uses there: the GPU
-  kernels, `wvt.rc`, the simulated SDKs, the macOS scripts, the font.
+Before the C++ code goes: the tests with a real BB60 and a real Sidekiq, to transmit with a real USRP,
+#172, and a run on an NVIDIA GPU. Then, in one change:
+
+- delete `src/`, `CMakeLists.txt`, `CMakePresets.json`, `vcpkg.json`, `.clang-tidy`, `cmake/`, `scripts/`,
+  `third_party/` (not the folders of the SDKs, which are not in git), and `tools/` without `manual/` and `icon/`;
+- delete `crates/wvt-ffi`, `cmake/`, the tests against C++ (`wvt-cli/tests/against_cpp.rs`), and of `cpp/` all
+  but `gpu/`, `gpu_shim.cpp` and `skiq_shim.cpp`;
+- in `check.sh` and `rust.yml`, take out the C++ builds; the paths in `rust.yml`;
+- `THIRD_PARTY_NOTICES.md` without the libraries that only C++ uses.
+
+Two kinds of checks go with it, and have no replacement yet: the sanitizers (ASan, TSan) over all the
+self-tests, and the runs of `wvt-rs` in `tools/*.cmake`.
 
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
@@ -141,8 +151,8 @@ rows took 30 to 40 ms; now the texture holds levels and the shader makes the col
 ## The GPU
 
 Without the feature `gpu` of `wvt-cli` all signals are processed on the CPU, and `--gpu on` is an
-error. With it, `crates/wvt-gpu/build.rs` compiles `src/gpu/gpu_metal.mm` (macOS) or
-`src/gpu/gpu_cuda.cu` (Linux and Windows, with nvcc of the CUDA toolkit 12.0 or later) without a
+error. With it, `crates/wvt-gpu/build.rs` compiles `kernels/gpu/gpu_metal.mm` (macOS) or
+`kernels/gpu/gpu_cuda.cu` (Linux and Windows, with nvcc of the CUDA toolkit 12.0 or later) without a
 change, and `cpp/gpu_shim.cpp`. The headers in `cpp/gpu` take the place of `src/io/iq_file.h` and
 `src/common/progress.h`: the kernels read the file that Rust has mapped. A change to the kernels
 in C++ is thus also one in Rust; a change to `gpu_common.cpp` or `gpu_backend.h` is not.
@@ -178,8 +188,8 @@ cargo test -p wvt-audio -- --ignored        # a second of muted audio on the sou
 cmake -S . -B build-rust -DWVT_WITH_RUST=ON
 cmake --build build-rust
 ctest --test-dir build-rust
-build-rust/parity_check tools/fuzz/corpus --seconds 20 --seed 7        # longer, other inputs
-build-rust/parity_check tools/fuzz/corpus --seconds 20 chain session   # some groups
+build-rust/parity_check rust/fuzz/seeds --seconds 20 --seed 7        # longer, other inputs
+build-rust/parity_check rust/fuzz/seeds --seconds 20 chain session   # some groups
 build-rust/parity_dsp --seconds 10 --seed 7 suppress scan               # signal processing
 build-rust/parity_dsp --bench 64                                        # the times, alone on the computer
 
@@ -203,7 +213,7 @@ cmake -S . -B build-sim -DWVT_WITH_RUST=ON -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SI
 WVT=../build-rust/wvt cargo test --release -p wvt-cli --features window                    # in rust/
 
 # Fuzzing, in rust/: copy the seeds first, because cargo-fuzz adds files to the corpus
-mkdir -p fuzz/corpus/json && cp ../tools/fuzz/corpus/json/* fuzz/corpus/json/
+mkdir -p fuzz/corpus/json && cp fuzz/seeds/json/* fuzz/corpus/json/
 cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, parse_si
 ```
 
@@ -299,8 +309,8 @@ the window hands the waveform to the device.
 ignores the option, or writes `cu8`. Its samples are those of the C++ one on macOS (the random
 numbers of libc++), except for the last digit.
 
-The Docker image without a target is the one without the web page. In `docker/Dockerfile` the web
-page is the last stage, so the service `wvt` also gets it, and does not use the X server of the host.
+The Docker image without a target is the one without the web page. In the C++ `docker/Dockerfile`, the
+web page is the last stage, so the service `wvt` also gets it, and does not use the X server of the host.
 
 ## Not ported yet
 

@@ -12,7 +12,7 @@
 //
 //   parity_check CORPUS_DIR [--seconds S] [--seed N] [GROUP...]
 //
-// The inputs are the seeds of tools/fuzz/corpus, more seeds here, and random
+// The inputs are the seeds of rust/fuzz/seeds, more seeds here, and random
 // changes to them, for S seconds in each group. Exit status is nonzero when
 // anything differs.
 #include <algorithm>

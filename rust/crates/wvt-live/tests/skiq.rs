@@ -1,4 +1,4 @@
-//! The Sidekiq backend with the simulated card of tools/skiq_sim: `cargo test -p wvt-live
+//! The Sidekiq backend with the simulated card of rust/sim/skiq_sim: `cargo test -p wvt-live
 //! --features skiq-sim`. The checks of tools/skiq_check.cpp, and the errors of the library.
 mod util;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};

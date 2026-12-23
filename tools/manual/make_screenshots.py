@@ -103,8 +103,8 @@ class Shots:
         (work / "wvt.conf").write_text("live.history_rows = 90\n")
         self.pool, self.jobs = concurrent.futures.ThreadPoolExecutor(4), []
         try:
-            self.font = ImageFont.truetype(str(next((ROOT / "third_party").rglob("Roboto-Medium.ttf"))), 17)
-        except StopIteration:
+            self.font = ImageFont.truetype(str(ROOT / "rust/crates/wvt-gui/assets/Roboto-Medium.ttf"), 17)
+        except OSError:
             self.font = ImageFont.load_default(17)
 
     def run(self, *args):

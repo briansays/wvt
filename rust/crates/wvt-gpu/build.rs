@@ -1,4 +1,4 @@
-//! Builds the GPU kernels of the C++ program (src/gpu) and the C functions around them.
+//! Builds the GPU kernels (rust/kernels) and the C functions around them.
 fn main() {
     #[cfg(feature = "gpu")]
     gpu::build();
@@ -11,11 +11,11 @@ mod gpu {
     use std::process::Command;
 
     const SHIM: &str = "../../cpp/gpu_shim.cpp";
-    /// The first one has the headers for a file that Rust has mapped, in place of those of src.
-    const INCLUDE: [&str; 2] = ["../../cpp/gpu", "../../../src"];
+    /// The first one has the headers for a file that Rust has mapped, in place of those of the C++ program.
+    const INCLUDE: [&str; 2] = ["../../cpp/gpu", "../../kernels"];
 
     pub fn build() {
-        for used in [SHIM, INCLUDE[0], "../../../src/gpu", "../../../src/dsp/dsp.h", "../../../src/common/log.h"] {
+        for used in [SHIM, INCLUDE[0], INCLUDE[1]] {
             println!("cargo:rerun-if-changed={used}");
         }
         let mut b = cc::Build::new();
@@ -24,7 +24,7 @@ mod gpu {
             // Two builds: the shim is no Objective-C.
             b.compile("wvt_gpu_shim");
             let mut metal = cc::Build::new();
-            metal.cpp(true).std("c++20").includes(INCLUDE).file("../../../src/gpu/gpu_metal.mm").flag("-fobjc-arc");
+            metal.cpp(true).std("c++20").includes(INCLUDE).file("../../kernels/gpu/gpu_metal.mm").flag("-fobjc-arc");
             metal.compile("wvt_gpu_metal");
             for name in ["Foundation", "Metal", "MetalPerformanceShaders", "MetalPerformanceShadersGraph"] {
                 println!("cargo:rustc-link-lib=framework={name}");
@@ -94,7 +94,7 @@ mod gpu {
         let includes = INCLUDE.map(|i| format!("-I{i}"));
         let mut compile = Command::new(&nvcc);
         compile.args(["-O3", "-std=c++20", "-rdc=true", host]).args(&codes).args(&includes);
-        run(compile.args(["-c", "../../../src/gpu/gpu_cuda.cu", "-o"]).arg(&object));
+        run(compile.args(["-c", "../../kernels/gpu/gpu_cuda.cu", "-o"]).arg(&object));
         // The static cuFFT has code for the GPU, which is linked first. It is not for Windows.
         let fft = if windows { "cufft" } else { "cufft_static" };
         let mut link = Command::new(&nvcc);

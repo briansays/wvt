@@ -51,7 +51,7 @@ fn simulator(name: &str, headers: &str) {
 fn bb60() {
     println!("cargo:rerun-if-env-changed=BB_API_DIR");
     #[cfg(feature = "bb60-sim")]
-    simulator("bb_api_log", "../../../tools/bb_sim");
+    simulator("bb_api_log", "../../sim/bb_sim");
     if cfg!(feature = "bb60-sim") {
         return;
     }
@@ -94,9 +94,9 @@ fn skiq() {
     };
     // The shim calls the library, so it comes first.
     if cfg!(feature = "skiq-sim") {
-        shim("../../../tools/skiq_sim".as_ref());
+        shim("../../sim/skiq_sim".as_ref());
         #[cfg(feature = "skiq-sim")]
-        simulator("skiq_api_log", "../../../tools/skiq_sim");
+        simulator("skiq_api_log", "../../sim/skiq_sim");
         return;
     }
     let Some(dir) = std::env::var_os("SIDEKIQ_SDK_DIR").map(std::path::PathBuf::from) else {

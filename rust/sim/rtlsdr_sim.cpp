@@ -1,5 +1,5 @@
 // A simulated RTL-SDR behind the librtlsdr calls that wvt uses, so the backend can be built
-// and tested without the library or a device, as tools/bb_sim does for the BB60. It streams in
+// and tested without the library or a device, as bb_sim/ does for the BB60. It streams in
 // real time and makes a tone at 100.2 MHz (it moves with the tuning, and its level follows
 // the gain) and noise.
 // Environment, for tests:

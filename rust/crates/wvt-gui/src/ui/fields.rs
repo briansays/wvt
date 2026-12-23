@@ -19,7 +19,7 @@ pub const LINE: f32 = 15.0;
 
 pub fn style(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let roboto = include_bytes!("../../../../../third_party/imgui/misc/fonts/Roboto-Medium.ttf");
+    let roboto = include_bytes!("../../assets/Roboto-Medium.ttf");
     fonts.font_data.insert("roboto".into(), FontData::from_static(roboto).into());
     // The fonts of egui follow: they have the symbols.
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "roboto".into());

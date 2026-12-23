@@ -1,4 +1,4 @@
-// The simulated Sidekiq of tools/skiq_sim, with two more variables for tests:
+// The simulated Sidekiq of skiq_sim/, with two more variables for tests:
 //   WVT_SKIQ_SIM_FAIL=NAME   the function skiq_NAME fails
 //   WVT_SKIQ_SIM_LOG=FILE    adds a line for each call, but not for those that a stream
 //                            repeats: their number depends on the time
@@ -52,7 +52,7 @@
 #define skiq_stop_tx_streaming sim_stop_tx_streaming
 #define skiq_transmit sim_transmit
 #define skiq_read_tx_num_underruns sim_read_tx_num_underruns
-#include "../../tools/skiq_sim/skiq_api_sim.cpp"
+#include "skiq_sim/skiq_api_sim.cpp"
 #undef skiq_get_cards
 #undef skiq_get_card_from_serial_string
 #undef skiq_is_card_avail
