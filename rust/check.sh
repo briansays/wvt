@@ -30,7 +30,8 @@ in_docker() {
     docker build -q -t wvt-check --build-arg "RUST_MIN=$RUST_MIN" --build-arg "RUST_DEV=$RUST_DEV" rust/docker > /dev/null || return 1
     # The sanitizers need memory at fixed places: setarch -R, which seccomp refuses.
     docker run --rm --init --security-opt seccomp=unconfined -v "$ROOT:/src:ro" -v wvt-check:/build \
-        -e "JOBS=$JOBS" -e "RUST_MIN=$RUST_MIN" -e "FUZZ=${FUZZ:-60}" -e WVT_NEED_GPU=1 -e CARGO_HOME=/build/cargo \
+        -e "JOBS=$JOBS" -e "RUST_MIN=$RUST_MIN" -e "FUZZ=${FUZZ:-60}" -e WVT_NEED_GPU=1 \
+        -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=line-tables-only -e CARGO_HOME=/build/cargo \
         -e CARGO_TARGET_DIR=/build/target -w /src/rust wvt-check bash -euxc "$1"
 }
 NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"

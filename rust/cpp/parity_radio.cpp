@@ -634,7 +634,13 @@ int main(int argc, char** argv) {
         rng.seed(seed);
         os::setEnv((d.sim + "_LOG").c_str(), callsPath.c_str());
         long compared = 0, opened = 0, streamed = 0, different = 0;
-        for (const auto start = Clock::now(); std::chrono::duration<double>(Clock::now() - start).count() < seconds;) {
+        // On a busy computer it goes on until something streamed.
+        const auto start = Clock::now();
+        const auto goesOn = [&] {
+            const double t = std::chrono::duration<double>(Clock::now() - start).count();
+            return t < seconds || (!streamed && t < seconds + 30);
+        };
+        while (goesOn()) {
             std::string cpp, rust;
             if (d.session) {
                 const auto play = d.session();
