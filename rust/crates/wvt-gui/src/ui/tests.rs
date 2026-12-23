@@ -492,6 +492,8 @@ fn session() {
 /// A box on the waterfall with the crosshair, its handles, and the files that it gives.
 #[test]
 fn export_of_a_region() {
+    // It writes the same file twice: both on the GPU, or both on the CPU.
+    let _still = gpu::SWITCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut b = Bench::new();
     let view = (b.app.viewer.time, b.app.viewer.freq);
     // A marker in the way does not move.

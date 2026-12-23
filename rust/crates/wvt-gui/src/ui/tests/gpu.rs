@@ -1,8 +1,12 @@
 //! The switch for the GPU, and what the status bar says about it.
 use super::*;
 
+/// The switch is that of the whole process. A test that needs it to stay as it is holds this.
+pub static SWITCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn switch_and_status() {
+    let _turn = SWITCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     wvt_gpu::init(wvt_gpu::Mode::Auto, None).unwrap();
     let info = wvt_gpu::info();
     let mut b = Bench::new();

@@ -179,8 +179,11 @@ fn chain_of_recordings() {
     b.frame(vec![]);
     assert!(b.shows("no recordings yet") && !b.app.siggen.ready);
     b.click("Last generated");
+    // The preview moves what is below it: not in the middle of a click.
+    b.wait("the first recording", |b| b.app.siggen.ready);
+    b.previewed();
     b.click("Viewer's file");
-    b.wait("the chain", |b| b.app.siggen.ready);
+    b.wait("the chain", |b| b.app.siggen.params.chain.len() == 2 && b.app.siggen.ready);
     b.previewed();
     let p = &b.app.siggen.params;
     assert_eq!((p.chain.len(), p.chain[1].file_rate, b.app.siggen.chain.selected), (2, FS, Some(1)));
