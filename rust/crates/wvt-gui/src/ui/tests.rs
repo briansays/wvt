@@ -120,6 +120,8 @@ impl Bench {
         self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
     }
     fn click(&mut self, text: &str) {
+        // So long after the one before that it is no double click.
+        self.time += 1.0;
         self.click_with(self.text(text), PointerButton::Primary, Modifiers::NONE);
     }
     /// Chooses in the list at the right of the menu bar.
