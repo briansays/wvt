@@ -962,6 +962,8 @@ fn iqgen() {
     let Some(cpp) = cpp().map(|p| p.with_file_name("iqgen")).filter(|p| p.exists()) else {
         return eprintln!("skipped: no C++ iqgen next to WVT");
     };
+    // It takes all of a processor: not next to a stream.
+    let _turns = STREAMS.each_ref().map(|turn| turn.lock().unwrap_or_else(PoisonError::into_inner));
     let dir = tempfile::tempdir().unwrap();
     let rust = Path::new(env!("CARGO_BIN_EXE_iqgen"));
     let more = ["--rate", "1.9e6", "--dur", "1.3", "--fc", "433.92e6"];

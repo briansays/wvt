@@ -40,8 +40,8 @@ port, until the cutover. `BUILDING.md` tells how to build and package the Rust p
 
 Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
-are done. Phase 4, the radios, is done with simulated libraries: the tests with real
-hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
+are done. Phase 4, the radios, is done with simulated libraries, and with a real
+RTL-SDR and B205mini; the BB60 and the Sidekiq come before the C++ code goes. Of phase 5, the window, the viewer of recordings, the export of a
 region, the audio, the live window and the generator are done (streams and transmissions with
 simulated devices), the analysis, the suppression and the GPU.
 
@@ -50,7 +50,7 @@ Of phase 6, the cutover, these are done, next to those of C++, which still make 
 folder, the build without network, the Docker image, the resources of the Windows program, and the
 text for the manual (`BUILDING.md`). Before the C++ code goes:
 
-- the tests with the real radios, #172, and a run on an NVIDIA GPU;
+- the tests with a real BB60 and a real Sidekiq, to transmit with a real USRP, #172, and a run on an NVIDIA GPU;
 - the ZIP for Windows, which needs the Windows runner of GitHub;
 - `release.yml` and `build.yml` for the Rust packages; the manual; `THIRD_PARTY_NOTICES.md`
   without the libraries that only C++ uses;
@@ -91,10 +91,10 @@ A change to one of these C++ files after the commit in the table must be made in
 | `net/zmq_pub`, `device/sdr_zmq` | `wvt_live::{zmq, publish, receive}` | ea96b97 | no |
 | `device/sdr_device`, `device/sdr_sim`, `device/sdr_siggen` | `wvt_live::{device, synthetic}` | ea96b97 | no |
 | `device/live`, `device/live_signals` | `wvt_live::{live, signals}` | ea96b97 | no |
-| `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; not tested with a real device yet |
+| `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; works with a real RTL-SDR (the user's test, 2026-12-23) |
 | `device/sdr_bb60` | `wvt_live::bb60` | 958bab2 | yes, with the Signal Hound SDK or `WVT_BB_SIM`; not tested with a real device yet |
 | `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; not tested with a real card yet |
-| `device/sdr_uhd` | `wvt_live::uhd` | 958bab2 | yes, with UHD or `WVT_UHD_SIM`; not tested with a real USRP yet |
+| `device/sdr_uhd` | `wvt_live::uhd` | 958bab2 | yes, with UHD or `WVT_UHD_SIM`; receives with a real B205mini (the user's test, 2026-12-23); not yet tested: to transmit |
 | `siggen/siggen_out`: `TxEngine` | `wvt_live::tx_engine` | 958bab2 | no |
 | `app/cli`, `app/config`, `app/main` (without the window) | `wvt_cli` | ea96b97 | no |
 | `tools/iqgen` | `iqgen` of `wvt-cli` | ea96b97 | no |
