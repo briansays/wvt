@@ -2,7 +2,7 @@
 
 wvt moves from C++ to Rust one module at a time, on the branch `rust-port`.
 The C++ code in `src/` stays the program that ships, and the reference for the
-port, until the cutover. `BUILDING.md` tells how to build and package the Rust program.
+port, until the cutover. The manual tells how to build and package the Rust program.
 
 ## Layout
 
@@ -45,13 +45,14 @@ RTL-SDR and B205mini; the BB60 and the Sidekiq come before the C++ code goes. Of
 region, the audio, the live window and the generator are done (streams and transmissions with
 simulated devices), the analysis, the suppression and the GPU.
 
-Of phase 6, the cutover, these are done, next to those of C++, which still make the releases:
+Of phase 6, the cutover, these are done:
 `iqgen`, the macOS app with its `.dmg` (also files from Finder, and an orderly Quit), the Linux
-folder, the build without network, the Docker image, the ZIP for Windows, and the
-text for the manual (`BUILDING.md`). Before the C++ code goes:
+folder, the build without network, the Docker image, the ZIP for Windows,
+`release.yml` (a version tag makes the Rust packages), and the manual with its pictures. The C++ build is
+no longer in the manual: refer to the manual on `main`. Before the C++ code goes:
 
 - the tests with a real BB60 and a real Sidekiq, to transmit with a real USRP, #172, and a run on an NVIDIA GPU;
-- `release.yml` and `build.yml` for the Rust packages; the manual; `THIRD_PARTY_NOTICES.md`
+- `build.yml` without the C++ program; `docker/` with the files of `rust/package/`; `THIRD_PARTY_NOTICES.md`
   without the libraries that only C++ uses;
 - a place outside `src/`, `tools/`, `cmake/` and `third_party/` for what Rust uses there: the GPU
   kernels, `wvt.rc`, the simulated SDKs, the macOS scripts, the font.
