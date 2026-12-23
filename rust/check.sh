@@ -124,7 +124,10 @@ failed=0
 # One after the other: together, the compilers and Docker need more memory than most computers have.
 for c in "$@"; do
     start=$SECONDS
-    if "check_$c" > "$OUT/$c.log" 2>&1; then
+    # Not in the condition of the `if`: there, bash ignores the `set -e` of the check.
+    "check_$c" > "$OUT/$c.log" 2>&1
+    status=$?
+    if [ $status = 0 ]; then
         echo "ok      $c ($((SECONDS - start)) s)"
     else
         failed=1
