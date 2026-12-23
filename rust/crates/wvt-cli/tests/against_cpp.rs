@@ -549,8 +549,9 @@ struct Format {
     rate: usize,
 }
 
-/// The publisher streams the simulator for 4 s; the subscriber records 1 s of it.
-fn stream(publisher: &Path, subscriber: &Path, address: &str, format: Option<Format>) {
+/// The publisher streams the simulator for 4 s; the subscriber records 1 s of it. False: UDP lost
+/// some of it, which the subscriber reports.
+fn stream(publisher: &Path, subscriber: &Path, address: &str, format: Option<Format>) -> bool {
     let dir = tempfile::tempdir().unwrap();
     let start = |program: &Path, args: &[&str]| {
         let mut c = command(program, dir.path(), args);
@@ -580,7 +581,11 @@ fn stream(publisher: &Path, subscriber: &Path, address: &str, format: Option<For
         String::from_utf8_lossy(&subscriber.stderr)
     );
     assert!(publisher.status.success() && subscriber.status.success(), "{text}");
-    assert!((1..10).all(|n| !text.contains(&format!("gaps {n}"))), "{text}");
+    let gaps = |o: &Output| (1..10).any(|n| String::from_utf8_lossy(&o.stderr).contains(&format!("gaps {n}")));
+    if address.starts_with("udp:") && gaps(&subscriber) && !gaps(&publisher) {
+        return false;
+    }
+    assert!(!gaps(&publisher) && !gaps(&subscriber), "{text}");
     let read = |prefix: &str, end: &str| {
         let mut all = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().path());
         let is =
@@ -590,14 +595,21 @@ fn stream(publisher: &Path, subscriber: &Path, address: &str, format: Option<For
     let (sent, got) = (read("pub_", ".sigmf-data"), read("sub_", ".sigmf-data"));
     assert_eq!(got.len(), rate * sample, "{text}");
     // It is what the publisher recorded, bit for bit and without a hole.
-    let at = sent.windows(64).step_by(sample).position(|w| w == &got[..64]);
-    let at = at.unwrap_or_else(|| panic!("the first samples were not sent\n{text}")) * sample;
-    let same = (sent.len() - at).min(got.len());
-    assert!(same > got.len() / 2 && sent[at..at + same] == got[..same], "the samples differ\n{text}");
+    let find = |all: &[u8], start: &[u8]| {
+        all.windows(64).step_by(sample).position(|w| w == &start[..64]).map(|at| at * sample)
+    };
+    // It publishes a little before it records: the subscriber can have the earlier samples too.
+    let (sent, got) = match find(&sent, &got) {
+        Some(at) => (&sent[at..], &got[..]),
+        None => (&sent[..], &got[find(&got, &sent).unwrap_or_else(|| panic!("other samples\n{text}"))..]),
+    };
+    let same = sent.len().min(got.len());
+    assert!(same > rate * sample / 2 && sent[..same] == got[..same], "the samples differ\n{text}");
     let meta = String::from_utf8(read("sub_", ".sigmf-meta")).unwrap();
     for want in [&format!("\"core:sample_rate\": {rate}"), &format!("\"core:frequency\": {fc}"), kind] {
         assert!(meta.contains(want), "no {want} in {meta}");
     }
+    true
 }
 
 /// A free port of this computer, as good as one can know it.
@@ -614,7 +626,9 @@ fn both_ways(scheme: &str, format: Option<Format>) {
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     let rust = Path::new(RUST);
     for (from, to) in [(cpp.as_path(), rust), (rust, cpp.as_path())] {
-        stream(from, to, &format!("{scheme}127.0.0.1:{}", port()), format);
+        // UDP sends nothing twice: a busy computer can lose some.
+        let whole = (0..4).any(|_| stream(from, to, &format!("{scheme}127.0.0.1:{}", port()), format));
+        assert!(whole, "UDP lost samples four times");
     }
 }
 
