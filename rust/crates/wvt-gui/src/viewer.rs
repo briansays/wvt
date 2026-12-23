@@ -48,6 +48,7 @@ pub struct Defaults {
     pub db_max: Option<f64>,
     pub snapshot_folder: BString,
     pub recording_folder: BString,
+    pub audio_folder: BString,
     /// Of an export.
     pub blue: BlueLayout,
     pub band_ci16: bool,
@@ -63,6 +64,7 @@ impl Default for Defaults {
             db_max: None,
             snapshot_folder: "~/wvt-recordings/".into(),
             recording_folder: "~/wvt-recordings/".into(),
+            audio_folder: "~/wvt-recordings/".into(),
             blue: BlueLayout::default(),
             band_ci16: false,
         }
@@ -211,6 +213,8 @@ pub struct Viewer {
     pub demodulated: Option<(DemodReq, DemodRes)>,
     pub overview: Option<OverviewRes>,
     pub defaults: Defaults,
+    /// Asks for a frame, from any thread.
+    pub wake: Wake,
     /// The Analysis and the Suppression window of the session that was opened. The windows are
     /// not here yet: saving the session again keeps what it says about them.
     other_windows: (Json, Json),
@@ -293,6 +297,7 @@ impl Viewer {
             demodulated: None,
             overview: None,
             defaults,
+            wake,
             other_windows: (Json::Null, Json::Null),
         }
     }

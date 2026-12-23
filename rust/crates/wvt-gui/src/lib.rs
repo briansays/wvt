@@ -18,8 +18,8 @@ use egui::{ColorImage, Context, Event, ViewportCommand};
 use wvt_common::{log, log_error, log_info, os};
 use wvt_io::snapshot::RgbImage;
 
-pub use ui::About;
 use ui::App;
+pub use ui::{About, AudioStart};
 pub use viewer::{Defaults, Overrides};
 use viewer::{Viewer, Wake};
 
@@ -44,6 +44,7 @@ pub struct Start {
     pub channel: Option<(f64, f64)>,
     /// Open the export window, for the channel or the view.
     pub export: bool,
+    pub audio: AudioStart,
 
     /// Write one of these when the plots are complete, and end. Empty = not.
     pub screenshot: BString,
@@ -102,6 +103,7 @@ impl Program {
                 app.export.open_for(&app.viewer);
             }
         }
+        app.audio.start(&start.audio, &mut app.viewer);
         let (screenshot, session_out) = (start.screenshot.clone(), start.session_out.clone());
         Program { app, screenshot, session_out, frame: 0, idle: 0, ok: true, done: false }
     }

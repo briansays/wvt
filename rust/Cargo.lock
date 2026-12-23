@@ -3669,6 +3669,7 @@ dependencies = [
  "pollster",
  "rfd",
  "tempfile",
+ "wvt-audio",
  "wvt-common",
  "wvt-dsp",
  "wvt-io",

@@ -549,6 +549,93 @@ fn export_of_a_region() {
     assert!(e.open && e.full_band && e.time == [0.0, 0.1], "{:?}", e.time);
 }
 
+/// Without a sound card: the demodulator runs as fast as it can.
+#[test]
+fn audio() {
+    use wvt_audio::demod::{AudioMode, Deemphasis};
+    let mut b = Bench::new();
+    let until = |b: &mut Bench, what: &str, done: &dyn Fn(&App) -> bool| {
+        let start = Instant::now();
+        while !done(&b.app) {
+            let a = &b.app.audio;
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}: {:?} {:?} {}", a.playhead, a.stats, a.error);
+            b.frame(vec![]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    b.key(Key::D, Modifiers::COMMAND);
+    b.frame(vec![]);
+    assert!(b.app.audio.open && b.shows("Demodulator") && !b.app.viewer.demod.chan_on);
+    b.click("Play");
+    until(&mut b, "the end", &|a| a.audio.stats.as_ref().is_some_and(|s| s.finished));
+    b.frame(vec![]);
+    assert!(b.shows("End of range") && b.app.audio.playhead.is_some_and(|t| near(t, 0.2, 1e-9)));
+    // It used the channel of the viewer, and turned that on.
+    let chan = b.app.viewer.demod.chan;
+    assert!(b.app.viewer.demod.chan_on && chan.bw == 12.5e3 && b.app.audio.params.bw == 12.5e3);
+    let App { audio, viewer, .. } = &mut b.app;
+    audio.set_mode(AudioMode::Wfm, viewer);
+    assert_eq!((viewer.demod.chan.bw, audio.params.deemphasis), (200e3, Deemphasis::Us75));
+    b.click("Stop");
+    b.frame(vec![]);
+    assert!(!b.app.audio.running() && b.app.audio.playhead.is_none());
+
+    // Shift+click plays from there; the playhead can be dragged, also in a pause.
+    b.app.audio.looped = true;
+    b.click_with(b.at(SnapPlot::Pm, 0.25, 0.5), PointerButton::Primary, Modifiers::SHIFT);
+    assert!(b.app.audio.running());
+    b.app.audio.pause(true);
+    b.app.audio.seek(10_000);
+    until(&mut b, "a pause", &|a| a.audio.playhead == Some(0.01));
+    b.app.audio.open = false; // it can be over the plots
+    let view = b.app.viewer.time;
+    let (from, to) = (b.at(SnapPlot::Iq, 0.05, 0.5), b.at(SnapPlot::Iq, 0.8, 0.5));
+    b.drag(PointerButton::Primary, from, to);
+    until(&mut b, "the drag", &|a| a.audio.playhead.is_some_and(|t| near(t, 0.16, 0.001)));
+    assert_eq!(b.app.viewer.time, view, "the plot did not move");
+
+    // It has its own channel, with a line to drag.
+    b.app.audio.follow = false;
+    b.app.audio.open = true;
+    b.app.audio.params.offset = -200e3;
+    b.frame(vec![]);
+    let (from, to) = (b.at(SnapPlot::Spectrum, 0.3, 0.5), b.at(SnapPlot::Spectrum, 0.4, 0.5));
+    b.drag(PointerButton::Primary, from, to);
+    let got = b.app.audio.params.offset;
+    assert!(near(got, -100e3, 2e3) && b.app.viewer.demod.chan.offset == 0.0, "{got}");
+
+    // Another file or format stops it.
+    b.app.viewer.set_rate(100e3);
+    b.frame(vec![]);
+    b.frame(vec![]);
+    assert!(!b.app.audio.running() && b.shows("Audio stopped (source changed)"));
+
+    // The view goes on with the playhead.
+    b.app.viewer.set_view(0.0, 0.5);
+    let App { audio, viewer, .. } = &mut b.app;
+    audio.play(viewer, None);
+    audio.pause(true);
+    until(&mut b, "a pause", &|a| a.audio.stats.as_ref().is_some_and(|s| s.paused));
+    for (t, start) in [(0.45, 0.0), (0.6, 0.575)] {
+        b.app.audio.seek((t * 100e3) as i64);
+        until(&mut b, "the seek", &|a| a.audio.playhead.is_some_and(|p| near(p, t, 1e-6)));
+        let got = b.app.viewer.time;
+        assert!(near(got.min, start, 1e-6) && near(got.span(), 0.5, 1e-9), "{got:?}");
+    }
+    b.app.audio.stop("");
+
+    // The marked part as a WAV file.
+    b.app.viewer.time_markers = [1.5, 0.5];
+    b.app.audio.range = super::audio::Range::Markers;
+    b.app.audio.prefix = b.dir.path().join("clip").to_string_lossy().into_owned();
+    b.frame(vec![]);
+    assert!(b.shows("Time markers, 1 s"));
+    b.click("Save WAV");
+    until(&mut b, "the WAV file", &|a| a.audio.message.starts_with("Wrote clip_"));
+    let wav = std::fs::read(os::to_path(&b.app.audio.written.path)).unwrap();
+    assert!(wav.starts_with(b"RIFF") && wav.len().abs_diff(44 + 2 * 48000) < 200, "{}", wav.len());
+}
+
 /// A narrow window, and one with nothing to show.
 #[test]
 fn sizes() {

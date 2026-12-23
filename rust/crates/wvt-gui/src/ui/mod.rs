@@ -1,4 +1,5 @@
 //! The window of the file viewer.
+mod audio;
 mod export;
 mod fields;
 mod spectrum;
@@ -17,6 +18,8 @@ use crate::dialogs;
 use crate::plot::{em, text_width};
 use crate::points::interval;
 use crate::viewer::{series_at, Viewer};
+use audio::Audio;
+pub use audio::AudioStart;
 use export::Export;
 pub use fields::style;
 use fields::{combo, combo_form, elided_label, item, label, number, room, si_field, si_optional, toggle, weak, width};
@@ -54,6 +57,7 @@ pub struct App {
     save_session: windows::SaveSession,
     pub snapshots: Snapshots,
     pub export: Export,
+    pub audio: Audio,
     /// A menu of a plot changed the view.
     view_set: bool,
     fps: f32,
@@ -61,6 +65,7 @@ pub struct App {
 
 impl App {
     pub fn new(viewer: Viewer, dialogs: bool) -> App {
+        let audio = Audio::new(&viewer.defaults);
         let export = Export::new(&viewer.defaults);
         let snapshots = Snapshots::new(viewer.defaults.snapshot_folder.as_ref());
         App {
@@ -76,6 +81,7 @@ impl App {
             save_session: Default::default(),
             snapshots,
             export,
+            audio,
             view_set: false,
             fps: 0.0,
         }
@@ -84,6 +90,7 @@ impl App {
     /// One frame.
     pub fn ui(&mut self, ui: &mut Ui) {
         self.viewer.poll();
+        self.audio.poll(ui.ctx(), &mut self.viewer);
         self.snapshots.areas = Default::default();
         self.next_hover = Hover::default();
         let dt = ui.input(|i| i.unstable_dt).max(1e-4);
@@ -229,6 +236,15 @@ impl App {
                 v.show_all();
             }
         });
+        ui.menu_button("Tools", |ui| {
+            toggle(
+                ui,
+                &mut self.audio.open,
+                "Audio",
+                "Ctrl+D",
+                "Play a channel of the recording, or write it to a WAV file",
+            );
+        });
         ui.menu_button("Help", |ui| {
             if item(ui, true, "Keyboard and mouse", "", "") {
                 self.help_open = true;
@@ -237,13 +253,17 @@ impl App {
                 self.about_open = true;
             }
         });
-        if let Some(part) = self.export.progress() {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(part) = self.export.progress() {
                 let tip = "An export is running. Click to open the export window.";
                 let text = format!("Export {:.0}%", part * 100.0);
                 self.export.open |= ui.button(text).on_hover_text(tip).clicked();
-            });
-        }
+            }
+            if self.audio.running() {
+                let tip = "Audio is playing. Click to open the audio window.";
+                self.audio.open |= ui.button("Audio").on_hover_text(tip).clicked();
+            }
+        });
     }
 
     // --- the toolbar --------------------------------------------------------
@@ -597,6 +617,7 @@ impl App {
         let ctrl_q = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Q));
         self.quit |= ctrl_q;
         let ctrl_e = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E));
+        self.audio.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D));
         if ctrl_e && self.viewer.file.is_some() {
             self.export.toggle(&self.viewer);
         }

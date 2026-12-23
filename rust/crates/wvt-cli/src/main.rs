@@ -691,13 +691,15 @@ fn apply_profile<'a>(o: &mut Options, cfg: &'a Config) -> Option<&'a config::Sdr
     Some(p)
 }
 
-fn run_files_and_streams(cfg: &Config, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
-    // The audio channel: --chan, or the width of the mode at 0 Hz.
+/// The audio channel: --chan, or the width of the mode at 0 Hz.
+fn audio_params(o: &Options) -> AudioParams {
     let (offset, bw) = o.chan.unwrap_or((0.0, o.audio.mode.default_bw()));
-    let mut audio = AudioParams { offset, bw, ..o.audio };
-    if audio.mode == AudioMode::Wfm {
-        audio.deemphasis = Deemphasis::Us75;
-    }
+    let deemphasis = if o.audio.mode == AudioMode::Wfm { Deemphasis::Us75 } else { o.audio.deemphasis };
+    AudioParams { offset, bw, deemphasis, ..o.audio }
+}
+
+fn run_files_and_streams(cfg: &Config, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
+    let audio = audio_params(o);
     let have = |s: &BString| !s.is_empty();
     if have(&o.analyze_out) {
         let (Some(kind), Some(file)) = (o.analyze, file) else {
@@ -799,6 +801,7 @@ fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
             db_max: cfg.db_max,
             snapshot_folder: cfg.snapshot_folder.clone(),
             recording_folder: cfg.recording_folder.clone(),
+            audio_folder: cfg.audio_folder.clone(),
             blue: o.blue.layout(),
             band_ci16: o.extract_ci16,
         },
@@ -818,6 +821,11 @@ fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
         view: o.view,
         channel: o.chan,
         export: o.export_window,
+        audio: wvt_gui::AudioStart {
+            play: o.have_audio.then(|| audio_params(o)),
+            device: o.audio_device.to_string(),
+            volume_db: o.volume_db,
+        },
         screenshot: o.screenshot.clone(),
         session_out: o.session_out.clone(),
     };

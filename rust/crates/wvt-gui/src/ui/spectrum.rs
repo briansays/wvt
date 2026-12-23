@@ -54,6 +54,7 @@ impl App {
     fn on_freqs(&mut self, p: &mut Plot) {
         let v = &mut self.viewer;
         channel(p, v);
+        self.audio.channel(p, v);
         if v.show_freq_markers {
             for (f, name) in v.freq_markers.iter_mut().zip(["F1", "F2"]) {
                 p.drag_x(name, f, FREQ_MARKER, 1.0);
@@ -145,6 +146,10 @@ impl App {
                 }
             }
             self.export.region(p, &self.viewer);
+            self.audio.head(p, &self.viewer, false);
+            if let Some((_, t, _)) = p.clicked.filter(|c| c.2.shift) {
+                self.audio.play_from(t, &mut self.viewer);
+            }
             self.points(p, MeasPlot::Waterfall);
             if let Some((_, t)) = p.pointer {
                 self.next_hover.time = Some(t);

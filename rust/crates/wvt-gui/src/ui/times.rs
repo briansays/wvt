@@ -219,6 +219,10 @@ impl App {
                 }
             }
             self.export.shade(p, &self.viewer);
+            self.audio.head(p, &self.viewer, true);
+            if let Some((t, _, _)) = p.clicked.filter(|c| c.2.shift) {
+                self.audio.play_from(t, &mut self.viewer);
+            }
             self.points(p, which.meas());
             if let Some((t, _)) = p.pointer {
                 self.next_hover.time = Some(t);

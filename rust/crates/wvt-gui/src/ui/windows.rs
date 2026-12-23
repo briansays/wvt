@@ -230,7 +230,8 @@ impl App {
     pub(super) fn windows(&mut self, ctx: &Context) {
         self.snapshots.window(ctx, self.viewer.path(), self.dialogs);
         self.session_window(ctx);
-        self.export.window(ctx, &mut self.viewer, self.dialogs);
+        self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
+        self.audio.window(ctx, &mut self.viewer, self.dialogs);
         help(ctx, &mut self.help_open);
         self.about_window(ctx);
     }
@@ -343,12 +344,13 @@ const FILE_KEYS: [(&str, &str); 14] = [
     ("B", "Bookmark the view"),
     ("Esc", "Cancel a region selection"),
 ];
-const MOUSE: [(&str, &str); 9] = [
+const MOUSE: [(&str, &str); 10] = [
     ("Wheel", "Zoom the plot under the mouse (over an axis: that axis only)"),
     ("Drag", "Pan"),
     ("Right-drag", "Zoom to a box"),
     ("Double-click", "Fit the plot"),
     ("Ctrl+click", "Tune the channel (spectrum and waterfall)"),
+    ("Shift+click", "Play audio from there (waterfall and time plots)"),
     ("Alt+click", "Put a point marker there (as M)"),
     ("Right-click", "Waterfall: export menu. Time plot: its options."),
     ("Overview strip", "Click to jump, drag the box to move, drag its edges to resize"),
@@ -356,7 +358,7 @@ const MOUSE: [(&str, &str); 9] = [
 ];
 
 fn help(ctx: &Context, open: &mut bool) {
-    let everywhere = [("Ctrl+E", "Export region window"), ("Ctrl+Q", "Quit")];
+    let everywhere = [("Ctrl+E", "Export region window"), ("Ctrl+D", "Audio window"), ("Ctrl+Q", "Quit")];
     let text = [
         ("Ctrl+C / Ctrl+X", "Copy / cut the selected text to the system clipboard"),
         ("Ctrl+V", "Paste from the system clipboard"),

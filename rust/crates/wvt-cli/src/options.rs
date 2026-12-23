@@ -135,6 +135,10 @@ pub struct Options {
 
     pub audio: AudioParams,
     pub export_window: bool,
+    /// --audio was given.
+    pub have_audio: bool,
+    pub audio_device: BString,
+    pub volume_db: f64,
     pub audio_out: BString,
 }
 
@@ -207,6 +211,9 @@ impl Options {
             suppress: BString::default(),
             audio: AudioParams::default(),
             export_window: false,
+            have_audio: false,
+            audio_device: BString::default(),
+            volume_db: -6.0,
             audio_out: BString::default(),
         }
     }
@@ -743,6 +750,7 @@ pub fn table() -> Cli<Options> {
     c.add("--audio", "am|nfm|wfm|usb|lsb|cw", "open the audio window and play", |o, v| {
         let mode = AudioMode::ALL.into_iter().find(|m| v.eq_ignore_ascii_case(m.name().as_bytes()));
         o.audio.mode = mode.ok_or("--audio wants am, nfm, wfm, usb, lsb or cw")?;
+        o.have_audio = true;
         Ok(())
     });
     c.add(
@@ -752,12 +760,13 @@ pub fn table() -> Cli<Options> {
          or with --device the live stream until Ctrl+C / --record-duration",
         text(|o| &mut o.audio_out),
     );
-    c.add("--audio-device", "NAME", "sound output (default: system default)", flag(|_| ()));
+    c.add("--audio-device", "NAME", "sound output (default: system default)", text(|o| &mut o.audio_device));
     c.action("--list-audio-devices", "print sound output devices and exit", |o| {
         o.action = Some(Action::ListAudioDevices);
     });
-    c.add("--volume", "DB", "playback volume (default -6)", |_, v| {
-        parse_si(v).map(drop).ok_or_else(|| "bad --volume".into())
+    c.add("--volume", "DB", "playback volume (default -6)", |o, v| {
+        o.volume_db = parse_si(v).ok_or("bad --volume")?;
+        Ok(())
     });
     c.add("--squelch", "DBFS", "mute while the channel power is below this", |o, v| {
         o.audio.squelch_db = parse_si(v).ok_or("bad --squelch")?;

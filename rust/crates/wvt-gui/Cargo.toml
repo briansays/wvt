@@ -16,6 +16,7 @@ half = "2.7"
 png.workspace = true
 pollster = "1"
 rfd = "0.18"
+wvt-audio.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
 wvt-io.workspace = true

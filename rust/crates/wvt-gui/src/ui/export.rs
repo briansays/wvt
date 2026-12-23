@@ -245,7 +245,7 @@ impl Export {
     }
 
     // --- the window ---------------------------------------------------------
-    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, dialogs: bool) {
+    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, dialogs: bool, audio: bool) {
         self.new_file(v);
         self.poll(v);
         if self.busy() {
@@ -256,8 +256,8 @@ impl Export {
             return;
         }
         let mut open = true;
-        // As in the C++ window: on the right, under the toolbar.
-        let right = ctx.content_rect().right() - LINE * 31.0;
+        // On the right, beside the audio window.
+        let right = ctx.content_rect().right() - LINE * if audio { 62.0 } else { 31.0 };
         let window = Window::new("Export region").open(&mut open).collapsible(false).resizable(false);
         window.default_pos([right.max(0.0), LINE * 5.0]).default_width(LINE * 29.0).show(ctx, |ui| {
             ui.set_width(LINE * 29.0);
