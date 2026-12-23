@@ -6,12 +6,16 @@ use egui::{
     PopupCloseBehavior, Pos2, Response, RichText, Stroke, TextEdit, TextStyle, Ui,
 };
 use wvt_common::num::{fmt_si, parse_si};
+use wvt_io::container::{BlueLayout, FileContainer};
 
 use crate::plot::em;
 
 pub const WARN: Color32 = Color32::from_rgb(255, 204, 77);
 pub const ERROR: Color32 = Color32::from_rgb(255, 107, 92);
 pub const GOOD: Color32 = Color32::from_rgb(128, 230, 128);
+
+/// The height of a line in `style`, for what is placed before the fonts are there.
+pub const LINE: f32 = 15.0;
 
 pub fn style(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -26,6 +30,8 @@ pub fn style(ctx: &egui::Context) {
     let field = gray([0.16, 0.18, 0.20]);
     let border = Stroke::new(1.0, gray([0.40, 0.42, 0.46]));
     ctx.all_styles_mut(|s| {
+        // Windows and menus are there at once, also for a screenshot.
+        s.animation_time = 0.0;
         for font in s.text_styles.values_mut() {
             // Lines of 15 points in Roboto.
             *font = FontId::new(12.8, font.family.clone());
@@ -211,6 +217,40 @@ pub fn row<R>(ui: &mut Ui, name: &str, tip: &str, field: impl FnOnce(&mut Ui) ->
     let r = ui.horizontal(field).inner;
     ui.end_row();
     r
+}
+
+/// The rows for the type of an output file. `tips`: of SigMF and of raw.
+pub fn container_rows(ui: &mut Ui, name: &str, c: &mut FileContainer, blue: &mut BlueLayout, tips: [&str; 2]) {
+    const BLUE: &str = "BLUE (X-Midas, NeXtMidas, REDHAWK): one .tmp file, a 512-byte header with the rate,\n\
+                        format and start time, and keywords after the samples (RF_FREQ, source, gaps).\n\
+                        cu8 is written as ci8 (minus 128). No retunes or annotations.";
+    row(ui, name, "", |ui| {
+        let all = [(FileContainer::SigMf, tips[0]), (FileContainer::Blue, BLUE), (FileContainer::Raw, tips[1])];
+        for (value, tip) in all {
+            ui.radio_value(c, value, value.label()).on_hover_text(tip);
+        }
+    });
+    if *c != FileContainer::Blue {
+        return;
+    }
+    row(ui, "BLUE type", "", |ui| {
+        // The size of a frame stays while type 1000 is on.
+        let id = ui.make_persistent_id("frame");
+        let mut n = match *blue {
+            BlueLayout::Frames(n) => n,
+            BlueLayout::Stream => ui.data(|d| d.get_temp(id)).unwrap_or(1024),
+        };
+        let mut framed = *blue != BlueLayout::Stream;
+        ui.radio_value(&mut framed, false, "1000").on_hover_text("One stream of samples (what most tools expect)");
+        let tip = "The same samples in frames of a fixed size (subsize)";
+        ui.radio_value(&mut framed, true, "2000").on_hover_text(tip);
+        if framed {
+            number(ui, &mut n, 1..=BlueLayout::MAX_FRAME, 1.0);
+            ui.label("samples per frame");
+        }
+        ui.data_mut(|d| d.insert_temp(id, n));
+        *blue = if framed { BlueLayout::Frames(n) } else { BlueLayout::Stream };
+    });
 }
 
 /// "/a/b/...name.sigmf-data": shorter in the middle, a little more of the end.

@@ -134,6 +134,7 @@ pub struct Options {
     pub suppress: BString,
 
     pub audio: AudioParams,
+    pub export_window: bool,
     pub audio_out: BString,
 }
 
@@ -205,6 +206,7 @@ impl Options {
             extract_overwrite: false,
             suppress: BString::default(),
             audio: AudioParams::default(),
+            export_window: false,
             audio_out: BString::default(),
         }
     }
@@ -730,7 +732,12 @@ pub fn table() -> Cli<Options> {
          open the Suppression window (Ctrl+U) with these settings",
         text(|o| &mut o.suppress),
     );
-    c.add("--export-window", "", "open the export window (Ctrl+E): the --chan band, or the view", flag(|_| ()));
+    c.add(
+        "--export-window",
+        "",
+        "open the export window (Ctrl+E): the --chan band, or the view",
+        flag(|o| o.export_window = true),
+    );
 
     c.section("audio (the channel comes from --chan OFFSET:BW; without it: 0 Hz, the mode's width):");
     c.add("--audio", "am|nfm|wfm|usb|lsb|cw", "open the audio window and play", |o, v| {

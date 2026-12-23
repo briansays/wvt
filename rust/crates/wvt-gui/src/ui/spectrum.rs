@@ -5,7 +5,8 @@ use wvt_dsp::filter::WindowType;
 use wvt_io::marker::MeasPlot;
 use wvt_io::snapshot::SnapPlot;
 
-use super::fields::{choose, label, number, options, room, row, weak, width, WARN};
+use super::export::Fill;
+use super::fields::{choose, item, label, number, options, room, row, weak, width, WARN};
 use super::{App, HOVER, TIME_MARKER};
 use crate::axis::{Format, View};
 use crate::colormap;
@@ -94,7 +95,7 @@ impl App {
             format: Format::Plain,
             label: "dBFS",
         };
-        plot(ui, "spectrum", Options { size, inverted: false, legend: vec![] }, x, y, |p| {
+        plot(ui, "spectrum", Options { size, ..Default::default() }, x, y, |p| {
             if let Some(w) = &self.viewer.waterfall {
                 if self.viewer.show_peak {
                     p.line(&w.spec_f, &w.spec_peak, PEAK);
@@ -127,7 +128,8 @@ impl App {
             format: Format::Si { unit: "s", offset: 0.0 },
             label: "",
         };
-        plot(ui, "waterfall", Options { size, inverted: true, legend: vec![] }, x, y, |p| {
+        let locked = self.export.selecting;
+        plot(ui, "waterfall", Options { size, inverted: true, locked, ..Default::default() }, x, y, |p| {
             let v = &self.viewer;
             if let (Some(w), Some(image)) = (&v.waterfall, &v.image) {
                 if let Some((rect, uv)) = p.visible(View::new(w.f0, w.f1), View::new(w.t0, w.t1)) {
@@ -142,6 +144,7 @@ impl App {
                     p.tag_y(*t, TIME_MARKER, name);
                 }
             }
+            self.export.region(p, &self.viewer);
             self.points(p, MeasPlot::Waterfall);
             if let Some((_, t)) = p.pointer {
                 self.next_hover.time = Some(t);
@@ -149,9 +152,37 @@ impl App {
             if let Some(t) = self.hover.time {
                 p.hline(t, HOVER);
             }
+            self.export.select(p, &self.viewer);
+            if !locked {
+                egui::Popup::context_menu(&p.response).show(|ui| self.waterfall_menu(ui));
+            }
             self.snapshots.note_plot(SnapPlot::Waterfall, p, None);
         });
-        (self.viewer.freq, self.viewer.time) = (freq, time);
+        // The menu can show everything.
+        if !std::mem::take(&mut self.view_set) {
+            (self.viewer.freq, self.viewer.time) = (freq, time);
+        }
+    }
+
+    fn waterfall_menu(&mut self, ui: &mut Ui) {
+        let free = !self.export.busy();
+        if item(ui, free, "Select a region to export...", "", "Drag a box on the waterfall (Esc cancels)") {
+            self.export.selecting = true;
+        }
+        if item(ui, free, "Export this view...", "", "") {
+            self.export.fill(Fill::View, &self.viewer);
+        }
+        if item(ui, free && self.viewer.demod.chan_on, "Export the channel...", "", "") {
+            self.export.fill(Fill::Channel, &self.viewer);
+        }
+        ui.separator();
+        if item(ui, true, "Show everything", "A", "") {
+            self.viewer.show_all();
+            self.view_set = true;
+        }
+        if item(ui, self.viewer.points.any(), "Clear point markers", "Shift+M", "") {
+            self.viewer.points.clear();
+        }
     }
 }
 

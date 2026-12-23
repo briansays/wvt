@@ -39,9 +39,9 @@ port, until the last module is done.
 Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
-hardware come before phase 6. Of phase 5, the window, the viewer of recordings is done;
-the export of a region, the audio, the live window, the analysis, the generator and the
-suppression follow.
+hardware come before phase 6. Of phase 5, the window, the viewer of recordings and the export
+of a region are done; the audio, the live window, the analysis, the generator and the suppression
+follow.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -93,12 +93,11 @@ crates stay at the `rust-version` of `Cargo.toml`.
 
 | C++ | Rust | Ported from |
 |---|---|---|
-| `app/app`, `app/app_menu`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
+| `app/app`, `app/app_menu`, `app/app_export`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
 | ImPlot | `wvt_gui::plot`, `axis` | |
 | `app/platform_headless`, `app/sw_renderer` | `wvt_gui::offscreen` | |
 
-Not in the window yet, so there is no button for it: the live mode, the audio, the export of a
-region, the Analysis and the Suppression windows, and the generator. A session that wvt-rs
+Not in the window yet, so there is no button for it: the live mode, the audio, the Analysis and the Suppression windows, and the generator. A session that wvt-rs
 opens keeps the settings of the last two when it is saved.
 
 - `ui/tests.rs` moves a made-up mouse over the whole window and finds the controls by their
@@ -222,6 +221,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
   gives the same size on a Retina display and on another one. In C++ it is in pixels.
 - **`--headless --screenshot`** needs a graphics driver; on Linux, that of Mesa in software is
   enough. C++ has its own rasterizer. `--headless --session-out` needs none.
+- **While a region is selected** on the waterfall, the markers and the channel do not move; in C++
+  the drag also moves a line that is under it.
 - **The traces** always show the lowest and the highest value of each column of pixels.
 - **Zoom at the end of the file**: a drag past the end stops, and keeps the length of the view.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps

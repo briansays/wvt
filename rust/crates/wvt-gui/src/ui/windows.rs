@@ -207,7 +207,7 @@ impl Snapshots {
     }
 }
 
-fn wide_button(ui: &Ui, text: &'static str) -> Button<'static> {
+pub(super) fn wide_button(ui: &Ui, text: &'static str) -> Button<'static> {
     Button::new(text).min_size(egui::vec2(em(ui) * 6.0, 0.0))
 }
 
@@ -230,6 +230,7 @@ impl App {
     pub(super) fn windows(&mut self, ctx: &Context) {
         self.snapshots.window(ctx, self.viewer.path(), self.dialogs);
         self.session_window(ctx);
+        self.export.window(ctx, &mut self.viewer, self.dialogs);
         help(ctx, &mut self.help_open);
         self.about_window(ctx);
     }
@@ -326,7 +327,7 @@ fn avatar(ui: &Ui) -> Option<TextureHandle> {
     picture
 }
 
-const FILE_KEYS: [(&str, &str); 13] = [
+const FILE_KEYS: [(&str, &str); 14] = [
     ("Left / Right", "Pan 10%"),
     ("PgUp / PgDn", "Back / forward one view"),
     ("Home / End", "Jump to the start / end"),
@@ -340,6 +341,7 @@ const FILE_KEYS: [(&str, &str); 13] = [
     ("Shift+P", "Put a point marker on the strongest spectrum peak in view (again: the next peak)"),
     ("C", "Channel filter on / off"),
     ("B", "Bookmark the view"),
+    ("Esc", "Cancel a region selection"),
 ];
 const MOUSE: [(&str, &str); 9] = [
     ("Wheel", "Zoom the plot under the mouse (over an axis: that axis only)"),
@@ -348,13 +350,13 @@ const MOUSE: [(&str, &str); 9] = [
     ("Double-click", "Fit the plot"),
     ("Ctrl+click", "Tune the channel (spectrum and waterfall)"),
     ("Alt+click", "Put a point marker there (as M)"),
-    ("Right-click", "Time plot: its options"),
+    ("Right-click", "Waterfall: export menu. Time plot: its options."),
     ("Overview strip", "Click to jump, drag the box to move, drag its edges to resize"),
     ("Snapshot...", "Status bar: save the plots as PNG files"),
 ];
 
 fn help(ctx: &Context, open: &mut bool) {
-    let quit = [("Ctrl+Q", "Quit")];
+    let everywhere = [("Ctrl+E", "Export region window"), ("Ctrl+Q", "Quit")];
     let text = [
         ("Ctrl+C / Ctrl+X", "Copy / cut the selected text to the system clipboard"),
         ("Ctrl+V", "Paste from the system clipboard"),
@@ -374,7 +376,7 @@ fn help(ctx: &Context, open: &mut bool) {
             ui.add_space(6.0);
         };
         table(ui, "File", &FILE_KEYS);
-        table(ui, "Everywhere", &quit);
+        table(ui, "Everywhere", &everywhere);
         table(ui, "In a text field", &text);
         if cfg!(target_os = "macos") {
             ui.label(weak("Ctrl is the Command key here."));

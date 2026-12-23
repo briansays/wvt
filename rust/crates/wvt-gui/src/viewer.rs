@@ -14,6 +14,7 @@ use wvt_dsp::engine::{
 use wvt_dsp::filter::WindowType;
 use wvt_dsp::measure::peak_band;
 use wvt_dsp::worker::Worker;
+use wvt_io::container::BlueLayout;
 use wvt_io::format::{FormatParams, SampleFormat};
 use wvt_io::iq_file::IqFile;
 use wvt_io::meta::{guess_meta, SigmfAnnotation};
@@ -47,6 +48,9 @@ pub struct Defaults {
     pub db_max: Option<f64>,
     pub snapshot_folder: BString,
     pub recording_folder: BString,
+    /// Of an export.
+    pub blue: BlueLayout,
+    pub band_ci16: bool,
 }
 impl Default for Defaults {
     fn default() -> Self {
@@ -59,6 +63,8 @@ impl Default for Defaults {
             db_max: None,
             snapshot_folder: "~/wvt-recordings/".into(),
             recording_folder: "~/wvt-recordings/".into(),
+            blue: BlueLayout::default(),
+            band_ci16: false,
         }
     }
 }
@@ -146,7 +152,11 @@ pub struct Viewer {
     /// The segment as typed, in seconds; -1 = the start or the end of the file.
     pub segment: (f64, f64),
     /// The samples it selects.
-    seg: (i64, i64),
+    pub seg: (i64, i64),
+    /// Counts the files that were opened.
+    pub opened: u32,
+    /// The time of sample 0 (s since 1970), when the file says it.
+    pub file_start: Option<f64>,
     pub status: String,
     /// The file got shorter while open, and the status said so.
     trunc_warned: bool,
@@ -241,6 +251,8 @@ impl Viewer {
             samples: 0,
             segment: (-1.0, -1.0),
             seg: (0, 0),
+            opened: 0,
+            file_start: None,
             status: "No file loaded - type a path in the File box and press Enter (or run: wvt <file>)".into(),
             trunc_warned: false,
             time: View::new(0.0, 1.0),
@@ -300,6 +312,10 @@ impl Viewer {
         }
         let mean = known.iter().sum::<f32>() / known.len() as f32;
         format!("computing... {}%  ", ((100.0 * mean) as i32).min(99))
+    }
+
+    pub fn source(&self) -> Source {
+        Source { file: self.file.clone(), fp: self.fp, fs: self.fs, fc: self.fc }
     }
 
     // --- the file -----------------------------------------------------------
@@ -395,6 +411,8 @@ impl Viewer {
             fmt_si(file.size_bytes() as f64, "B", 4)
         );
         self.file = Some(file);
+        self.opened += 1;
+        self.file_start = Some(g.start_time).filter(|t| *t > 0.0);
         self.bookmarks.clear();
         self.bookmark = None;
         self.annotations = g.annotations;
@@ -596,12 +614,11 @@ impl Viewer {
     }
     /// Asks for what the view needs; a worker starts only when something changed.
     pub fn submit(&self) {
-        let Some(file) = &self.file else { return };
         let (s0, s1) = self.seg;
-        if self.samples <= 0 || s1 <= s0 {
+        if self.file.is_none() || self.samples <= 0 || s1 <= s0 {
             return;
         }
-        let src = Source { file: Some(file.clone()), fp: self.fp, fs: self.fs, fc: self.fc };
+        let src = self.source();
         let from = ((self.time.min * self.fs).floor() as i64).clamp(s0, s1 - 1);
         let to = ((self.time.max * self.fs).ceil() as i64).clamp(from + 1, s1);
         self.waterfall_worker.submit(&WaterfallReq {

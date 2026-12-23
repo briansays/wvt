@@ -207,7 +207,7 @@ impl App {
         let legend = if which == TimePlot::Iq { vec![("I", I), ("Q", Q)] } else { vec![] };
         let size = vec2(ui.available_width(), height);
         let mut menu_wanted = false;
-        plot(ui, "plot", Options { size, inverted: false, legend }, x, y, |p| {
+        plot(ui, "plot", Options { size, legend, ..Default::default() }, x, y, |p| {
             if let Some((_, d)) = &self.viewer.demodulated {
                 for (s, color) in which.traces(d) {
                     p.line(&s.t, &s.y, color);
@@ -218,6 +218,7 @@ impl App {
                     p.drag_x(name, t, TIME_MARKER, 1.0);
                 }
             }
+            self.export.shade(p, &self.viewer);
             self.points(p, which.meas());
             if let Some((t, _)) = p.pointer {
                 self.next_hover.time = Some(t);

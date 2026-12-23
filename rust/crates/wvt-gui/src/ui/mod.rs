@@ -1,4 +1,5 @@
 //! The window of the file viewer.
+mod export;
 mod fields;
 mod spectrum;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use crate::dialogs;
 use crate::plot::{em, text_width};
 use crate::points::interval;
 use crate::viewer::{series_at, Viewer};
+use export::Export;
 pub use fields::style;
 use fields::{combo, combo_form, elided_label, item, label, number, room, si_field, si_optional, toggle, weak, width};
 pub use windows::{rgb, Area, Snapshots};
@@ -51,11 +53,15 @@ pub struct App {
     about_open: bool,
     save_session: windows::SaveSession,
     pub snapshots: Snapshots,
+    pub export: Export,
+    /// A menu of a plot changed the view.
+    view_set: bool,
     fps: f32,
 }
 
 impl App {
     pub fn new(viewer: Viewer, dialogs: bool) -> App {
+        let export = Export::new(&viewer.defaults);
         let snapshots = Snapshots::new(viewer.defaults.snapshot_folder.as_ref());
         App {
             viewer,
@@ -69,6 +75,8 @@ impl App {
             about_open: false,
             save_session: Default::default(),
             snapshots,
+            export,
+            view_set: false,
             fps: 0.0,
         }
     }
@@ -168,6 +176,11 @@ impl App {
             if item(ui, true, "Open file...", "", tip) {
                 self.browse();
             }
+            let mut shown = self.export.open;
+            ui.add_enabled_ui(open, |ui| toggle(ui, &mut shown, "Export region...", "Ctrl+E", ""));
+            if shown != self.export.open {
+                self.export.toggle(&self.viewer);
+            }
             if item(ui, open, "Save plot snapshots...", "", "Save the plots as PNG files") {
                 self.snapshots.open = true;
             }
@@ -224,6 +237,13 @@ impl App {
                 self.about_open = true;
             }
         });
+        if let Some(part) = self.export.progress() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let tip = "An export is running. Click to open the export window.";
+                let text = format!("Export {:.0}%", part * 100.0);
+                self.export.open |= ui.button(text).on_hover_text(tip).clicked();
+            });
+        }
     }
 
     // --- the toolbar --------------------------------------------------------
@@ -525,8 +545,11 @@ impl App {
         let Hover { time, freq } = self.hover;
         let v = &mut self.viewer;
         let mut s = String::new();
+        if self.export.selecting {
+            s += "Drag a box on the waterfall to export it; Esc cancels   | ";
+        }
         if time.is_none() && freq.is_none() {
-            s = self.snapshots.message(now).unwrap_or(&v.status).to_string();
+            s += self.snapshots.message(now).unwrap_or(&v.status);
         }
         if let Some(t) = time {
             s += &format!("t={} (#{})  ", fmt_si(t, "s", 7), (t * v.fs).round() as i64);
@@ -573,6 +596,10 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let ctrl_q = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Q));
         self.quit |= ctrl_q;
+        let ctrl_e = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E));
+        if ctrl_e && self.viewer.file.is_some() {
+            self.export.toggle(&self.viewer);
+        }
         if ctx.egui_wants_keyboard_input() || ctx.input(|i| i.modifiers.command || i.modifiers.ctrl) {
             return;
         }

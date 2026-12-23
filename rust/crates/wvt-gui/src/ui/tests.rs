@@ -455,6 +455,100 @@ fn session() {
     assert_eq!((b.app.viewer.time, b.app.viewer.demod.chan_on), (View::new(0.0, 0.2), false));
 }
 
+/// A box on the waterfall with the crosshair, its handles, and the files that it gives.
+#[test]
+fn export_of_a_region() {
+    let mut b = Bench::new();
+    let view = (b.app.viewer.time, b.app.viewer.freq);
+    // A marker in the way does not move.
+    b.press(Key::T);
+    let markers = b.app.viewer.time_markers;
+    b.click_with(b.at(SnapPlot::Waterfall, 0.5, 0.5), PointerButton::Secondary, Modifiers::NONE);
+    b.click("Select a region to export...");
+    assert!(b.app.export.selecting);
+    b.frame(vec![]);
+    assert!(b.shows("Drag a box on the waterfall to export it"));
+    b.press(Key::Escape);
+    assert!(!b.app.export.selecting && !b.app.export.open);
+
+    b.click_with(b.at(SnapPlot::Waterfall, 0.5, 0.5), PointerButton::Secondary, Modifiers::NONE);
+    b.click("Select a region to export...");
+    let (p, q) = (b.at(SnapPlot::Waterfall, 0.55, 0.25), b.at(SnapPlot::Waterfall, 0.65, 0.75));
+    let want = (b.time_at(p), b.time_at(q), b.freq_at(p), b.freq_at(q));
+    b.drag(PointerButton::Primary, p, q);
+    let e = &b.app.export;
+    assert!(e.open && !e.selecting && !e.full_band);
+    let is = |e: &super::Export, t: [f64; 2], f: [f64; 2]| {
+        near(e.time[0], t[0], 1e-6)
+            && near(e.time[1], t[1], 1e-6)
+            && near(e.band[0], f[0], 1.0)
+            && near(e.band[1], f[1], 1.0)
+    };
+    assert!(is(e, [want.0, want.1], [want.2, want.3]), "{:?} {:?} {want:?}", e.time, e.band);
+    assert_eq!((b.app.viewer.time, b.app.viewer.freq, b.app.viewer.time_markers), (view.0, view.1, markers));
+    b.press(Key::T);
+
+    // An edge, then the whole box; the rest of the plot still pans.
+    let right = pos2(q.x, (p.y + q.y) / 2.0 + 30.0);
+    b.drag(PointerButton::Primary, right, right + vec2(20.0, 0.0));
+    let per = b.app.viewer.freq.span() / f64::from(b.inside(SnapPlot::Waterfall).width());
+    let high = want.3 + 20.0 * per;
+    assert!(is(&b.app.export, [want.0, want.1], [want.2, high]), "{:?}", b.app.export.band);
+    let center = pos2((p.x + q.x) / 2.0 + 10.0, (p.y + q.y) / 2.0);
+    b.drag(PointerButton::Primary, center, center - vec2(20.0, 0.0));
+    let e = &b.app.export;
+    assert!(is(e, [want.0, want.1], [want.2 - 20.0 * per, want.3]), "{:?} {want:?}", e.band);
+    assert_eq!(b.app.viewer.freq, view.1);
+
+    // What it writes is what the window said.
+    b.app.export.time = [0.05, 0.15];
+    b.app.export.band = [FC + TONE - 10e3, FC + TONE + 10e3];
+    b.frame(vec![]);
+    b.frame(vec![]);
+    assert!(b.shows("25 kS/s at 100.1 MHz, cf32"), "{:?}", b.texts);
+    let write = |b: &mut Bench, button: &str| {
+        b.click(button);
+        let start = Instant::now();
+        while b.app.export.busy() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            b.frame(vec![]);
+        }
+        b.app.export.message.clone().unwrap()
+    };
+    let (text, problem) = write(&mut b, "Export");
+    assert!(text.starts_with("Wrote tone_0.05s_100.1MHz_25kSps.sigmf-data") && !problem, "{text}");
+    let file = b.dir.path().join("tone_0.05s_100.1MHz_25kSps.sigmf-data");
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(bytes.len(), 2500 * 8);
+    assert_eq!(b.app.viewer.status, text);
+
+    // The same again asks first.
+    b.frame(vec![]);
+    b.frame(vec![]);
+    assert!(b.shows("This file exists"));
+    b.click("Export");
+    b.frame(vec![]);
+    assert!(b.shows("Replace it?") && !b.app.export.busy());
+    // The one of the question, not the one of the window.
+    b.click("Cancel");
+    b.frame(vec![]);
+    assert!(!b.shows("Replace it?"));
+    b.click("Export");
+    b.frame(vec![]);
+    let (text, _) = write(&mut b, "Replace");
+    assert!(text.starts_with("Wrote ") && std::fs::read(&file).unwrap() == bytes, "{text}");
+
+    // A new file: the region starts again.
+    b.key(Key::E, Modifiers::COMMAND);
+    assert!(!b.app.export.open);
+    assert!(b.app.viewer.open(&os::from_path(&file), &Overrides::default()));
+    b.settle();
+    b.key(Key::E, Modifiers::COMMAND);
+    b.frame(vec![]);
+    let e = &b.app.export;
+    assert!(e.open && e.full_band && e.time == [0.0, 0.1], "{:?}", e.time);
+}
+
 /// A narrow window, and one with nothing to show.
 #[test]
 fn sizes() {

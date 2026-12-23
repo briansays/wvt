@@ -20,10 +20,13 @@ pub struct Axis<'a> {
     pub label: &'a str,
 }
 
+#[derive(Default)]
 pub struct Options {
     pub size: Vec2,
     /// The y axis has its small values at the top.
     pub inverted: bool,
+    /// The mouse does something else: it moves neither the axes nor what is on the plot.
+    pub locked: bool,
     /// The names and colors of the traces, over the plot.
     pub legend: Vec<(&'static str, Color32)>,
 }
@@ -65,6 +68,8 @@ pub struct Plot<'a> {
     pub clicked: Option<(f64, f64, Modifiers)>,
     /// A right click that was no drag.
     pub menu: bool,
+    pub response: egui::Response,
+    locked: bool,
 }
 
 /// The height of a line of text: the unit of the layout, as in the C++ window.
@@ -111,10 +116,11 @@ pub fn plot(ui: &mut Ui, name: &str, o: Options, x: Axis, y: Axis, draw: impl Fn
         false => Map { view: v, from: rect.bottom(), to: rect.top() },
     };
     let (mut vx, mut vy) = (*x.view, *y.view);
+    let moving = [(&area, true, true), (&on_x, true, false), (&on_y, false, true)];
 
     // Before the drawing, so that the plot is never a frame behind the pointer.
     let (scroll, pinch, pointer) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta(), i.pointer.latest_pos()));
-    for (r, does_x, does_y) in [(&area, true, true), (&on_x, true, false), (&on_y, false, true)] {
+    for (r, does_x, does_y) in moving.into_iter().filter(|_| !o.locked) {
         if r.dragged_by(PointerButton::Primary) {
             let d = r.drag_delta();
             if does_x {
@@ -150,7 +156,7 @@ pub fn plot(ui: &mut Ui, name: &str, o: Options, x: Axis, y: Axis, draw: impl Fn
     // The box
     let mut zoom_box = None;
     let start = id.with("box");
-    if area.drag_started_by(PointerButton::Secondary) {
+    if area.drag_started_by(PointerButton::Secondary) && !o.locked {
         if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(pointer) {
             ui.data_mut(|d| d.insert_temp(start, p));
         }
@@ -229,6 +235,8 @@ pub fn plot(ui: &mut Ui, name: &str, o: Options, x: Axis, y: Axis, draw: impl Fn
         pointer: over.map(data),
         clicked,
         menu: area.secondary_clicked(),
+        response: area,
+        locked: o.locked,
     };
     draw(&mut p);
     // Over the pictures and under the pointer; ImPlot has the grid under the traces, where a
@@ -258,6 +266,10 @@ impl Plot<'_> {
     }
     pub fn at(&self, x: f64, y: f64) -> Pos2 {
         pos2(self.x.screen(x), self.y.screen(y))
+    }
+    /// What is at a place on the screen, also beside the plot.
+    pub fn data(&self, p: Pos2) -> (f64, f64) {
+        (self.x.data(p.x), self.y.data(p.y))
     }
     pub fn area(&self, x: View, y: View) -> Rect {
         Rect::from_two_pos(self.at(x.min, y.min), self.at(x.max, y.max))
@@ -361,7 +373,7 @@ impl Plot<'_> {
         let grab = grab.intersect(self.rect);
         let id = self.id.with(name);
         // A line that was dragged out of the plot stays with the pointer.
-        if (shown && grab.is_positive()) || self.ui.ctx().is_being_dragged(id) {
+        if !self.locked && ((shown && grab.is_positive()) || self.ui.ctx().is_being_dragged(id)) {
             let r = self.ui.interact(grab, id, Sense::drag());
             if r.hovered() || r.dragged() {
                 let icon = if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
@@ -389,6 +401,67 @@ impl Plot<'_> {
     pub fn drag_y(&mut self, name: &str, y: &mut f64, color: Color32, width: f32) -> bool {
         self.drag_line(name, y, color, width, false)
     }
+    /// A box to move by its edges, its corners and its center. The ends can change places.
+    pub fn drag_box(&mut self, name: &str, x: &mut [f64; 2], y: &mut [f64; 2], color: Color32) {
+        const GRAB: f32 = 4.0;
+        let id = self.id.with(name);
+        // Which end of x and of y a handle moves; both for the center.
+        #[derive(Clone, Copy)]
+        struct Handle {
+            x: [bool; 2],
+            y: [bool; 2],
+            icon: CursorIcon,
+        }
+        let (none, first, last, both) = ([false; 2], [true, false], [false, true], [true; 2]);
+        let handle = |x, y, icon| Handle { x, y, icon };
+        let (wide, tall) = (CursorIcon::ResizeHorizontal, CursorIcon::ResizeVertical);
+        let diagonal = |down: bool| if down { CursorIcon::ResizeNwSe } else { CursorIcon::ResizeNeSw };
+        let falls = (self.at(x[1], 0.0).x > self.at(x[0], 0.0).x) == (self.at(0.0, y[1]).y > self.at(0.0, y[0]).y);
+        // The later ones are over the earlier ones.
+        let handles = [
+            handle(none, first, tall),
+            handle(none, last, tall),
+            handle(first, none, wide),
+            handle(last, none, wide),
+            handle(both, both, CursorIcon::Move),
+            handle(first, first, diagonal(falls)),
+            handle(last, last, diagonal(falls)),
+            handle(first, last, diagonal(!falls)),
+            handle(last, first, diagonal(!falls)),
+        ];
+        for (k, h) in handles.into_iter().enumerate() {
+            let all = Rect::from_two_pos(self.at(x[0], y[0]), self.at(x[1], y[1]));
+            let along = |ends: [bool; 2], a: f32, b: f32| match ends {
+                [true, false] => a..=a,
+                [false, true] => b..=b,
+                [true, true] => (a + b) / 2.0..=(a + b) / 2.0,
+                [false, false] => a.min(b)..=a.max(b),
+            };
+            let (p, q) = (self.at(x[0], y[0]), self.at(x[1], y[1]));
+            let place = Rect::from_x_y_ranges(along(h.x, p.x, q.x), along(h.y, p.y, q.y)).expand(GRAB);
+            let place = place.intersect(self.rect);
+            let id = id.with(k);
+            if self.locked || !(place.is_positive() || self.ui.ctx().is_being_dragged(id)) {
+                continue;
+            }
+            let r = self.ui.interact(place, id, Sense::drag());
+            if r.hovered() || r.dragged() {
+                self.ui.set_cursor_icon(h.icon);
+                self.painter.rect_filled(all, 0.0, color.gamma_multiply(0.1));
+            }
+            if r.dragged_by(PointerButton::Primary) {
+                let d = r.drag_delta();
+                let (dx, dy) = (f64::from(d.x) * self.x.per_point(), f64::from(d.y) * self.y.per_point());
+                for end in 0..2 {
+                    x[end] += if h.x[end] { dx } else { 0.0 };
+                    y[end] += if h.y[end] { dy } else { 0.0 };
+                }
+            }
+        }
+        let all = Rect::from_two_pos(self.at(x[0], y[0]), self.at(x[1], y[1]));
+        self.painter.rect_stroke(all, 0.0, Stroke::new(1.5, color), egui::StrokeKind::Middle);
+        self.painter.circle_filled(all.center(), 3.0, color);
+    }
     /// A point to move. True when it moved.
     pub fn drag_point(&mut self, name: &str, at: &mut (f64, f64), color: Color32) -> bool {
         if !(self.x.view.contains(at.0) && self.y.view.contains(at.1)) {
@@ -396,7 +469,8 @@ impl Plot<'_> {
         }
         let p = self.at(at.0, at.1);
         let id = self.id.with(name);
-        let r = self.ui.interact(Rect::from_center_size(p, Vec2::splat(14.0)), id, Sense::drag());
+        let sense = if self.locked { Sense::hover() } else { Sense::drag() };
+        let r = self.ui.interact(Rect::from_center_size(p, Vec2::splat(14.0)), id, sense);
         if r.hovered() || r.dragged() {
             self.ui.set_cursor_icon(CursorIcon::Move);
         }

@@ -799,6 +799,8 @@ fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
             db_max: cfg.db_max,
             snapshot_folder: cfg.snapshot_folder.clone(),
             recording_folder: cfg.recording_folder.clone(),
+            blue: o.blue.layout(),
+            band_ci16: o.extract_ci16,
         },
         build: env!("WVT_BUILD").into(),
         scale: o.scale.clamp(0.5, 4.0),
@@ -815,6 +817,7 @@ fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
         segment: (o.segment != (-1.0, -1.0)).then_some(o.segment),
         view: o.view,
         channel: o.chan,
+        export: o.export_window,
         screenshot: o.screenshot.clone(),
         session_out: o.session_out.clone(),
     };

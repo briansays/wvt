@@ -42,6 +42,8 @@ pub struct Start {
     pub view: Option<(f64, f64)>,
     /// Offset and bandwidth (Hz).
     pub channel: Option<(f64, f64)>,
+    /// Open the export window, for the channel or the view.
+    pub export: bool,
 
     /// Write one of these when the plots are complete, and end. Empty = not.
     pub screenshot: BString,
@@ -95,6 +97,9 @@ impl Program {
             }
             if let Some((offset, bw)) = start.channel {
                 v.set_channel(offset, bw);
+            }
+            if start.export {
+                app.export.open_for(&app.viewer);
             }
         }
         let (screenshot, session_out) = (start.screenshot.clone(), start.session_out.clone());
