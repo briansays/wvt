@@ -219,8 +219,8 @@ pub fn enumerate(only: Option<&str>) -> Vec<DeviceInfo> {
     for driver in drivers().iter().filter(|d| want(d)) {
         let Some(name) = radio_name(driver) else { continue };
         let found = attached(driver);
-        let none =
-            DeviceInfo { driver: driver.to_string(), label: format!("{name} (none detected)"), ..Default::default() };
+        let why = if found.is_empty() { why_none(driver) } else { "" };
+        let none = DeviceInfo { driver: driver.to_string(), label: format!("{name} ({why})"), ..Default::default() };
         all.extend(if found.is_empty() { vec![none] } else { found });
     }
     let others = [
@@ -230,6 +230,13 @@ pub fn enumerate(only: Option<&str>) -> Vec<DeviceInfo> {
     ];
     all.extend(others.into_iter().filter(|d| want(&d.driver)));
     all
+}
+fn why_none(_driver: &str) -> &'static str {
+    #[cfg(all(windows, feature = "rtlsdr"))]
+    if _driver == "rtlsdr" && crate::usb_driver::stick_lacks_driver() {
+        return "connected, but it has no WinUSB driver";
+    }
+    "none detected"
 }
 fn radio_name(driver: &str) -> Option<&'static str> {
     match driver {

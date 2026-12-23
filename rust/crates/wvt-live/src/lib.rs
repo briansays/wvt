@@ -16,5 +16,7 @@ pub mod transmit;
 pub mod tx_engine;
 #[cfg(feature = "uhd")]
 mod uhd;
+#[cfg(feature = "rtlsdr")]
+mod usb_driver;
 #[cfg(feature = "zmq")]
 pub mod zmq;

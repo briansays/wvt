@@ -279,6 +279,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **A transmit gain that the device refuses**: the slider goes back to the gain that it has.
 - **The live waterfall** loads only its new rows to the graphics driver.
 - **Zoom at the end of the file**: a drag past the end stops, and keeps the length of the view.
+- **An RTL-SDR without a driver on Windows** is "connected, but it has no WinUSB driver" in the list of
+  devices, and to open it tells how to install one. The C++ program says "none detected".
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
   the C++ backend.
 - **A Sidekiq that receives while the transmitter opens**: on an AD9361 card the timestamps of

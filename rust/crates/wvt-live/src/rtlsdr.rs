@@ -84,6 +84,12 @@ fn index_by_serial(serial: &[u8]) -> Option<u32> {
 fn resolve_index(args: &str) -> Result<u32, String> {
     let count = device_count();
     if count == 0 {
+        #[cfg(windows)]
+        if crate::usb_driver::stick_lacks_driver() {
+            return Err("the RTL-SDR is plugged in, but Windows has no WinUSB driver for it: install that one time \
+                        with Zadig (zadig.akeo.ie), then scan again"
+                .into());
+        }
         return Err("no RTL-SDR found (is it plugged in? on Linux, is dvb_usb_rtl28xxu blacklisted?)".into());
     }
     if args.is_empty() {
