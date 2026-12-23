@@ -1,6 +1,7 @@
-//! wvt-rs: the functions of wvt that need no window. It takes the options of wvt and gives
-//! the same files, texts and exit codes. The window and the GPU are not here
-//! yet: the options for them are read, and an error says so when a run needs them.
+//! wvt-rs: the functions of wvt that need no window, and with the feature `window` the viewer of
+//! recordings. It takes the options of wvt and gives the same files, texts and exit codes. The
+//! other windows and the GPU are not here yet: the options for them are read, and an error says
+//! so when a run needs them.
 mod cli;
 mod config;
 mod file_runs;
@@ -171,8 +172,9 @@ fn run(all: Vec<OsString>) -> Run {
             print(table.help(
                 "usage: wvt-rs [options] [file]\n\n\
                  The functions of wvt that need no window: --analyze-out, --extract-out, --audio-out, --gen-out,\n\
-                 --no-gui with --record or --publish, and the lists. The options are those of wvt; the ones for\n\
-                 the window, the GPU and most radios have no function in wvt-rs yet.\n",
+                 --no-gui with --record or --publish, and the lists; and the viewer of recordings, if wvt-rs is\n\
+                 built with it. The options are those of wvt; the ones for the live window, the generator, the\n\
+                 Analysis window and the GPU have no function in wvt-rs yet.\n",
             ));
             return Ok(());
         }
@@ -208,7 +210,7 @@ fn run(all: Vec<OsString>) -> Run {
         return generate_or_transmit(&o, cfg, &limits);
     }
     let publish = prepare_device(&mut o, &setup)?;
-    run_files_and_streams(&o, files.last().map(|f| f.as_ref()), publish)
+    run_files_and_streams(cfg, &o, files.last().map(|f| f.as_ref()), publish)
 }
 
 // ---- the lists and the configuration --------------------------------------------------
@@ -689,7 +691,7 @@ fn apply_profile<'a>(o: &mut Options, cfg: &'a Config) -> Option<&'a config::Sdr
     Some(p)
 }
 
-fn run_files_and_streams(o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
+fn run_files_and_streams(cfg: &Config, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     // The audio channel: --chan, or the width of the mode at 0 Hz.
     let (offset, bw) = o.chan.unwrap_or((0.0, o.audio.mode.default_bw()));
     let mut audio = AudioParams { offset, bw, ..o.audio };
@@ -761,8 +763,64 @@ fn run_files_and_streams(o: &Options, file: Option<&BStr>, publish: Option<Publi
     if o.headless && !have(&o.screenshot) && !have(&o.session_out) {
         return Err(usage("--headless needs --screenshot or --session-out"));
     }
+    window(cfg, o, file)
+}
+
+#[cfg(not(feature = "window"))]
+fn window(_: &Config, _: &Options, _: Option<&BStr>) -> Run {
     Err(usage(
-        "wvt-rs has no window yet: use wvt, or a function without a window (--analyze-out, --extract-out, --audio-out, \
-         --gen-out, --no-gui; see --help)",
+        "this wvt-rs is built without its window: use a function without one (--analyze-out, --extract-out, \
+         --audio-out, --gen-out, --no-gui; see --help), or build it with --features window",
     ))
+}
+/// The window of the program: the viewer of recordings.
+#[cfg(feature = "window")]
+fn window(cfg: &Config, o: &Options, file: Option<&BStr>) -> Run {
+    let missing = [
+        (o.have_device, "--device"),
+        (o.have_gen, "the signal generator"),
+        (o.analyze.is_some(), "--analyze without --analyze-out"),
+        (!o.suppress.is_empty(), "--suppress without --extract-out"),
+    ];
+    if let Some((_, what)) = missing.into_iter().find(|m| m.0) {
+        return Err(usage(format!("the window of wvt-rs shows only recordings yet: use wvt for {what}")));
+    }
+    if o.gpu == GpuMode::On {
+        return Err(Exit::error(1, "gpu", "wvt-rs does not use the GPU yet: drop --gpu on (and WVT_GPU, gpu)"));
+    }
+    let pixels = |v: i64| u32::try_from(v).unwrap_or(0);
+    let start = wvt_gui::Start {
+        defaults: wvt_gui::Defaults {
+            fft_size: usize::try_from(cfg.fft_size).unwrap_or(1024),
+            window: cfg.fft_window,
+            overlap_pct: cfg.fft_overlap_pct,
+            colormap: cfg.colormap.clone(),
+            db_min: cfg.db_min,
+            db_max: cfg.db_max,
+            snapshot_folder: cfg.snapshot_folder.clone(),
+            recording_folder: cfg.recording_folder.clone(),
+        },
+        build: env!("WVT_BUILD").into(),
+        scale: o.scale.clamp(0.5, 4.0),
+        size: (pixels(o.size.0), pixels(o.size.1)),
+        headless: o.headless,
+        file: file.map(BStr::to_owned).unwrap_or_default(),
+        overrides: wvt_gui::Overrides {
+            format: o.file.fmt,
+            rate: o.file.rate,
+            fc: o.file.fc,
+            header: o.file.header,
+            swap_iq: o.file.swap_iq,
+        },
+        segment: (o.segment != (-1.0, -1.0)).then_some(o.segment),
+        view: o.view,
+        channel: o.chan,
+        screenshot: o.screenshot.clone(),
+        session_out: o.session_out.clone(),
+    };
+    if wvt_gui::run(start) {
+        Ok(())
+    } else {
+        Err(Exit(1))
+    }
 }

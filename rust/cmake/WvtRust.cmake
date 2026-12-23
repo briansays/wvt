@@ -108,6 +108,7 @@ function(wvt_rust_library name)
             --manifest-path "${_rust_dir}/Cargo.toml"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_rust_out}/${_rust_lib}" "${_lib}"
     BYPRODUCTS "${_lib}"
+    WORKING_DIRECTORY "${_rust_dir}"  # its rust-toolchain.toml
     COMMENT "Building the Rust modules (${name})" USES_TERMINAL VERBATIM)
   add_library(${name} STATIC IMPORTED GLOBAL)
   set_target_properties(${name} PROPERTIES IMPORTED_LOCATION "${_lib}")
@@ -362,10 +363,11 @@ if(WVT_SKIQ_SIM AND WVT_SKIQ_OK)
   list(APPEND _cli_features --features skiq-sim)
 endif()
 set(_cli_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${_rust_target_dir}" "WVT=$<TARGET_FILE:wvt>" "${CARGO_EXECUTABLE}")
-set(_cli_args --release --locked --package wvt-cli ${_cli_features} --manifest-path "${_rust_dir}/Cargo.toml")
+set(_cli_args --release --locked --package wvt-cli --features window ${_cli_features} --manifest-path "${_rust_dir}/Cargo.toml")
 add_custom_target(wvt_rs ALL
   COMMAND ${_cli_cargo} build ${_cli_args}
   COMMAND ${_cli_cargo} test ${_cli_args} --test against_cpp --no-run
+  WORKING_DIRECTORY "${_rust_dir}"
   COMMENT "Building wvt-rs" USES_TERMINAL VERBATIM)
 add_dependencies(wvt_rs wvt_rust_build)
 set(_wvt_rs "${_rust_target_dir}/release/wvt-rs${CMAKE_EXECUTABLE_SUFFIX}")
@@ -377,6 +379,7 @@ foreach(_c "blue_cli|blue_cli" "suppress_cli|suppress_cli" "live_run|live_run" "
     "-DDIR=${CMAKE_BINARY_DIR}/wvt_rs_${_name}" -P ${CMAKE_SOURCE_DIR}/tools/${_script}.cmake)
 endforeach()
 if(WVT_ZMQ_OK)
-  add_test(NAME wvt_rs_against_cpp COMMAND ${_cli_cargo} test ${_cli_args} --test against_cpp)
+  add_test(NAME wvt_rs_against_cpp COMMAND ${_cli_cargo} test ${_cli_args} --test against_cpp
+    WORKING_DIRECTORY "${_rust_dir}")
   set_tests_properties(wvt_rs_against_cpp PROPERTIES TIMEOUT 600)
 endif()

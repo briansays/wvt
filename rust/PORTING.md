@@ -15,7 +15,8 @@ port, until the last module is done.
 | `crates/wvt-audio` | `src/audio`: demodulation to audio, the sound card, playback of files and live streams, export to WAV |
 | `crates/wvt-net` | `src/net` (without the ZMQ sockets): the message of the stream, TCP, format files, Protobuf |
 | `crates/wvt-live` | `src/device` and `net/zmq_pub`: devices, the radios (RTL-SDR and BB60 so far), the simulator, ZMQ, publisher and receiver, the live engine, recording on a signal |
-| `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window |
+| `crates/wvt-gui` | `src/app/app*`: the window, so far the viewer of recordings |
+| `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window, and the start of the window |
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
 | `cpp/` | the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
 | `sim/` | simulated radio libraries, for tests without hardware (those of the BB60 and the Sidekiq are in `tools/`) |
@@ -38,7 +39,9 @@ port, until the last module is done.
 Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
-hardware come before phase 6. Phase 5, the window, has started with a trial.
+hardware come before phase 6. Of phase 5, the window, the viewer of recordings is done;
+the export of a region, the audio, the live window, the analysis, the generator and the
+suppression follow.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -82,30 +85,34 @@ A change to one of these C++ files after the commit in the table must be made in
 progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net`, `parity_radio` or the tests of `wvt-cli` cover the module, but the C++ program
 still runs its own.
 
-## The trial of the window
+## The window
 
-`trial-ui/` is a throwaway: the live spectrum and waterfall with egui 0.38 and wgpu 30, in a
-workspace of its own, not in `check.sh` or on GitHub. Measured on an Apple M5 with the simulator,
-a window of 1600x950 points on a Retina display, against the C++ window:
+`wvt-gui` draws with egui on wgpu (Metal, Vulkan, Direct3D 12 or OpenGL). `wvt-rs` has it with the
+feature `window`. It needs Rust 1.95: `rust-toolchain.toml` sets that for this folder. The other
+crates stay at the `rust-version` of `Cargo.toml`.
 
-| | C++ | egui |
+| C++ | Rust | Ported from |
 |---|---|---|
-| 8192 columns, 4096 rows, 100 rows/s: main thread, of one core | 47 % at 100 fps | 12 % at 60 fps |
-| the same per frame | 4.7 ms | 2.0 ms |
-| 2048 columns, 600 rows, 30 rows/s: main thread, of one core | 6 % | 6 % |
-| memory at the large size | 689 MB | 887 MB |
+| `app/app`, `app/app_menu`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
+| ImPlot | `wvt_gui::plot`, `axis` | |
+| `app/platform_headless`, `app/sw_renderer` | `wvt_gui::offscreen` | |
 
-The C++ window also draws the menus, the settings and the color bar; the frame rate of C++ is from
-its status bar in one screenshot. The trial sends only new rows to the GPU; C++ sends the whole image.
+Not in the window yet, so there is no button for it: the live mode, the audio, the export of a
+region, the Analysis and the Suppression windows, and the generator. A session that wvt-rs
+opens keeps the settings of the last two when it is saved.
 
-- New colors for all rows (a change of the dB range) stop the picture for 30 to 40 ms at 8192 x 4096.
-  In the port, the texture holds the levels and the shader makes the colors.
-- `trial-ui/src/plot.rs` has pan, wheel, box and axis zoom, double click, limits, linked axes, the
-  crosshair, draggable lines and Ctrl+click, tested with made-up events. Not tried: the keys, the
-  menus, boxes with handles, notes, the logarithmic axis, the density image.
-- Off-screen pictures work on Linux with no GPU and no display, with Mesa (Vulkan or OpenGL):
-  about 15 ms a frame. C++ `--headless` needs no driver at all.
-- egui 0.38 needs Rust 1.95. The other crates stay at 1.85.
+- `ui/tests.rs` moves a made-up mouse over the whole window and finds the controls by their
+  texts. It needs no graphics driver.
+- `lib.rs` tests the pictures: the colors of the waterfall, and the snapshots. On Linux, Mesa is
+  enough. Without a driver these tests pass and say so, or fail with `WVT_NEED_GPU=1`.
+- `tests/against_cpp.rs` of `wvt-cli` compares the sessions that both programs write with
+  `--headless --session-out`: the same view, levels, channel and markers.
+- To compare the look: `--headless --screenshot F` with the same `--geometry` for both.
+
+A trial before the port, with the live waterfall of the simulator on an Apple M5, had these times
+(8192 columns, 4096 rows, 100 rows/s; the code is in commit a48ab43): 2.0 ms of the main thread
+per frame, against 4.7 ms in C++, and 887 MB of memory against 689 MB. New colors for all
+rows took 30 to 40 ms; now the texture holds levels and the shader makes the colors.
 
 ## Commands
 
@@ -116,8 +123,10 @@ rust/check.sh
 
 # In rust/
 cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features wvt-cli/window -- -D warnings
 cargo fmt --all --check
+
+cargo run --release -p wvt-cli --features window -- FILE    # the window
 
 cargo test -p wvt-audio -- --ignored        # a second of muted audio on the sound card
 
@@ -147,7 +156,7 @@ build-rust/parity_radio --seconds 10 --seed 7 rtlsdr uhd bb skiq
 cmake -S . -B build-sim -DWVT_WITH_RUST=ON -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON   # wvt with a simulated RTL-SDR
 
 # wvt-rs against the C++ program: texts, files, and a stream in both directions
-WVT=../build-rust/wvt cargo test --release -p wvt-cli                    # in rust/
+WVT=../build-rust/wvt cargo test --release -p wvt-cli --features window                    # in rust/
 
 # Fuzzing, in rust/: copy the seeds first, because cargo-fuzz adds files to the corpus
 mkdir -p fuzz/corpus/json && cp ../tools/fuzz/corpus/json/* fuzz/corpus/json/
@@ -207,10 +216,14 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Binary numbers in a format file** (`match.type = u8 @ 4 == 0b1`) are an error on every
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
-- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the
-  window and `--gpu on`. `--help` has no
-  part about the mouse and the keys. Without a window, it does not know the scale of the display:
-  the default of `ui.scale` is 1, also on a Retina display.
+- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the live and the
+  other windows, and `--gpu on`. `--help` has no part about the mouse and the keys.
+- **The size of the window** is in points of the display when `ui.scale` is 1, so `--geometry`
+  gives the same size on a Retina display and on another one. In C++ it is in pixels.
+- **`--headless --screenshot`** needs a graphics driver; on Linux, that of Mesa in software is
+  enough. C++ has its own rasterizer. `--headless --session-out` needs none.
+- **The traces** always show the lowest and the highest value of each column of pixels.
+- **Zoom at the end of the file**: a drag past the end stops, and keeps the length of the view.
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
   the C++ backend.
 - **A Sidekiq that receives while the transmitter opens**: on an AD9361 card the timestamps of

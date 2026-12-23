@@ -856,3 +856,63 @@ fn usrp() {
         assert_eq!((r.status.code(), &c.stdout), (Some(code), &r.stdout), "{args:?}");
     }
 }
+
+/// The viewer, drawn in memory: a session says all that it shows.
+#[cfg(feature = "window")]
+#[test]
+fn viewer_sessions() {
+    let Some(cpp) = cpp() else { return };
+    let p = Pair::new(cpp);
+    let mut r = Random(5);
+    let noise: Vec<u8> = (0..400_000).map(|_| r.below(256) as u8).collect();
+    p.write("noise.cs8", noise);
+    // The other windows are not in wvt-rs yet: their settings are not in its sessions.
+    let viewer = |text: &str| {
+        let own = |l: &&str| !l.starts_with("  \"analysis\"") && !l.starts_with("  \"suppress\"");
+        text.lines().filter(own).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join("\n")
+    };
+    let read = |k: usize, name: &str| {
+        let dir = p.dirs[k].path().file_name().unwrap().to_str().unwrap();
+        fs::read_to_string(p.dirs[k].path().join(name)).unwrap().replace(dir, "DIR")
+    };
+    let same_view = |name: &str| assert_eq!(viewer(&read(0, name)), viewer(&read(1, name)), "{name}");
+    let file = ["-f", "ci8", "-r", "1M", "-c", "433.92M", "noise.cs8"];
+    let cases: [&[&str]; 5] = [
+        &[],
+        &["--view", "0.01:0.02", "--chan", "100k:50k"],
+        &["--segment", "0.05:-1"],
+        &["--segment", "0.05:0.1", "--view", "0:0.06"],
+        &["--view", "0.5:0.6", "--chan", "-1M:20M"],
+    ];
+    for (k, more) in cases.into_iter().enumerate() {
+        let name = format!("s{k}.json");
+        let mut args = vec!["--headless", "--session-out", &name];
+        args.extend(file.iter().chain(more));
+        assert_eq!(p.same(&args), 0);
+        same_view(&name);
+    }
+
+    // Each program opens the session of the other, with all its settings changed.
+    let mut s = read(0, "s1.json");
+    for (from, to) in [
+        ("\"nfft\": 1024", "\"nfft\": 256"),
+        ("\"overlap_pct\": 50", "\"overlap_pct\": 75"),
+        ("\"colormap\": \"Viridis\"", "\"colormap\": \"Plasma\""),
+        ("\"relative_freq\": false", "\"relative_freq\": true"),
+        ("\"pm_mode\": 1", "\"pm_mode\": 2"),
+        ("\"squelch\": false", "\"squelch\": true"),
+        ("\"time\": false", "\"time\": true"),
+        ("\"auto_db\": true", "\"auto_db\": false"),
+        ("\"bookmarks\": []", "\"bookmarks\": [{\"name\": \"here\", \"t0_s\": 0.01, \"t1_s\": 0.02}]"),
+    ] {
+        assert!(s.contains(from), "no {from} in {s}");
+        s = s.replacen(from, to, 1);
+    }
+    p.write("changed.json", s);
+    assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 0);
+    // Also the settings of the windows that wvt-rs does not have.
+    assert_eq!(read(0, "again.json"), read(1, "again.json"));
+
+    assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 1, "it is not replaced");
+    assert_eq!(p.same(&["--headless", "--session-out", "none.json", "missing.cs8"]), 1);
+}

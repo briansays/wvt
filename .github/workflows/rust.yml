@@ -5,9 +5,9 @@ name: rust
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: rustup toolchain install # that of rust-toolchain.toml
       - &alsa
         name: Install the headers of the sound card library
         if: runner.os == 'Linux'
@@ -39,12 +39,12 @@ jobs:
           sudo apt-get $APT_OPTS update
           sudo apt-get $APT_OPTS install -y --no-install-recommends libasound2-dev pkg-config
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --features wvt-cli/window -- -D warnings
       - name: The rust-version of Cargo.toml still builds
         run: |
           v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$v" --profile minimal
-          cargo "+$v" check --workspace --all-targets --locked
+          cargo "+$v" check --workspace --exclude wvt-gui --all-targets --locked
 
   test:
     name: Tests (${{ matrix.os }})
@@ -58,8 +58,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install # that of rust-toolchain.toml
       - *alsa
+      - name: A graphics driver in software, for the pictures of the window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get $APT_OPTS install -y --no-install-recommends mesa-vulkan-drivers
+          echo WVT_NEED_GPU=1 >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked --no-fail-fast
       - name: The radios, with simulated libraries
         run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim --locked --test rtlsdr --test bb60 --test uhd
@@ -73,7 +78,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install # that of rust-toolchain.toml
       - name: Install packages
         timeout-minutes: 20
         run: |

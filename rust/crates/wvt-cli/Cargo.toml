@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [features]
 default = ["sound"]
+# The window. It needs a newer Rust than the rest (see wvt-gui).
+window = ["dep:wvt-gui"]
 # The list of sound outputs (on Linux it needs the ALSA headers).
 sound = ["wvt-audio/output"]
 # RTL-SDR receivers (librtlsdr), and for tests the same with a simulated library.
@@ -33,6 +35,7 @@ bstr.workspace = true
 wvt-audio.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
+wvt-gui = { workspace = true, optional = true }
 wvt-io.workspace = true
 wvt-live = { workspace = true, features = ["zmq"] }
 wvt-net.workspace = true

@@ -12,6 +12,8 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD OUT=$PWD/build-check JOBS=${JOBS:-6}
+# Of the window, whose crates need more than the rest.
+RUST_DEV=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust/rust-toolchain.toml)
 RUST_MIN=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' rust/Cargo.toml)
 
 LIST="rust     format, clippy (also for Windows), the oldest Rust version, cargo test
@@ -25,10 +27,10 @@ fuzz     in Docker: the C++ parsers, FUZZ seconds each (default 60)"
 
 # A command in the image; build folders and downloads stay in the volume wvt-check.
 in_docker() {
-    docker build -q -t wvt-check --build-arg "RUST_MIN=$RUST_MIN" rust/docker > /dev/null || return 1
+    docker build -q -t wvt-check --build-arg "RUST_MIN=$RUST_MIN" --build-arg "RUST_DEV=$RUST_DEV" rust/docker > /dev/null || return 1
     # The sanitizers need memory at fixed places: setarch -R, which seccomp refuses.
     docker run --rm --init --security-opt seccomp=unconfined -v "$ROOT:/src:ro" -v wvt-check:/build \
-        -e "JOBS=$JOBS" -e "RUST_MIN=$RUST_MIN" -e "FUZZ=${FUZZ:-60}" -e CARGO_HOME=/build/cargo \
+        -e "JOBS=$JOBS" -e "RUST_MIN=$RUST_MIN" -e "FUZZ=${FUZZ:-60}" -e WVT_NEED_GPU=1 -e CARGO_HOME=/build/cargo \
         -e CARGO_TARGET_DIR=/build/target -w /src/rust wvt-check bash -euxc "$1"
 }
 NO_RADIO="-DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_CUDA=OFF"
@@ -43,13 +45,13 @@ check_rust() (
     cd rust
     export CARGO_TARGET_DIR=$OUT/target
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked --features wvt-cli/window -- -D warnings
     cargo clippy $RADIO,skiq-sim -- -D warnings
     rustup target add x86_64-pc-windows-msvc
-    WVT_ZMQ_NO_BUILD=1 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+    WVT_ZMQ_NO_BUILD=1 cargo clippy --workspace --all-targets --locked --features wvt-cli/window --target x86_64-pc-windows-msvc -- -D warnings
     rustup toolchain install "$RUST_MIN" --profile minimal
-    cargo "+$RUST_MIN" check --workspace --all-targets --locked
-    cargo test --workspace --locked
+    cargo "+$RUST_MIN" check --workspace --exclude wvt-gui --all-targets --locked
+    WVT_NEED_GPU=1 cargo test --workspace --locked
     cargo test $RADIO_TESTS
 )
 check_mac() (
@@ -60,8 +62,8 @@ check_mac() (
     ctest --test-dir "$OUT/mac" --output-on-failure
 )
 check_linux() {
-    in_docker "cargo clippy --workspace --all-targets --locked -- -D warnings
-        cargo \"+\$RUST_MIN\" check --workspace --all-targets --locked
+    in_docker "cargo clippy --workspace --all-targets --locked --features wvt-cli/window -- -D warnings
+        cargo \"+\$RUST_MIN\" check --workspace --exclude wvt-gui --all-targets --locked
         cargo test --workspace --locked
         cargo test $RADIO_TESTS
         cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM -DWVT_RTLSDR_SIM=ON -DWVT_UHD_SIM=ON

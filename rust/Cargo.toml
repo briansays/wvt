@@ -23,6 +23,7 @@ tempfile = "3"
 wvt-audio = { path = "crates/wvt-audio", default-features = false }
 wvt-common = { path = "crates/wvt-common" }
 wvt-dsp = { path = "crates/wvt-dsp" }
+wvt-gui = { path = "crates/wvt-gui" }
 wvt-io = { path = "crates/wvt-io" }
 wvt-live = { path = "crates/wvt-live", default-features = false }
 wvt-net = { path = "crates/wvt-net" }
