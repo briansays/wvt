@@ -3,6 +3,8 @@
 mod axis;
 mod colormap;
 mod dialogs;
+#[cfg(target_os = "macos")]
+mod finder;
 mod history;
 mod level_image;
 mod offscreen;
@@ -273,6 +275,17 @@ struct Desktop {
     areas: Option<Vec<Option<ui::Area>>>,
     ok: Arc<Mutex<bool>>,
 }
+#[cfg(target_os = "macos")]
+impl Desktop {
+    /// From Finder and the Dock.
+    fn requests(&mut self) {
+        for path in finder::take_files() {
+            log_info!("main", "opening {path} (from Finder)");
+            self.p.app.open(&path);
+        }
+        self.p.app.quit |= finder::take_quit();
+    }
+}
 impl eframe::App for Desktop {
     fn raw_input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
         self.p.filter(&mut input.events);
@@ -284,6 +297,8 @@ impl eframe::App for Desktop {
             let now = ctx.input(|i| i.time);
             self.p.picture(Ok(ui::rgb(&picture)), &areas, ctx.pixels_per_point(), now);
         }
+        #[cfg(target_os = "macos")]
+        self.requests();
         self.p.app.ui(ui);
         // One picture at a time: the frame count waits for it.
         if self.areas.is_none() && self.p.after_frame() == Next::Picture {
@@ -313,6 +328,19 @@ impl eframe::App for Desktop {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+use eframe::run_native as run_window;
+/// `run_native`, with the requests of Finder and the Dock.
+#[cfg(target_os = "macos")]
+fn run_window(title: &str, options: eframe::NativeOptions, create: eframe::AppCreator<'_>) -> eframe::Result {
+    let events = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    if !finder::install() {
+        log_error!("main", "no files from Finder: this version of winit is not known");
+    }
+    let mut app = eframe::create_native(title, options, create, &events);
+    Ok(events.run_app(&mut app)?)
+}
+
 fn window(start: Start) -> Result<bool, String> {
     let ok = Arc::new(Mutex::new(true));
     let result = ok.clone();
@@ -326,6 +354,8 @@ fn window(start: Start) -> Result<bool, String> {
         let gpu = cc.wgpu_render_state.as_ref().ok_or("no graphics driver")?;
         level_image::install(&mut gpu.renderer.write(), &gpu.device, gpu.target_format);
         let ctx = &cc.egui_ctx;
+        #[cfg(target_os = "macos")]
+        finder::wake(ctx);
         if start.scale != 1.0 {
             ctx.set_zoom_factor(start.scale / ctx.native_pixels_per_point().unwrap_or(1.0));
         }
@@ -342,7 +372,7 @@ fn window(start: Start) -> Result<bool, String> {
         let p = Program::new(&start, ctx, format!("{:?}", info.backend));
         Ok(Box::new(Desktop { p, title: title.into(), picture: Arc::default(), areas: None, ok: result }))
     };
-    eframe::run_native(title, options, Box::new(create)).map_err(|e| format!("no window: {e}"))?;
+    run_window(title, options, Box::new(create)).map_err(|e| format!("no window: {e}"))?;
     let ok = ok.lock().map_or(true, |ok| *ok);
     Ok(ok)
 }

@@ -150,14 +150,16 @@ impl App {
         }
         self.hover = Hover::default();
     }
+    /// A recording or a session in place of what is shown.
+    pub fn open(&mut self, path: &[u8]) {
+        self.set_live(false);
+        self.viewer.open(path, &Default::default());
+    }
     /// What the generator window asked for.
     fn grant(&mut self) {
         match self.siggen.wish.take() {
             None => {}
-            Some(Wish::Open(path)) => {
-                self.set_live(false);
-                self.viewer.open(&path, &Default::default());
-            }
+            Some(Wish::Open(path)) => self.open(&path),
             Some(Wish::Loopback) => {
                 let p = &self.siggen.params;
                 let (driver, args) = ("siggen".into(), String::new());
@@ -477,8 +479,7 @@ impl App {
             let recording = ui.horizontal_wrapped(bar).inner;
             ui.add_space(3.0);
             if let Some(path) = recording {
-                self.set_live(false);
-                self.viewer.open(&path, &Default::default());
+                self.open(&path);
             }
             return;
         }

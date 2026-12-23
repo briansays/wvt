@@ -1,0 +1,22 @@
+# The Rust wvt with the Compose file of docker/, from the root of the repository:
+#
+#   docker compose -f docker/compose.yaml -f rust/package/compose.yaml run --rm wvt --device sim -r 1M
+#
+# The services, the variables and the folders are those of docker/README.md. The service "test"
+# stays that of the C++ code.
+x-build: &build
+  dockerfile: rust/package/Dockerfile
+
+services:
+  wvt:
+    image: ${WVT_IMAGE:-wvt:rust}
+    build: *build
+  wvt-web:
+    image: wvt:rust-web
+    build: *build
+  wvt-sdr:
+    image: ${WVT_IMAGE:-wvt:rust}
+    build: *build
+  wvt-cuda:
+    image: ${WVT_IMAGE:-wvt:rust-cuda}
+    build: *build

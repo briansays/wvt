@@ -1,4 +1,5 @@
-//! The git commit and the version tag for the log file, as cmake/build_info.cmake finds them.
+//! The git commit and the version tag for the log file, as cmake/build_info.cmake finds them;
+//! and for Windows, the manifest and the version of the programs.
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
@@ -6,7 +7,24 @@ fn git(args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// src/app/wvt.rc: UTF-8 for the C libraries, long paths, no scaled bitmaps.
+fn windows_resources() {
+    let rc = "../../../src/app/wvt.rc";
+    println!("cargo::rerun-if-changed={rc}");
+    println!("cargo::rerun-if-changed=../../../src/app/wvt.manifest");
+    println!("cargo::rerun-if-env-changed=WVT_ZMQ_NO_BUILD");
+    // Not for lints of another target (see wvt-live), which may have no resource compiler.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var_os("WVT_ZMQ_NO_BUILD").is_none()
+    {
+        if let Err(e) = embed_resource::compile(rc, embed_resource::NONE).manifest_required() {
+            panic!("{e}");
+        }
+    }
+}
+
 fn main() {
+    windows_resources();
     println!("cargo::rerun-if-changed=src");
     for name in ["HEAD", "logs/HEAD"] {
         if let Some(path) = git(&["rev-parse", "--git-path", name]) {

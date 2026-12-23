@@ -954,3 +954,52 @@ fn viewer_sessions() {
     assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 1, "it is not replaced");
     assert_eq!(p.same(&["--headless", "--session-out", "none.json", "missing.cs8"]), 1);
 }
+
+/// The same recordings, up to the rounding of the last digit. The random numbers are those of
+/// libc++: with the library of GCC, the C++ iqgen makes others.
+#[test]
+fn iqgen() {
+    let Some(cpp) = cpp().map(|p| p.with_file_name("iqgen")).filter(|p| p.exists()) else {
+        return eprintln!("skipped: no C++ iqgen next to WVT");
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let rust = Path::new(env!("CARGO_BIN_EXE_iqgen"));
+    let more = ["--rate", "1.9e6", "--dur", "1.3", "--fc", "433.92e6"];
+    for (name, args) in [
+        ("a.sigmf-data", &["--fmt", "ci16"][..]),
+        ("b.sigmf-data", &[]),
+        ("c.cs8", &[]),
+        ("d.cu8", &[]),
+        ("e.sigmf-data", &["--fmt", "ci8"]),
+    ] {
+        let [a, b] = [&cpp, rust].map(|program| {
+            let out = Command::new(program).current_dir(dir.path()).arg(name).args(args).args(more).output().unwrap();
+            assert!(out.status.success());
+            let meta = fs::read_to_string(dir.path().join(name.replace("-data", "-meta"))).unwrap_or_default();
+            (
+                out.stdout,
+                if name.contains("sigmf") { meta } else { String::new() },
+                fs::read(dir.path().join(name)).unwrap(),
+            )
+        });
+        assert_eq!((&a.0, &a.1, a.2.len()), (&b.0, &b.1, b.2.len()), "{name}");
+        if cfg!(target_os = "macos") {
+            let word = |v: &[u8]| -> f64 {
+                match *v {
+                    [x] if name.ends_with("cu8") => f64::from(x),
+                    [x] => f64::from(x as i8),
+                    [x, y] => f64::from(i16::from_le_bytes([x, y])),
+                    [x, y, z, w] => f64::from(f32::from_le_bytes([x, y, z, w])),
+                    _ => unreachable!(),
+                }
+            };
+            let (size, most) = match (name, args) {
+                ("a.sigmf-data", _) => (2, 1.0),
+                ("b.sigmf-data", _) => (4, 1e-6),
+                _ => (1, 1.0),
+            };
+            let far = a.2.chunks(size).zip(b.2.chunks(size)).position(|(x, y)| (word(x) - word(y)).abs() > most);
+            assert_eq!(far, None, "{name}");
+        }
+    }
+}

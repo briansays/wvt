@@ -2,7 +2,7 @@
 
 wvt moves from C++ to Rust one module at a time, on the branch `rust-port`.
 The C++ code in `src/` stays the program that ships, and the reference for the
-port, until the last module is done.
+port, until the cutover. `BUILDING.md` tells how to build and package the Rust program.
 
 ## Layout
 
@@ -21,6 +21,7 @@ port, until the last module is done.
 | `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
 | `cpp/` | `gpu_shim.cpp`, the C functions around the GPU kernels; and the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
 | `sim/` | simulated radio libraries, for tests without hardware (those of the BB60 and the Sidekiq are in `tools/`) |
+| `package/` | the packages of `wvt-rs`, with the name `wvt`: the macOS app, a Linux folder, an offline build, the Docker image; and the licenses of the crates |
 | `cmake/WvtRust.cmake` | what `-DWVT_WITH_RUST=ON` does |
 | `fuzz/` | cargo-fuzz targets (nightly Rust) |
 
@@ -43,6 +44,19 @@ are done. Phase 4, the radios, is done with simulated libraries: the tests with 
 hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
 region, the audio, the live window and the generator are done (streams and transmissions with
 simulated devices), the analysis, the suppression and the GPU.
+
+Of phase 6, the cutover, these are done, next to those of C++, which still make the releases:
+`iqgen`, the macOS app with its `.dmg` (also files from Finder, and an orderly Quit), the Linux
+folder, the build without network, the Docker image, the resources of the Windows program, and the
+text for the manual (`BUILDING.md`). Before the C++ code goes:
+
+- the tests with the real radios, #172, and a run on an NVIDIA GPU;
+- the ZIP for Windows, which needs the Windows runner of GitHub;
+- `release.yml` and `build.yml` for the Rust packages; the manual; `THIRD_PARTY_NOTICES.md`
+  without the libraries that only C++ uses;
+- a place outside `src/`, `tools/`, `cmake/` and `third_party/` for what Rust uses there: the GPU
+  kernels, `wvt.rc`, the simulated SDKs, the macOS scripts, the font.
+
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -83,6 +97,7 @@ A change to one of these C++ files after the commit in the table must be made in
 | `device/sdr_uhd` | `wvt_live::uhd` | 958bab2 | yes, with UHD or `WVT_UHD_SIM`; not tested with a real USRP yet |
 | `siggen/siggen_out`: `TxEngine` | `wvt_live::tx_engine` | 958bab2 | no |
 | `app/cli`, `app/config`, `app/main` (without the window) | `wvt_cli` | ea96b97 | no |
+| `tools/iqgen` | `iqgen` of `wvt-cli` | ea96b97 | no |
 
 "No" means that `cargo test` and (except for the log, the paths, the ring, the
 progress, the snapshots, and `audio_out` and `audio_engine`) `parity_check`, `parity_dsp`, `parity_siggen`, `parity_net`, `parity_radio` or the tests of `wvt-cli` cover the module, but the C++ program
@@ -113,6 +128,10 @@ crates stay at the `rust-version` of `Cargo.toml`.
 - `tests/against_cpp.rs` of `wvt-cli` compares the sessions that both programs write with
   `--headless --session-out`: the same view, levels, channel and markers.
 - To compare the look: `--headless --screenshot F` with the same `--geometry` for both.
+
+- On macOS, `finder.rs` takes files from Finder and the Dock, and closes the window for a Quit, so
+  that a recording is complete. It adds two methods to the application delegate of winit 0.30,
+  because winit accepts no other delegate.
 
 A trial before the port, with the live waterfall of the simulator on an Apple M5, had these times
 (8192 columns, 4096 rows, 100 rows/s; the code is in commit a48ab43): 2.0 ms of the main thread
@@ -273,6 +292,13 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 `wvt-rs` copies this from C++, where it looks like a mistake: `--device siggen --gen ...
 --no-gui --record` records the default waveform, not the one of the options, because only
 the window hands the waveform to the device.
+
+`iqgen` refuses a number, an option or a format that it does not know; the C++ one takes 0,
+ignores the option, or writes `cu8`. Its samples are those of the C++ one on macOS (the random
+numbers of libc++), except for the last digit.
+
+The Docker image without a target is the one without the web page. In `docker/Dockerfile` the web
+page is the last stage, so the service `wvt` also gets it, and does not use the X server of the host.
 
 ## Not ported yet
 

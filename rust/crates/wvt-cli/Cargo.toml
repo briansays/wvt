@@ -6,10 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "wvt-rs"
 
 [[bin]]
 name = "wvt-rs"
 path = "src/main.rs"
+
+[[bin]]
+name = "iqgen"
+path = "src/bin/iqgen.rs"
 
 [features]
 default = ["sound"]
@@ -34,6 +39,7 @@ skiq-sim = ["skiq", "wvt-live/skiq-sim"]
 
 [dependencies]
 bstr.workspace = true
+num-complex.workspace = true
 wvt-audio.workspace = true
 wvt-common.workspace = true
 wvt-dsp.workspace = true
@@ -49,6 +55,9 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[build-dependencies]
+embed-resource = "3"
 
 [dev-dependencies]
 tempfile.workspace = true

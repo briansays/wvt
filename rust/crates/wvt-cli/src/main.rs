@@ -58,7 +58,25 @@ fn env(name: &str) -> Option<BString> {
     std::env::var_os(name).map(|v| bytes(&v)).filter(|v| !v.is_empty())
 }
 
+/// wvt.app has its own copy of UHD, which does not look for the FPGA images in the folder of
+/// Homebrew; and a program that Finder starts has no variables of the shell. Without
+/// UHD_IMAGES_DIR, the first usual folder that exists (issue #135).
+#[cfg(all(target_os = "macos", feature = "uhd"))]
+fn default_uhd_images() {
+    if env("UHD_IMAGES_DIR").is_some() {
+        return;
+    }
+    let own = os::home_dir().map(|h| os::join(h, "Library/Application Support/wvt/uhd_images"));
+    let usual = ["/opt/homebrew/share/uhd/images", "/usr/local/share/uhd/images"].map(BString::from);
+    if let Some(dir) = own.into_iter().chain(usual).find(|d| os::to_path(d).is_dir()) {
+        std::env::set_var("UHD_IMAGES_DIR", os::to_path(&dir).as_os_str());
+    }
+}
+
 fn main() -> ExitCode {
+    // Before the first thread, because it changes the environment.
+    #[cfg(all(target_os = "macos", feature = "uhd"))]
+    default_uhd_images();
     let run = run(std::env::args_os().collect());
     log::shutdown();
     match run {
@@ -117,7 +135,11 @@ fn run(all: Vec<OsString>) -> Run {
     let mut lc = log::Config {
         command_line: bstr::join(" ", &words).into(),
         build: env!("WVT_BUILD").into(),
-        features: log::Features { rtlsdr: cfg!(feature = "rtlsdr"), uhd: false, audio: wvt_audio::output::BUILT },
+        features: log::Features {
+            rtlsdr: cfg!(feature = "rtlsdr"),
+            uhd: cfg!(feature = "uhd"),
+            audio: wvt_audio::output::BUILT,
+        },
         ..Default::default()
     };
     log::parse_args(&mut args, &mut lc).map_err(usage)?;

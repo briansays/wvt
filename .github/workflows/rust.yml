@@ -5,9 +5,9 @@ name: rust
 on:
   push:
     branches: [main, rust-port]
-    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "src/app/wvt.*", "cmake/**", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "assets/github-avatar.png", "third_party/imgui/misc/fonts/**", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "src/app/wvt.*", "cmake/**", "config/**", "tools/*.cmake", "tools/*_sim/**", "tools/fuzz/corpus/**", "CMakeLists.txt", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:

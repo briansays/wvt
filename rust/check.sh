@@ -24,6 +24,8 @@ tidy     in Docker: clang-tidy of the C++ code
 asan     in Docker: the C++ self-tests with the address sanitizer
 tsan     in Docker: the C++ self-tests with the thread sanitizer
 cuda     in Docker: compiles and links wvt-rs with CUDA (the image is a download of 3 GB); no GPU is used
+package  wvt.app and its .dmg: the signature, and a start without the libraries of Homebrew
+image    in Docker: the image of the Rust program, a recording and a picture
 fuzz     in Docker: the C++ parsers, FUZZ seconds each (default 60)"
 
 # A command in the image; build folders and downloads stay in the volume wvt-check.
@@ -116,6 +118,35 @@ check_cuda() {
         cargo build --release -p wvt-cli --features gpu --locked
         /build/target-cuda/release/wvt-rs --list-devices"
 }
+check_package() (
+    set -ex
+    [ "$(uname)" = Darwin ]
+    dir=$(mktemp -d)
+    trap 'hdiutil detach "$dir/dmg" 2> /dev/null; rm -rf "$dir"' EXIT
+    CARGO_TARGET_DIR=$OUT/target-package rust/package/macos.sh "$OUT/package"
+    hdiutil attach -nobrowse -readonly -mountpoint "$dir/dmg" "$OUT"/package/wvt-*-macos-*.dmg
+    test -L "$dir/dmg/Applications"
+    cp -R "$dir/dmg/wvt.app" "$dir/"
+    codesign --verify --deep --strict "$dir/wvt.app"
+    # A library that is not in the app makes the start fail.
+    away='(version 1) (allow default) (deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local/lib") (subpath "/usr/local/Cellar"))'
+    cd "$dir"
+    sandbox-exec -p "$away" wvt.app/Contents/MacOS/iqgen a.sigmf-data --fmt ci16
+    sandbox-exec -p "$away" wvt.app/Contents/MacOS/wvt --no-log-file --no-config a.sigmf-meta --headless --screenshot a.ppm
+    test -s a.ppm
+)
+check_image() (
+    set -ex
+    docker build -f rust/package/Dockerfile -t wvt:rust .
+    docker compose -f docker/compose.yaml -f rust/package/compose.yaml --profile sdr --profile cuda config -q
+    docker run --rm --entrypoint sh wvt:rust -exc "
+        wvt --device sim -c 100M -r 1M --no-gui --record /data/rec --record-duration 1
+        test \$(stat -c %s /data/rec_*.sigmf-data) = 4000000
+        iqgen /data/a.sigmf-data --fmt ci16
+        wvt /data/a.sigmf-meta --headless --screenshot /data/a.ppm
+        test -s /data/a.ppm"
+    test "$(docker inspect wvt:rust --format '{{.Config.Entrypoint}}')" = '[wvt]'
+)
 sanitize() {
     in_docker "cmake -G Ninja -S /src -B /build/$1 -DWVT_SANITIZE=$1 -DCMAKE_BUILD_TYPE=RelWithDebInfo $NO_RADIO $SIM \
             -DWVT_WITH_ZMQ=ON
