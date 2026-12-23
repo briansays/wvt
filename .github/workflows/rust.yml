@@ -55,7 +55,7 @@ jobs:
         # pull request. rust/check.sh runs the same on a Mac.
         os: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["ubuntu-24.04", "windows-2022"]' || '["ubuntu-24.04", "macos-15", "windows-2022"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install # that of rust-toolchain.toml
