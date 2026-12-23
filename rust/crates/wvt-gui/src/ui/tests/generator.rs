@@ -3,7 +3,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use wvt_siggen::params::{EdgeShape, GenMode, IntraMod, PriPattern, SweepShape};
 
-use super::super::siggen::Output;
 use super::*;
 
 /// One at a time: the program has one bus.
@@ -35,12 +34,6 @@ fn lab() -> Lab {
     Lab { b, _one }
 }
 impl Bench {
-    /// The texts of the window, for a test that fails.
-    fn told(&self) -> Vec<&str> {
-        let all: Vec<_> = self.texts.iter().map(|t| t.0.as_str()).collect();
-        let from = all.iter().position(|t| t.starts_with("Signal Generator")).unwrap_or(0);
-        all[from..].to_vec()
-    }
     fn previewed(&mut self) {
         self.wait("a preview", |b| {
             let g = &b.app.siggen;
@@ -256,6 +249,7 @@ fn loopback() {
 /// With the simulated USRP.
 #[cfg(feature = "uhd-sim")]
 mod transmitter {
+    use super::super::super::siggen::Output;
     use super::*;
 
     /// `uhd_sim_tx_state_t`
@@ -292,6 +286,12 @@ mod transmitter {
         b
     }
     impl Bench {
+        /// The texts of the window, for a test that fails.
+        fn told(&self) -> Vec<&str> {
+            let all: Vec<_> = self.texts.iter().map(|t| t.0.as_str()).collect();
+            let from = all.iter().position(|t| t.starts_with("Signal Generator")).unwrap_or(0);
+            all[from..].to_vec()
+        }
         fn ask(&mut self) {
             self.click("Arm transmitter");
             self.frame(vec![]);
