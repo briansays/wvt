@@ -71,6 +71,10 @@ impl<Req: Clone + PartialEq + Send + 'static, Res: Send + 'static> Worker<Req, R
         }
         s.last = Some(r.clone());
         s.pending = Some(r.clone());
+        // From now on, not when the thread wakes: nobody may take the old result for the new one.
+        if !self.shared.busy.swap(true, SeqCst) {
+            self.shared.progress.reset(0);
+        }
         self.shared.gen.fetch_add(1, SeqCst);
         self.shared.wake.notify_all();
     }

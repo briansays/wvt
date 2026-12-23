@@ -115,6 +115,7 @@ fn worker() {
     );
     assert_eq!((w.progress(), w.take()), (None, None));
     w.submit(&1);
+    assert!(w.busy()); // at once, not when its thread wakes
     wait_for(|| w.progress() == Some(0.25));
     RELEASE.store(true, SeqCst);
     wait_for(|| !w.busy() && DONE.load(SeqCst) == 1);

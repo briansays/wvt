@@ -70,8 +70,8 @@ pub enum Format {
     /// An SI prefix for each value.
     Value(&'static str),
     Plain,
-    /// The axis has the base-10 logarithms of the values.
-    Log,
+    /// The axis has the base-10 logarithms of the values, which have this unit or none.
+    Log(&'static str),
 }
 
 impl Format {
@@ -79,7 +79,8 @@ impl Format {
     pub fn text(self, value: f64, axis: View, step: f64) -> String {
         match self {
             Format::Plain => fmt_si_free(value),
-            Format::Log => wvt_common::num::fmt_g(10f64.powf(value), 3),
+            Format::Log("") => wvt_common::num::fmt_g(10f64.powf(value), 3),
+            Format::Log(unit) => fmt_si(10f64.powf(value), unit, 3),
             Format::Value(unit) => fmt_si(value, unit, 4),
             Format::Si { unit, offset } => {
                 let largest = (axis.min - offset).abs().max((axis.max - offset).abs());
@@ -95,6 +96,10 @@ impl Format {
                 format!("{v:.digits$} {prefix}{unit}")
             }
         }
+    }
+    /// Whole powers of ten are enough ticks.
+    fn decades(self, axis: View) -> bool {
+        matches!(self, Format::Log(_)) && axis.span() >= 1.0
     }
     fn offset(self) -> f64 {
         if let Format::Si { offset, .. } = self {
@@ -140,7 +145,8 @@ pub fn x_ticks(axis: View, format: Format, width: f32, em: f32, text_width: impl
     };
     // The smallest step with room for its labels.
     let fits = |s: &f64| s / span * width >= f64::from(label(*s) + 0.8 * em);
-    let steps = std::iter::successors(Some(step_from(span / 100.0)), |s| Some(step_from(s * 1.5)));
+    let least = if format.decades(axis) { 1.0 } else { step_from(span / 100.0) };
+    let steps = std::iter::successors(Some(least), |s| Some(step_from(s * 1.5)));
     let step = steps.take_while(|s| *s < span).find(fits).unwrap_or_else(|| step_from(span / 2.0));
     // Beside the axis there is a little room.
     let margin = span * f64::from((label(step) * 0.5 - em * 1.6).max(0.0)) / width;
@@ -167,7 +173,7 @@ pub fn y_ticks(axis: View, format: Format, height: f32, em: f32) -> Ticks {
     }
     let step = step_from(axis.span() * f64::from(em * 1.5 / height));
     // Whole powers of ten, when there is one.
-    let step = if format == Format::Log && axis.span() >= 1.0 { step.max(1.0) } else { step };
+    let step = if format.decades(axis) { step.max(1.0) } else { step };
     Ticks { at: multiples(axis.min, axis.max, step).collect(), step }
 }
 

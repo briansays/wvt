@@ -218,6 +218,7 @@ impl App {
                     p.drag_x(name, t, TIME_MARKER, 1.0);
                 }
             }
+            self.analysis.cursors(p);
             self.export.shade(p, &self.viewer);
             self.audio.head(p, &self.viewer, true);
             if let Some((t, _, _)) = p.clicked.filter(|c| c.2.shift) {

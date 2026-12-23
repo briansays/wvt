@@ -227,3 +227,151 @@ fn session() {
     assert_eq!(c.app.analysis.to_json(&c.app.viewer), state);
     assert!(c.app.analysis.open && c.result().req.kind == AnaKind::Histogram && !c.app.viewer.density_log);
 }
+
+#[test]
+fn pulses() {
+    let mut b = lab(AnaKind::Pulses);
+    let Ok(Output::Pulses(r)) = &b.result().out else { panic!() };
+    let r = r.clone();
+    assert!(r.pulses.len() > 15 && near(r.mean_pri, 0.01, 1e-6), "{r:?}");
+    let text = format!("{} pulses.  Noise ", r.pulses.len());
+    assert!(b.shows(&text) && b.shows(", fixed PRI") && b.shows("PRI histogram"), "{:?}", b.texts);
+    // A row shows its pulse in the viewer; the pulses do not change with the region of the view.
+    b.app.analysis.region = Region::Segment;
+    b.analysed();
+    b.set(&fmt_si(r.pulses[3].toa, "s", 8));
+    let u = r.pulses[3];
+    let v = b.app.viewer.time;
+    assert!(near(v.min, u.toa - 0.5 * u.width, 1e-9) && near(v.max, u.toa + 1.5 * u.width, 1e-9), "{v:?}");
+    b.click("Add as bookmarks");
+    assert_eq!(b.app.viewer.bookmarks.len(), r.pulses.len());
+    assert!(b.app.viewer.bookmarks[0].name.starts_with(b"Pulse 1 @ ") && b.app.viewer.status.starts_with("Added "));
+    b.click("Copy table");
+    assert!(b.copied.lines().count() > r.pulses.len());
+
+    b.set("Auto threshold");
+    b.type_into("13 dB", "0");
+    b.analysed();
+    assert!(b.shows("No pulses over the threshold (0.00 dBFS)") && b.shows("Lower the threshold, or select"));
+}
+
+#[test]
+fn correlation() {
+    let mut b = lab(AnaKind::Correlation);
+    assert!(b.shows("Strongest lags:"));
+    b.set("Find a template");
+    assert!(b.shows("Turn on the time markers (T) and put them around the signal to find."));
+    b.app.viewer.show_time_markers = true;
+    b.app.viewer.time_markers = [0.019, 0.021];
+    b.analysed();
+    let Ok(Output::Search(Ok(s))) = &b.result().out else { panic!("{:?}", b.result().out) };
+    let s = s.clone();
+    assert!(!s.hits.is_empty() && near(s.template_s, 0.002, 1e-9));
+    let text = format!("{} hits for a template of 2 ms", s.hits.len());
+    assert!(b.shows(&text));
+    b.click("Copy hits");
+    assert!(b.copied.lines().count() > s.hits.len());
+    b.click("Add as bookmarks");
+    assert_eq!(b.app.viewer.bookmarks.len(), s.hits.len());
+    b.set(&fmt_si(s.hits[1].x, "s", 7));
+    assert!(near(b.app.viewer.time.min, s.hits[1].x - 0.25 * s.template_s, 1e-9));
+
+    // The bookmarks have the same signal; one of them as the template, in the view only.
+    b.click("Time markers"); // the last one: that of the template
+    b.set("Bookmark");
+    b.click("Whole segment");
+    b.set("View");
+    let (reg, v) = (b.result().req.corr, &b.app.viewer);
+    assert_eq!(reg.template.0, (v.bookmarks[0].t0 * FS).round() as i64);
+    assert_eq!(reg.range.0, (v.time.min * FS).floor() as i64);
+    let label = b.texts.iter().rfind(|t| t.0 == "Threshold").unwrap().1;
+    b.time += 1.0;
+    b.click_with(label.right_center() + vec2(25.0, 0.0), PointerButton::Primary, Modifiers::NONE);
+    b.frame(vec![Event::Text("7".into())]);
+    b.press(Key::Enter);
+    assert_eq!(b.app.analysis.req.corr.threshold, 1.0);
+}
+
+/// The clock of the symbols, moved on the tab and in the viewer.
+#[test]
+fn symbols() {
+    let mut b = lab(AnaKind::Symbols);
+    assert!(b.shows("Estimate ") && b.shows("Symbol clock line") && b.shows("Spectrum of x^4"), "{:?}", b.texts);
+    let rate = |b: &Bench| match &b.result().out {
+        Ok(Output::Symbols(s)) => (s.rate, s.t0, s.sym_v.len()),
+        _ => panic!(),
+    };
+    b.type_into("estimate", "1k");
+    b.app.analysis.trace = Some(View::new(0.0, 0.04));
+    b.analysed();
+    let (r, t0, n) = rate(&b);
+    assert!(r == 1e3 && n >= 199, "{r} {n}");
+    b.click("Copy symbol values");
+    assert_eq!(b.copied.split(',').count(), n);
+
+    // The red cursor on the tab
+    let plot = b.inside(SnapPlot::Analysis);
+    let symbol = plot.width() / 40.0;
+    let at = |t: f64| pos2(plot.left() + ((t * 1e3).rem_euclid(1.0)) as f32 * symbol, plot.center().y);
+    let from = at(t0);
+    b.drag(PointerButton::Primary, from, from + vec2(symbol * 0.5, 0.0));
+    b.analysed();
+    let moved = (rate(&b).1 - t0) * 1e3;
+    assert!(near(moved.rem_euclid(1.0), 0.5, 0.1), "{moved}");
+    assert!(b.shows("Use the estimated timing"));
+    b.set("Use the estimated timing");
+    assert_eq!(b.app.analysis.req.sym.t0, None);
+
+    // In the viewer: S0 moves the timing, the other one the rate.
+    b.click("Cursors in the viewer");
+    assert!(b.app.analysis.look.viewer_cursors && b.app.analysis.cursors_ready());
+    b.app.viewer.set_view(0.05, 0.06);
+    b.app.analysis.region = Region::Segment;
+    b.settle();
+    b.analysed();
+    b.app.analysis.open = false;
+    b.frame(vec![]);
+    // Where S0 and the second handle are, and which symbol that is.
+    let tags = |b: &Bench| {
+        let tag = |t: &(String, Rect)| Some((t.0.strip_prefix('S')?.parse::<u8>().ok()?, t.1.center().x));
+        let mut all: Vec<(u8, f32)> = b.texts.iter().filter_map(tag).collect();
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        (all[0].1, all.last().unwrap().1, f32::from(all.last().unwrap().0))
+    };
+    let y = b.inside(SnapPlot::Iq).center().y;
+    let px = b.inside(SnapPlot::Iq).width() / 10.0; // of a symbol
+    let (s0, sn, n) = tags(&b);
+    assert!(n >= 6.0 && near(f64::from(sn - s0), f64::from(px * n), 2.0), "{s0} {sn} {n}");
+    b.drag(PointerButton::Primary, pos2(s0, y), pos2(s0 + 0.3 * px, y));
+    let q = b.app.analysis.req.sym;
+    assert!(q.t0.is_some() && q.rate == 1e3, "{q:?}");
+    b.analysed();
+    let (s0, sn, n) = tags(&b);
+    b.drag(PointerButton::Primary, pos2(sn, y), pos2(sn - 0.1 * px, y));
+    let q = b.app.analysis.req.sym;
+    assert!(near(q.rate, 1e3 * f64::from(n / (n - 0.1)), 3.0) && s0 < sn, "{q:?}");
+    b.menu("View");
+    b.click("Symbol cursors");
+    b.frame(vec![]);
+    assert!(!b.app.analysis.look.viewer_cursors && !b.shows("S0"));
+
+    b.key(Key::Y, Modifiers::COMMAND);
+    b.analysed();
+    let r = rate(&b).0;
+    b.click("Use in Demodulation");
+    assert_eq!((b.app.analysis.tab, b.app.analysis.req.digital.rate), (AnaKind::Demod, r));
+}
+
+#[test]
+fn phase_noise() {
+    let mut b = lab(AnaKind::PhaseNoise);
+    assert!(b.shows("Phase error") && b.shows("Offset from the carrier") && b.shows(" deg RMS"), "{:?}", b.texts);
+    b.click("20");
+    b.set("5");
+    b.type_into("start", "1k");
+    b.type_into("end", "10k");
+    b.analysed();
+    let p = b.result().req.phase;
+    assert_eq!((p.per_decade, p.integrate), (5, (1e3, 10e3)));
+    assert!(b.shows("Integration"));
+}

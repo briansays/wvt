@@ -300,11 +300,11 @@ impl Plot<'_> {
         }
         self.painter.add(mesh);
     }
-    /// A small mark at each point.
-    pub fn dots(&self, xs: &[f64], ys: &[f64], color: Color32) {
+    /// A mark of `size` points at each point.
+    pub fn dots(&self, xs: &[f64], ys: &[f64], size: f32, color: Color32) {
         let mut mesh = egui::Mesh::default();
         for (x, y) in xs.iter().zip(ys).filter(|(x, y)| self.x.view.contains(**x) && self.y.view.contains(**y)) {
-            mesh.add_colored_rect(Rect::from_center_size(self.at(*x, *y), Vec2::splat(2.5)), color);
+            mesh.add_colored_rect(Rect::from_center_size(self.at(*x, *y), Vec2::splat(size)), color);
         }
         self.painter.add(mesh);
     }

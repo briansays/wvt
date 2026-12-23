@@ -373,6 +373,9 @@ impl App {
         if !live {
             let tip = "Two draggable time cursors shown on every plot";
             toggle(ui, &mut v.show_time_markers, "Time markers", "T", tip);
+            let tip = "The symbol centers of the Symbols tab (Tools > Analysis) on the time plots";
+            let (ready, on) = (self.analysis.cursors_ready(), &mut self.analysis.look.viewer_cursors);
+            ui.add_enabled_ui(ready, |ui| toggle(ui, on, "Symbol cursors", "", tip));
         }
         let tip = "Two draggable frequency cursors on the spectrum and waterfall";
         toggle(ui, &mut v.show_freq_markers, "Frequency markers", "F", tip);

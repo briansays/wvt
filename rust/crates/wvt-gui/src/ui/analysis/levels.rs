@@ -1,16 +1,13 @@
 //! The tabs for the levels of a signal: the measurements, the spectrum, the histograms with the
 //! CCDF, and the constellation.
-use egui::{Grid, Ui};
-use wvt_dsp::analysis::{AnaKind, AnaRes, CarrierFix, HistQty, Output};
+use wvt_dsp::analysis::CarrierFix;
 use wvt_io::snapshot::SnapPlot;
 
 use super::super::siggen::value;
 use super::*;
-use crate::axis::Format;
-use crate::plot::{plot, y_axis_width, Axis, Options};
+use crate::plot::y_axis_width;
 
 const BAND: Color32 = Color32::from_rgb(255, 153, 230);
-const HZ: Format = Format::Si { unit: "Hz", offset: 0.0 };
 
 /// The frequencies of a result.
 fn band(f: &[f64]) -> View {
@@ -23,20 +20,13 @@ fn band(f: &[f64]) -> View {
 impl Tab {
     /// The axes of a spectrum, in Hz and dB.
     fn axes(&mut self, f: View, db: View) -> (Axis<'_>, Axis<'_>) {
-        if std::mem::take(&mut self.fit) {
-            (self.x, self.y) = (f, db);
-        }
+        self.fit_to(f, db);
         let far = View::new(f.min - f.span(), f.max + f.span());
         let x = Axis { view: &mut self.x, limits: far, min_span: f.span() * 1e-9, fit: Some(f), format: HZ, label: "" };
         let limits = View::new(-1000.0, 1000.0);
         let y = Axis { view: &mut self.y, limits, min_span: 1e-3, fit: Some(db), format: Format::Plain, label: "dBFS" };
         (x, y)
     }
-}
-
-/// An axis that always shows all of `view`.
-fn whole<'a>(view: &'a mut View, format: Format, label: &'a str) -> Axis<'a> {
-    Axis { limits: *view, min_span: 0.0, fit: None, view, format, label }
 }
 
 impl Analysis {
@@ -69,17 +59,7 @@ impl Analysis {
             ("RBW", hz(m.rbw_hz, 5), ""),
         ];
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().interact_size.y = 0.0;
-            Grid::new("measurements").num_columns(2).striped(true).min_col_width(em(ui) * 9.0).show(ui, |ui| {
-                for (name, text, tip) in rows {
-                    let r = ui.label(name);
-                    if !tip.is_empty() {
-                        r.on_hover_text(tip);
-                    }
-                    ui.label(text);
-                    ui.end_row();
-                }
-            });
+            readout(ui, "measurements", rows);
             let levels = around(&m.psd_db, 5.0);
             let (x, y) = self.tabs[AnaKind::Measure as usize].axes(band(&m.f), levels);
             let legend = vec![("Spectrum", A), ("Noise floor and 99 % band", C), ("Carrier", B)];
@@ -195,13 +175,11 @@ impl Analysis {
             let height = |n: f64| if log { n.max(0.5).log10() } else { n };
             let most = height(h.counts.iter().fold(1.0, |m, n| n.max(m)));
             let low = if log { height(0.0) } else { 0.0 };
-            let (mut x, mut y) = (View::new(h.lo, h.hi), View::new(low, most + (most - low) * 0.04));
-            let x_axis = whole(&mut x, Format::Si { unit, offset: 0.0 }, look.quantity.name());
-            let y_axis = whole(&mut y, if log { Format::Log } else { Format::Plain }, "Count");
-            let size = vec2((room.x * 0.55).floor(), room.y);
-            plot(ui, "histogram", Options { size, locked: true, ..Default::default() }, x_axis, y_axis, |p| {
-                let bars = View::new(h.lo, h.hi);
-                p.bars(bars, h.counts.iter().map(|n| height(*n)), A.gamma_multiply(0.8));
+            let (x, y) = (View::new(h.lo, h.hi), View::new(low, most + (most - low) * 0.04));
+            let x_axis = (x, Format::Si { unit, offset: 0.0 }, look.quantity.name());
+            let y_axis = (y, if log { Format::Log("") } else { Format::Plain }, "Count");
+            fixed(ui, "histogram", vec2((room.x * 0.55).floor(), room.y), &[], (x_axis, y_axis), |p| {
+                p.bars(x, h.counts.iter().map(|n| height(*n)), A.gamma_multiply(0.8));
                 snapshots.note_plot(SnapPlot::Analysis, p, None);
             });
 
@@ -210,13 +188,11 @@ impl Analysis {
             let chance: Vec<f64> =
                 gauss.iter().map(|x| (1.0 - 10f64.powf(x / 10.0)) * std::f64::consts::LOG10_E).collect();
             let measured: Vec<f64> = all.ccdf_prob.iter().map(|p| p.max(1e-7).log10()).collect();
-            let mut x = View::fit(all.ccdf_db.iter().chain(&gauss).copied()).unwrap_or(View::new(0.0, 12.0));
-            let mut y = View::new(-6.0, 0.0);
-            let x_axis = whole(&mut x, Format::Plain, "dB over the mean power");
-            let y_axis = whole(&mut y, Format::Log, "Probability");
-            let legend = vec![("CCDF of the power", A), ("Gaussian noise", gray)];
-            let o = Options { size: vec2(ui.available_width(), room.y), locked: true, legend, ..Default::default() };
-            plot(ui, "ccdf", o, x_axis, y_axis, |p| {
+            let x = View::fit(all.ccdf_db.iter().chain(&gauss).copied()).unwrap_or(View::new(0.0, 12.0));
+            let x_axis = (x, Format::Plain, "dB over the mean power");
+            let y_axis = (View::new(-6.0, 0.0), Format::Log(""), "Probability");
+            let legend = [("CCDF of the power", A), ("Gaussian noise", gray)];
+            fixed(ui, "ccdf", vec2(ui.available_width(), room.y), &legend, (x_axis, y_axis), |p| {
                 p.line(&all.ccdf_db, &measured, A);
                 p.line(&gauss, &chance, gray);
             });
@@ -240,9 +216,7 @@ impl Analysis {
                 }
             } else if p.carrier == CarrierFix::PowerN {
                 ui.label("N");
-                let all = [2, 4, 8].map(|n| (n, n.to_string()));
-                let list = ui.scope(|ui| choose(ui, "power", &mut p.power, 5.0, all));
-                list.response.on_hover_text("2: BPSK, 4: QPSK and QAM, 8: 8-PSK");
+                power(ui, &mut p.power);
             }
             ui.checkbox(&mut p.normalize, "Normalize");
             ui.checkbox(&mut look.symbols_only, "Symbols only").on_hover_text(if known {
@@ -265,14 +239,13 @@ impl Analysis {
         let beside = vec2(y_axis_width(ui) + em(ui) * 1.6, em(ui) * 3.4);
         let size = beside + egui::Vec2::splat((ui.available_size() - beside).min_elem().max(0.0));
         let all = View::new(-c.extent, c.extent);
-        let (mut x, mut y) = (all, all);
-        let (x, y) = (whole(&mut x, Format::Plain, "I"), whole(&mut y, Format::Plain, "Q"));
+        let axes = ((all, Format::Plain, "I"), (all, Format::Plain, "Q"));
         let (density, image) = (look.point_density, &mut self.points);
-        plot(ui, "constellation", Options { size, locked: true, ..Default::default() }, x, y, |p| {
+        fixed(ui, "constellation", size, &[], axes, |p| {
             if density && c.bins > 0 {
                 image.counts(p, &c.density, c.bins, (all, all), v.colormap);
             } else {
-                p.dots(&c.i, &c.q, A);
+                p.dots(&c.i, &c.q, 2.5, A);
             }
             p.vline(0.0, Color32::from_white_alpha(51));
             p.hline(0.0, Color32::from_white_alpha(51));

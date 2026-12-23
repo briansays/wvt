@@ -885,7 +885,7 @@ fn viewer_sessions() {
     };
     let same_view = |name: &str| assert_eq!(viewer(&read(0, name)), viewer(&read(1, name)), "{name}");
     let file = ["-f", "ci8", "-r", "1M", "-c", "433.92M", "noise.cs8"];
-    let cases: [&[&str]; 9] = [
+    let cases: [&[&str]; 13] = [
         &[],
         &["--view", "0.01:0.02", "--chan", "100k:50k"],
         &["--segment", "0.05:-1"],
@@ -896,6 +896,10 @@ fn viewer_sessions() {
         &["--analyze", "spectrum", "--analyze-opt", "nfft=1000,window=flattop,overlap=75,density=1,density-step=2"],
         &["--analyze", "histogram", "--analyze-opt", "bins=77,max-samples=20000,cursors=1,bits=hex"],
         &["--analyze", "constellation", "--analyze-opt", "carrier=1.5k,power=8,rate=9600,t0=0.1,smooth=9"],
+        &["--analyze", "pulses", "--analyze-opt", "threshold=9,hysteresis=2,min-width=1u,smooth=4"],
+        &["--analyze", "correlation", "--analyze-opt", "threshold=0.7"],
+        &["--analyze", "symbols", "--analyze-opt", "method=envelope,rate=10k,trace=am,power=2,cursors=1"],
+        &["--analyze", "phasenoise", "--analyze-opt", "per-decade=50,offsets=100:10k"],
     ];
     for (k, more) in cases.into_iter().enumerate() {
         let name = format!("s{k}.json");

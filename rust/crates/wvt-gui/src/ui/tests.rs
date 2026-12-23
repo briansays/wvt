@@ -31,6 +31,8 @@ struct Bench {
     time: f64,
     /// The texts of the last frame, and where they are.
     texts: Vec<(String, Rect)>,
+    /// The last text that was copied.
+    copied: String,
     dir: tempfile::TempDir,
 }
 
@@ -60,7 +62,7 @@ impl Bench {
             ..Default::default()
         };
         assert!(app.viewer.open(&os::from_path(&file), &o), "{}", app.viewer.status);
-        let mut b = Bench { ctx, app, time: 0.0, texts: Vec::new(), dir };
+        let mut b = Bench { ctx, app, time: 0.0, texts: Vec::new(), copied: String::new(), dir };
         b.settle();
         b
     }
@@ -75,6 +77,11 @@ impl Bench {
         let ctx = self.ctx.clone();
         let mut out = ctx.run_ui(input, |ui| self.app.ui(ui));
         out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied.clone_from(t);
+            }
+        }
         self.texts.clear();
         for s in &out.shapes {
             find_texts(&s.shape, &mut self.texts);

@@ -2,28 +2,33 @@
 //! tab has the same input: a region of the recording, through the channel filter of the viewer.
 //! Only the open tab calculates; each tab keeps its last result, so that it shows again at once.
 mod levels;
+mod pulses;
 mod session;
+mod symbols;
+mod table;
 
 use std::sync::Arc;
 
 use egui::{vec2, Color32, Context, ScrollArea, Ui, Window};
 use wvt_common::log_debug;
-use wvt_common::num::fmt_si;
+use wvt_common::num::{fmt_g, fmt_si};
 use wvt_dsp::analysis::{compute, recording_gaps, AnaKind, AnaRegion, AnaReq, AnaRes, HistQty, Output, RdRef};
 use wvt_dsp::engine::ChannelReader;
 use wvt_dsp::filter::WindowType;
 use wvt_dsp::worker::Worker;
 
-use super::fields::{choose, combo, label, si_field, weak, width, LINE, WARN};
+use super::fields::{choose, combo, label, si_field, si_optional, weak, width, LINE, WARN};
 use super::pictures::Picture;
 use super::windows::Snapshots;
-use crate::axis::View;
-use crate::plot::em;
+use crate::axis::{Format, View};
+use crate::plot::{em, plot, Axis, Options, Plot};
 use crate::viewer::{Viewer, Wake};
 
 const A: Color32 = Color32::from_rgb(153, 217, 255);
 const B: Color32 = Color32::from_rgb(230, 102, 77);
 const C: Color32 = Color32::from_rgb(128, 230, 128);
+const HZ: Format = Format::Si { unit: "Hz", offset: 0.0 };
+const SECONDS: Format = Format::Si { unit: "s", offset: 0.0 };
 const KINDS: usize = AnaKind::ALL.len();
 
 /// Which samples.
@@ -65,7 +70,7 @@ pub(super) struct Look {
     cyclo_range: f64,
     /// Meters and m/s, not seconds and Hz.
     meters: bool,
-    viewer_cursors: bool,
+    pub(super) viewer_cursors: bool,
     bits: usize,
     invert: bool,
     lsb_first: bool,
@@ -112,6 +117,13 @@ struct Tab {
     y: View,
     fit: bool,
 }
+impl Tab {
+    fn fit_to(&mut self, x: View, y: View) {
+        if std::mem::take(&mut self.fit) {
+            (self.x, self.y) = (x, y);
+        }
+    }
+}
 
 pub struct Analysis {
     pub open: bool,
@@ -128,6 +140,11 @@ pub struct Analysis {
     tabs: [Tab; KINDS],
     density: Picture,
     points: Picture,
+    eye: Picture,
+    /// The part of the trace on the Symbols tab: it stays when the timing moves.
+    pub(super) trace: Option<View>,
+    /// The pulse that was clicked.
+    pub(super) pulse: Option<usize>,
     /// The report of a tab that has no plots yet.
     report: Option<(AnaKind, String)>,
     /// `Viewer::opened` of the results.
@@ -150,6 +167,9 @@ impl Analysis {
             tabs: std::array::from_fn(empty),
             density: Picture::default(),
             points: Picture::default(),
+            eye: Picture::default(),
+            trace: None,
+            pulse: None,
             report: None,
             recording: 0,
         }
@@ -190,7 +210,7 @@ impl Analysis {
         if self.recording != v.opened {
             self.recording = v.opened;
             self.tabs.iter_mut().for_each(|t| t.result = None);
-            self.report = None;
+            (self.report, self.trace, self.pulse) = (None, None, None);
             self.worker.invalidate();
         }
         while let Some(r) = self.worker.take() {
@@ -206,6 +226,7 @@ impl Analysis {
             match kind {
                 AnaKind::Spectrum => self.density.stale(),
                 AnaKind::Constellation => self.points.stale(),
+                AnaKind::Symbols => self.eye.stale(),
                 _ => {}
             }
             if self.report.as_ref().is_some_and(|(k, _)| *k == kind) {
@@ -291,6 +312,8 @@ impl Analysis {
         let window = Window::new("Analysis").id(egui::Id::unique("analysis")).open(&mut open).collapsible(false);
         let window = window.default_pos(screen.min + egui::Vec2::splat(LINE * 4.0)).default_size(size);
         window.show(ctx, |ui| {
+            // The size stays, also when a tab has little to show.
+            ui.set_min_size(ui.available_size());
             if v.file.is_none() {
                 ui.label(weak("Open a file first. The analysis tools work on the file viewer's data."));
                 return;
@@ -329,6 +352,10 @@ impl Analysis {
             AnaKind::Spectrum => self.spectrum(ui, shown, v, snapshots),
             AnaKind::Histogram => self.histogram(ui, shown, snapshots),
             AnaKind::Constellation => self.constellation(ui, shown, v, snapshots),
+            AnaKind::Pulses => self.pulses(ui, shown, v, snapshots),
+            AnaKind::Correlation => self.correlation(ui, shown, v, snapshots),
+            AnaKind::Symbols => self.symbols(ui, shown, v, snapshots),
+            AnaKind::PhaseNoise => self.phase_noise(ui, shown, snapshots),
             _ => self.text_report(ui, shown),
         }
     }
@@ -438,6 +465,59 @@ fn fft_window(ui: &mut Ui, w: &mut WindowType) {
     label(ui, "Window", width(ui, 15.0));
     choose(ui, "fft window", w, 15.0, WindowType::ALL.map(|w| (w, w.name().to_string())));
 }
+/// 0 is an empty field, which shows `hint`.
+fn optional(ui: &mut Ui, name: &str, v: &mut f64, unit: &str, chars: f32, hint: &str, tip: &str) {
+    let now = if *v > 0.0 { *v } else { -1.0 };
+    if let Some(new) = si_optional(ui, name, now, unit, chars, hint, tip) {
+        *v = new.max(0.0);
+    }
+}
+/// The N of x^N.
+fn power(ui: &mut Ui, n: &mut i32) {
+    let all = [2, 4, 8].map(|n| (n, n.to_string()));
+    let list = ui.scope(|ui| choose(ui, "power", n, 5.0, all));
+    list.response.on_hover_text("2: BPSK, 4: QPSK and QAM, 8: 8-PSK");
+}
+/// Rows of a name, a value and a tip.
+fn readout<S: Into<egui::WidgetText>>(
+    ui: &mut Ui,
+    name: &str,
+    rows: impl IntoIterator<Item = (S, String, &'static str)>,
+) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 0.0;
+        egui::Grid::new(name).num_columns(2).striped(true).min_col_width(em(ui) * 9.0).show(ui, |ui| {
+            for (name, text, tip) in rows {
+                let r = ui.label(name);
+                if !tip.is_empty() {
+                    r.on_hover_text(tip);
+                }
+                ui.label(text);
+                ui.end_row();
+            }
+        });
+    });
+}
+
+// --- the plots --------------------------------------------------------------
+/// An axis that always shows all of `view`.
+fn whole<'a>(view: &'a mut View, format: Format, label: &'a str) -> Axis<'a> {
+    Axis { limits: *view, min_span: 0.0, fit: None, view, format, label }
+}
+type Fixed<'a> = (View, Format, &'a str);
+/// A plot of all its data, which the mouse does not move.
+fn fixed(
+    ui: &mut Ui,
+    name: &str,
+    size: egui::Vec2,
+    legend: &[(&'static str, Color32)],
+    (mut x, mut y): (Fixed, Fixed),
+    draw: impl FnOnce(&mut Plot),
+) {
+    let (x, y) = (whole(&mut x.0, x.1, x.2), whole(&mut y.0, y.1, y.2));
+    plot(ui, name, Options { size, locked: true, legend: legend.to_vec(), ..Default::default() }, x, y, draw);
+}
+
 /// "-" for a value that is not known.
 fn number(v: f64, decimals: usize, unit: &str) -> String {
     if v.is_finite() {
