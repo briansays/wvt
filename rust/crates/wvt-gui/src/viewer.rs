@@ -232,8 +232,8 @@ pub struct Viewer {
     pub wake: Wake,
     /// The Analysis window in the session that was opened, until the window takes it.
     pub analysis: Option<Json>,
-    /// The Suppression window is not here yet: saving the session again keeps what it says.
-    suppress: Json,
+    /// And the Suppression window.
+    pub suppress: Option<Json>,
 }
 
 /// Warnings of an empty spectrum, so that they don't flood the log.
@@ -316,7 +316,7 @@ impl Viewer {
             defaults,
             wake,
             analysis: None,
-            suppress: Json::Null,
+            suppress: None,
         }
     }
 
@@ -823,7 +823,7 @@ impl Viewer {
     }
 
     // --- sessions (issue #76) -----------------------------------------------
-    pub fn session(&self, analysis: Json) -> Session {
+    pub fn session(&self, [analysis, suppress]: [Json; 2]) -> Session {
         let d = &self.demod;
         Session {
             file: os::absolute(self.path()),
@@ -882,16 +882,16 @@ impl Viewer {
             pt: self.points.at,
             bookmarks: self.bookmarks.clone(),
             analysis,
-            suppress: self.suppress.clone(),
+            suppress,
             ..Default::default()
         }
     }
-    /// `analysis`: the state of its window.
-    pub fn save_session(&self, path: &[u8], overwrite: bool, analysis: Json) -> Result<(), String> {
+    /// `windows`: the state of the Analysis and of the Suppression window.
+    pub fn save_session(&self, path: &[u8], overwrite: bool, windows: [Json; 2]) -> Result<(), String> {
         if self.file.is_none() {
             return Err("no file is open".into());
         }
-        self.session(analysis).save(path, overwrite)
+        self.session(windows).save(path, overwrite)
     }
     fn open_session(&mut self, path: &BStr) -> bool {
         let s = match Session::load(path) {
@@ -960,7 +960,7 @@ impl Viewer {
         (self.show_time_markers, self.show_freq_markers) = (s.t_markers, s.f_markers);
         (self.time_markers, self.freq_markers) = ([s.tm1, s.tm2], [s.fm1, s.fm2]);
         self.points = Points::new(s.points, s.pt);
-        (self.analysis, self.suppress) = (Some(s.analysis.clone()), s.suppress.clone());
+        (self.analysis, self.suppress) = (Some(s.analysis.clone()), Some(s.suppress.clone()));
         self.bookmarks.clone_from(&s.bookmarks);
         if s.t1 > s.t0 {
             self.set_view(s.t0, s.t1);

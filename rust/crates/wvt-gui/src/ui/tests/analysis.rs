@@ -218,7 +218,7 @@ fn session() {
     let path = b.dir.path().join("s.json");
     let path = os::from_path(&path);
     let state = b.app.analysis.to_json(&b.app.viewer);
-    b.app.viewer.save_session(&path, false, state.clone()).unwrap();
+    b.app.viewer.save_session(&path, false, [state.clone(), Default::default()]).unwrap();
 
     let mut c = Bench::new();
     c.app.viewer.open(&path, &Overrides::default());

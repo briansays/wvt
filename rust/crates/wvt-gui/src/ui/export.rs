@@ -4,9 +4,10 @@ use egui::{Button, Color32, Context, Key, Modal, PointerButton, ProgressBar, Rec
 use wvt_common::num::fmt_si;
 use wvt_common::{log_error, log_info, os};
 use wvt_dsp::extract::{default_path, plan, ExtractConfig, ExtractJob, ExtractPlan, Outcome, Status};
+use wvt_dsp::suppress::{RenderReq, FULL_DB};
 use wvt_io::container::{BlueLayout, FileContainer};
 
-use super::fields::{container_rows, row, si_field, weak, ERROR, GOOD, LINE};
+use super::fields::{container_rows, row, si_field, weak, width, ERROR, GOOD, LINE};
 use super::windows::wide_button;
 use crate::axis::View;
 use crate::dialogs;
@@ -29,6 +30,8 @@ pub struct Export {
     pub time: [f64; 2],
     pub band: [f64; 2],
     pub full_band: bool,
+    /// Without the signals that the Suppression window chose.
+    pub suppress: bool,
     ci16: bool,
     container: FileContainer,
     blue: BlueLayout,
@@ -73,6 +76,7 @@ impl Export {
             time: [0.0; 2],
             band: [0.0; 2],
             full_band: true,
+            suppress: false,
             ci16: d.band_ci16,
             container: FileContainer::default(),
             blue: d.blue,
@@ -114,6 +118,13 @@ impl Export {
     }
     pub fn open_for(&mut self, v: &Viewer) {
         self.fill(if v.demod.chan_on { Fill::Channel } else { Fill::View }, v);
+    }
+
+    /// All of a time range, from the Suppression window.
+    pub fn open_suppressed(&mut self, time: [f64; 2], suppress: bool, v: &Viewer) {
+        self.new_file(v);
+        (self.time, self.full_band, self.suppress) = (time, true, suppress);
+        (self.auto_path, self.plan, self.message, self.open) = (true, None, None, true);
     }
 
     pub fn fill(&mut self, from: Fill, v: &Viewer) {
@@ -165,8 +176,9 @@ impl Export {
         format!("{} to {}, {band}", s(self.time[0]), s(self.time[1]))
     }
 
-    fn config(&self, v: &Viewer) -> ExtractConfig {
+    fn config(&self, v: &Viewer, chosen: Option<&RenderReq>) -> ExtractConfig {
         let t = ends(self.time);
+        let chosen = chosen.filter(|_| self.suppress);
         ExtractConfig {
             src: v.source(),
             s0: (t.min * v.fs).round() as i64,
@@ -178,12 +190,14 @@ impl Export {
             blue: self.blue,
             path: if self.auto_path { "".into() } else { self.path.as_str().into() },
             source_start: v.file_start,
+            suppress: chosen.map(|c| c.boxes.clone()).unwrap_or_default(),
+            suppress_params: chosen.map(|c| c.params).unwrap_or_default(),
             ..Default::default()
         }
     }
     /// Again when the region changes, and each second: files and the free space change too.
-    fn look_up(&mut self, v: &Viewer, now: f64) {
-        let mut c = self.config(v);
+    fn look_up(&mut self, v: &Viewer, chosen: Option<&RenderReq>, now: f64) {
+        let mut c = self.config(v, chosen);
         if self.plan.as_ref().is_some_and(|(of, at, _)| *of == c && now - at < 1.0) {
             return;
         }
@@ -195,14 +209,15 @@ impl Export {
         let mut result = plan(&c);
         if let (true, Ok(p)) = (self.auto_path, &result) {
             self.path = default_path(v.path(), ends(self.time).min, p.center, p.rate).to_string();
+            self.path += if c.suppress.is_empty() { "" } else { "_suppressed" };
             c.path = self.path.as_str().into();
             result = plan(&c);
         }
         self.plan = Some((asked, now, result));
     }
 
-    fn start(&mut self, v: &Viewer, overwrite: bool) {
-        let c = ExtractConfig { path: self.path.as_str().into(), overwrite, ..self.config(v) };
+    fn start(&mut self, v: &Viewer, chosen: Option<&RenderReq>, overwrite: bool) {
+        let c = ExtractConfig { path: self.path.as_str().into(), overwrite, ..self.config(v, chosen) };
         match ExtractJob::start(c) {
             Ok(job) => {
                 self.status = job.status();
@@ -233,6 +248,9 @@ impl Export {
                 let name = bstr::BStr::new(os::base_name(&job.plan().data_path));
                 let (bytes, time) = (fmt_si(s.bytes as f64, "B", 4), fmt_si(s.seconds, "s", 3));
                 let mut text = format!("Wrote {name} ({bytes}, {time})");
+                if s.suppressed > 0 {
+                    text += &format!("; {} signals suppressed", s.suppressed);
+                }
                 if s.clipped > 0 {
                     text += &format!("; {} values clipped", s.clipped);
                 }
@@ -245,7 +263,14 @@ impl Export {
     }
 
     // --- the window ---------------------------------------------------------
-    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, dialogs: bool, audio: bool) {
+    pub(super) fn window(
+        &mut self,
+        ctx: &Context,
+        v: &mut Viewer,
+        dialogs: bool,
+        audio: bool,
+        chosen: Option<&RenderReq>,
+    ) {
         self.new_file(v);
         self.poll(v);
         if self.busy() {
@@ -267,14 +292,17 @@ impl Export {
             }
             ui.add_enabled_ui(!self.busy(), |ui| {
                 self.sources(ui, v);
-                egui::Grid::new("export").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| self.form(ui, v, dialogs));
+                egui::Grid::new("export")
+                    .num_columns(2)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| self.form(ui, v, dialogs, chosen));
             });
             ui.separator();
             self.result(ui);
-            self.actions(ui, v);
+            self.actions(ui, v, chosen);
         });
         self.open = open;
-        self.replace_question(ctx, v);
+        self.replace_question(ctx, v, chosen);
     }
 
     fn sources(&mut self, ui: &mut Ui, v: &Viewer) {
@@ -294,7 +322,7 @@ impl Export {
         });
     }
 
-    fn form(&mut self, ui: &mut Ui, v: &Viewer, dialogs: bool) {
+    fn form(&mut self, ui: &mut Ui, v: &Viewer, dialogs: bool, chosen: Option<&RenderReq>) {
         let tip = "Time range in seconds of file time, inside the loaded segment.";
         for (k, name) in ["Start", "End"].into_iter().enumerate() {
             let t = self.time[k];
@@ -335,6 +363,24 @@ impl Export {
             }
         }
 
+        if let Some(c) = chosen {
+            let tip = "The signals that the Suppression window matched (Tools > Suppression)";
+            row(ui, "Suppress", tip, |ui| {
+                ui.checkbox(&mut self.suppress, format!("the {} matched signals", c.boxes.len()));
+            });
+            let (a, b, t) = (c.scan.s0 as f64 / v.fs, c.scan.s1 as f64 / v.fs, ends(self.time));
+            if self.suppress && (t.min < a - 1e-9 || t.max > b + 1e-9) {
+                let (a, b) = (fmt_si(a, "s", 6), fmt_si(b, "s", 6));
+                let text = format!(
+                    "Only {a} to {b} was scanned: signals outside it stay. Scan the whole segment to suppress them all."
+                );
+                row(ui, "", "", |ui| {
+                    ui.set_max_width(width(ui, FIELD));
+                    wrapped(ui, &text, ERROR);
+                });
+            }
+        }
+
         row(ui, "Format", "", |ui| {
             if self.full_band {
                 ui.label(weak(format!("{} (the source format)", v.fp.fmt.name())));
@@ -350,7 +396,7 @@ impl Export {
         ];
         container_rows(ui, "File type", &mut self.container, &mut self.blue, tips);
 
-        self.look_up(v, ui.input(|i| i.time));
+        self.look_up(v, chosen, ui.input(|i| i.time));
         let tip = "Output path without the extension. Edit it, or use Browse..., to choose your own name.";
         row(ui, "File", tip, |ui| {
             let browse = if dialogs { em(ui) * 5.5 } else { 0.0 };
@@ -372,10 +418,10 @@ impl Export {
 
     /// What will be written.
     fn result(&self, ui: &mut Ui) {
-        let p = match &self.plan {
+        let (of, p) = match &self.plan {
             None => return,
             Some((_, _, Err(e))) => return wrapped(ui, e, ERROR),
-            Some((_, _, Ok(p))) => p,
+            Some((of, _, Ok(p))) => (of, p),
         };
         ui.label(weak(format!(
             "{} at {}, {}, {} samples, {}",
@@ -385,7 +431,11 @@ impl Export {
             fmt_si(p.samples as f64, "", 6),
             fmt_si(p.bytes, "B", 4)
         )));
-        ui.label(weak(if self.full_band {
+        ui.label(weak(if self.full_band && !of.suppress.is_empty() {
+            let db = of.suppress_params.attenuation_db;
+            let how = if db >= FULL_DB { "removed".into() } else { format!("{db:.0} dB") };
+            format!("Copy of the samples, {} signals suppressed ({how})", of.suppress.len())
+        } else if self.full_band {
             "Copy of the samples, unchanged".to_string()
         } else {
             format!("Mixed by {}, {} taps, decimation {}", fmt_si(-p.offset, "Hz", 6), p.taps, p.decim)
@@ -396,7 +446,7 @@ impl Export {
         }
     }
 
-    fn actions(&mut self, ui: &mut Ui, v: &mut Viewer) {
+    fn actions(&mut self, ui: &mut Ui, v: &mut Viewer, chosen: Option<&RenderReq>) {
         if self.busy() {
             ui.horizontal(|ui| {
                 let part = self.status.progress;
@@ -415,7 +465,7 @@ impl Export {
             if ui.horizontal(|ui| ui.add_enabled(ready, button)).inner.clicked() {
                 self.ask = matches!(&self.plan, Some((_, _, Ok(p))) if p.exists);
                 if !self.ask {
-                    self.start(v, false);
+                    self.start(v, chosen, false);
                 }
             }
         }
@@ -424,7 +474,7 @@ impl Export {
         }
     }
 
-    fn replace_question(&mut self, ctx: &Context, v: &Viewer) {
+    fn replace_question(&mut self, ctx: &Context, v: &Viewer, chosen: Option<&RenderReq>) {
         let Some((_, _, Ok(p))) = self.plan.as_ref().filter(|_| self.ask) else {
             self.ask = false;
             return;
@@ -438,7 +488,7 @@ impl Export {
         let (replace, cancel) = answer.inner;
         self.ask = !(replace || cancel || answer.should_close());
         if replace {
-            self.start(v, true);
+            self.start(v, chosen, true);
         }
     }
 

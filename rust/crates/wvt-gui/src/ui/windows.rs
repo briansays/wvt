@@ -231,8 +231,11 @@ impl App {
         self.snapshots.window(ctx, path.as_ref(), self.dialogs);
         self.session_window(ctx);
         if !self.live.on {
-            self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
+            self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open, self.suppression.chosen());
             self.analysis.window(ctx, &mut self.viewer, &mut self.snapshots);
+            if let Some(time) = self.suppression.window(ctx, &mut self.viewer) {
+                self.export.open_suppressed(time, self.suppression.chosen().is_some(), &self.viewer);
+            }
         }
         let live = self.live.on.then_some(&self.live);
         self.audio.window(ctx, &mut self.viewer, self.dialogs, live, self.siggen.open);
@@ -274,19 +277,19 @@ impl App {
                 let ready = self.viewer.file.is_some() && !s.path.is_empty();
                 if ui.add_enabled(ready, wide_button(ui, "Save")).clicked() {
                     let path: BString = os::expand_home(s.path.as_bytes());
-                    s.message =
-                        Some(match self.viewer.save_session(&path, s.replace, self.analysis.to_json(&self.viewer)) {
-                            Ok(()) => {
-                                log_info!("app", "saved session {path}");
-                                self.viewer.status = format!("Saved {path}");
-                                (format!("Saved {path}"), false)
-                            }
-                            Err(e) => {
-                                log_error!("app", "session not saved: {e}");
-                                let hint = ": tick \"Replace an existing file\", or change the name";
-                                (format!("{e}{}", if e.ends_with(" exists") { hint } else { "" }), true)
-                            }
-                        });
+                    let windows = [self.analysis.to_json(&self.viewer), self.suppression.to_json()];
+                    s.message = Some(match self.viewer.save_session(&path, s.replace, windows) {
+                        Ok(()) => {
+                            log_info!("app", "saved session {path}");
+                            self.viewer.status = format!("Saved {path}");
+                            (format!("Saved {path}"), false)
+                        }
+                        Err(e) => {
+                            log_error!("app", "session not saved: {e}");
+                            let hint = ": tick \"Replace an existing file\", or change the name";
+                            (format!("{e}{}", if e.ends_with(" exists") { hint } else { "" }), true)
+                        }
+                    });
                 }
                 close = ui.add(wide_button(ui, "Close")).clicked();
             });
@@ -370,6 +373,7 @@ fn help(ctx: &Context, open: &mut bool) {
         ("Ctrl+E", "Export region window"),
         ("Ctrl+D", "Audio window"),
         ("Ctrl+Y", "Analysis window"),
+        ("Ctrl+U", "Suppression window"),
         ("Ctrl+G", "Signal generator"),
         ("Ctrl+Q", "Quit"),
     ];

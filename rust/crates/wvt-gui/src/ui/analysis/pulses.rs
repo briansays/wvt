@@ -3,7 +3,7 @@ use wvt_dsp::analysis::{AutocorrRes, Peak, SearchRes};
 use wvt_io::session::Bookmark;
 use wvt_io::snapshot::SnapPlot;
 
-use super::table::table;
+use super::super::table::table;
 use super::*;
 
 /// The most bookmarks from one button.

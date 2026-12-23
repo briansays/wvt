@@ -7,10 +7,10 @@ mod maps;
 mod pulses;
 mod session;
 mod symbols;
-mod table;
 
 #[cfg(test)]
 pub(super) use bits::{file_of, Writing};
+pub(super) use session::{object, t as text, From};
 
 use std::sync::Arc;
 
@@ -33,8 +33,8 @@ const A: Color32 = Color32::from_rgb(153, 217, 255);
 const B: Color32 = Color32::from_rgb(230, 102, 77);
 const C: Color32 = Color32::from_rgb(128, 230, 128);
 const CURSOR: Color32 = Color32::from_rgba_premultiplied(178, 62, 62, 178);
-const HZ: Format = Format::Si { unit: "Hz", offset: 0.0 };
-const SECONDS: Format = Format::Si { unit: "s", offset: 0.0 };
+pub(super) const HZ: Format = Format::Si { unit: "Hz", offset: 0.0 };
+pub(super) const SECONDS: Format = Format::Si { unit: "s", offset: 0.0 };
 const KINDS: usize = AnaKind::ALL.len();
 
 /// Which samples.
@@ -497,11 +497,11 @@ fn described(g: &AnaRegion) -> String {
     )
 }
 
-fn ends([a, b]: [f64; 2]) -> (f64, f64) {
+pub(super) fn ends([a, b]: [f64; 2]) -> (f64, f64) {
     (a.min(b), a.max(b))
 }
 /// The samples of a time range, inside the segment.
-fn samples(v: &Viewer, t0: f64, t1: f64) -> (i64, i64) {
+pub(super) fn samples(v: &Viewer, t0: f64, t1: f64) -> (i64, i64) {
     let inside = |s: f64| (s as i64).clamp(v.seg.0, v.seg.1);
     (inside((t0 * v.fs).floor()), inside((t1 * v.fs).ceil()))
 }
@@ -527,7 +527,7 @@ fn fft_window(ui: &mut Ui, w: &mut WindowType) {
     choose(ui, "fft window", w, 15.0, WindowType::ALL.map(|w| (w, w.name().to_string())));
 }
 /// 0 is an empty field, which shows `hint`.
-fn optional(ui: &mut Ui, name: &str, v: &mut f64, unit: &str, chars: f32, hint: &str, tip: &str) {
+pub(super) fn optional(ui: &mut Ui, name: &str, v: &mut f64, unit: &str, chars: f32, hint: &str, tip: &str) {
     let now = if *v > 0.0 { *v } else { -1.0 };
     if let Some(new) = si_optional(ui, name, now, unit, chars, hint, tip) {
         *v = new.max(0.0);
@@ -566,7 +566,7 @@ fn whole<'a>(view: &'a mut View, format: Format, label: &'a str) -> Axis<'a> {
     Axis { limits: *view, min_span: 0.0, fit: None, view, format, label }
 }
 /// An axis to pan and zoom over the part `least` to all of `all`.
-fn over<'a>(view: &'a mut View, all: View, least: f64, format: Format, label: &'a str) -> Axis<'a> {
+pub(super) fn over<'a>(view: &'a mut View, all: View, least: f64, format: Format, label: &'a str) -> Axis<'a> {
     Axis { view, limits: all, min_span: least, fit: Some(all), format, label }
 }
 type Fixed<'a> = (View, Format, &'a str);
@@ -584,7 +584,7 @@ fn fixed(
 }
 
 /// "-" for a value that is not known.
-fn number(v: f64, decimals: usize, unit: &str) -> String {
+pub(super) fn number(v: f64, decimals: usize, unit: &str) -> String {
     if v.is_finite() {
         format!("{v:.decimals$} {unit}")
     } else {

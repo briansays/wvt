@@ -7,7 +7,7 @@ use wvt_io::session::Bookmark;
 use wvt_io::sigmf_annotate::{meta_path, replace_annotations};
 use wvt_io::snapshot::SnapPlot;
 
-use super::table::table;
+use super::super::table::table;
 use super::*;
 use crate::ui::fields::number as number_field;
 use crate::ui::pictures::pointer_note;
@@ -418,7 +418,7 @@ impl Analysis {
         tab.fit_to(time, freq);
         let (x, y) = (
             over(&mut tab.x, time, time.span() * 1e-6, SECONDS, "Time"),
-            over(&mut tab.y, freq, freq.span() * 1e-6, HZ, "Frequency"),
+            over(&mut tab.y, freq, freq.span() * 1e-6, HZ, ""),
         );
         let (picture, selected) = (&mut self.map, self.signal);
         let mut clicked = None;

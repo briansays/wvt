@@ -130,6 +130,7 @@ impl App {
                 }
             }
             annotations(p, v);
+            self.suppression.highlight(p);
             self.on_freqs(p);
             if self.viewer.show_time_markers {
                 for (t, name) in self.viewer.time_markers.iter_mut().zip(["T1", "T2"]) {

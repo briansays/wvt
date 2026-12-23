@@ -19,6 +19,7 @@ use egui::{ColorImage, Context, Event, ViewportCommand};
 use wvt_common::{log, log_error, log_info, os};
 use wvt_dsp::analysis::AnaKind;
 use wvt_dsp::live_detect::SignalOptions;
+use wvt_dsp::suppress::Settings;
 use wvt_io::recorder::RecordConfig;
 use wvt_io::snapshot::RgbImage;
 use wvt_live::device::StreamConfig;
@@ -56,6 +57,8 @@ pub struct Start {
     pub audio: AudioStart,
     /// Open the Analysis window on this tab, with these settings (KEY=VALUE,...).
     pub analysis: Option<(AnaKind, String)>,
+    /// Open the Suppression window with these settings.
+    pub suppression: Option<Settings>,
     /// Open the generator window, with this waveform.
     pub open_generator: bool,
     pub waveform: Option<WaveformParams>,
@@ -148,6 +151,9 @@ impl Program {
                 app.export.open_for(&app.viewer);
             }
             app.restore();
+            if let Some(settings) = &start.suppression {
+                app.suppression.open_with(settings);
+            }
             if let Some((tab, options)) = &start.analysis {
                 if let Err(e) = app.analysis.open_on(*tab, options, app.viewer.fs) {
                     log_error!("main", "--analyze-opt: {e}");
@@ -219,9 +225,7 @@ impl Program {
         if !self.session_out.is_empty() {
             let saved = match self.app.live.on {
                 true => Err("no file is open".into()),
-                false => {
-                    self.app.viewer.save_session(&self.session_out, false, self.app.analysis.to_json(&self.app.viewer))
-                }
+                false => self.app.save_session(&self.session_out, false),
             };
             match saved {
                 Ok(()) => log::status("main", format_args!("session {} written", self.session_out)),

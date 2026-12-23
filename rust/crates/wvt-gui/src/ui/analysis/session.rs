@@ -7,10 +7,10 @@ use super::*;
 
 const ROW_BITS: f64 = 4096.0;
 
-fn object<const N: usize>(fields: [(&str, Json); N]) -> Json {
+pub(in crate::ui) fn object<const N: usize>(fields: [(&str, Json); N]) -> Json {
     Json::Object(fields.map(|(k, v)| (k.into(), v)).into())
 }
-fn t(s: &str) -> Json {
+pub(in crate::ui) fn t(s: &str) -> Json {
     Json::String(s.into())
 }
 fn int(v: i64) -> Json {
@@ -21,9 +21,9 @@ fn count(v: usize) -> Json {
 }
 
 /// An object to read, with the limits of each number.
-struct From<'a>(&'a Json);
+pub(in crate::ui) struct From<'a>(pub(in crate::ui) &'a Json);
 impl From<'_> {
-    fn num(&self, key: &str, default: f64, lo: f64, hi: f64) -> f64 {
+    pub(in crate::ui) fn num(&self, key: &str, default: f64, lo: f64, hi: f64) -> f64 {
         let v = self.0.number(key, default);
         if v.is_finite() {
             v.clamp(lo, hi)
@@ -40,7 +40,7 @@ impl From<'_> {
     fn pow2(&self, key: &str, default: i64, lo: i64, hi: i64) -> i64 {
         (next_pow2(self.int(key, default, lo as f64, hi as f64)) as i64).clamp(lo, hi)
     }
-    fn on(&self, key: &str, default: bool) -> bool {
+    pub(in crate::ui) fn on(&self, key: &str, default: bool) -> bool {
         self.0.boolean(key, default)
     }
     fn one_of<T: Copy, const N: usize>(&self, key: &str, all: [T; N], name: fn(T) -> &'static str, default: T) -> T {

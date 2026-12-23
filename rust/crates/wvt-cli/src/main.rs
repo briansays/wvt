@@ -815,9 +815,8 @@ impl wvt_gui::DeviceBook for Devices {
 #[cfg(feature = "window")]
 fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let cfg = &setup.cfg;
-    if !o.suppress.is_empty() {
-        return Err(usage("the window of wvt-rs does not have this yet: use wvt for --suppress without --extract-out"));
-    }
+    let suppression = (!o.suppress.is_empty()).then(|| file_runs::suppression(o.suppress.as_ref()));
+    let suppression = suppression.and_then(|r| r.map_err(|e| log_error!("main", "--suppress: {e}")).ok());
     if o.gpu == GpuMode::On {
         return Err(Exit::error(1, "gpu", "wvt-rs does not use the GPU yet: drop --gpu on (and WVT_GPU, gpu)"));
     }
@@ -895,6 +894,7 @@ fn window(setup: &Setup, o: &Options, limits: &TxLimits, file: Option<&BStr>, pu
         channel: o.chan,
         export: o.export_window,
         analysis: o.analyze.map(|kind| (kind, o.analyze_opts.to_string())),
+        suppression,
         audio: wvt_gui::AudioStart {
             play: o.have_audio.then(|| audio_params(o)),
             device: o.audio_device.to_string(),

@@ -10,6 +10,8 @@ mod pictures;
 mod siggen;
 mod spectrum;
 mod stream;
+mod suppress;
+mod table;
 #[cfg(test)]
 mod tests;
 mod times;
@@ -37,6 +39,7 @@ use fields::{
 use live::Live;
 pub use live::{DeviceBook, LiveDefaults};
 use siggen::{Generator, Wish};
+use suppress::Suppression;
 pub use transmit::GeneratorDefaults;
 pub use windows::{rgb, Area, Snapshots};
 use wvt_live::device::StreamConfig;
@@ -77,6 +80,7 @@ pub struct App {
     pub export: Export,
     pub audio: Audio,
     pub analysis: Analysis,
+    pub suppression: Suppression,
     pub siggen: Generator,
     /// A menu of a plot changed the view.
     view_set: bool,
@@ -89,6 +93,7 @@ impl App {
         let audio = Audio::new(&viewer.defaults);
         let siggen = Generator::new(generator, &viewer);
         let analysis = Analysis::new(viewer.wake.clone());
+        let suppression = Suppression::new(&viewer.wake);
         let export = Export::new(&viewer.defaults);
         let snapshots = Snapshots::new(viewer.defaults.snapshot_folder.as_ref());
         App {
@@ -107,6 +112,7 @@ impl App {
             export,
             audio,
             analysis,
+            suppression,
             siggen,
             view_set: false,
             fps: 0.0,
@@ -115,13 +121,20 @@ impl App {
 
     /// The plots or the analysis are not complete.
     pub fn busy(&self) -> bool {
-        !self.live.on && (self.viewer.busy() || self.analysis.busy())
+        !self.live.on && (self.viewer.busy() || self.analysis.busy() || self.suppression.busy())
     }
     /// The windows get what the session that was opened says about them.
     pub fn restore(&mut self) {
         if let Some(a) = self.viewer.analysis.take() {
             self.analysis.restore(&a, &mut self.viewer);
         }
+        if let Some(s) = self.viewer.suppress.take() {
+            self.suppression.restore(&s);
+        }
+    }
+    pub fn save_session(&self, path: &[u8], overwrite: bool) -> Result<(), String> {
+        let windows = [self.analysis.to_json(&self.viewer), self.suppression.to_json()];
+        self.viewer.save_session(path, overwrite, windows)
     }
 
     // --- the source ---------------------------------------------------------
@@ -194,6 +207,7 @@ impl App {
         }
         self.restore();
         self.analysis.poll(&self.viewer);
+        self.suppression.poll(&self.viewer);
         self.siggen.poll(&mut self.viewer);
         if self.siggen.tx.on() || self.siggen.file.active() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
@@ -333,6 +347,9 @@ impl App {
             );
             let tip = "Measure and take apart the signal in a part of the recording";
             ui.add_enabled_ui(!live, |ui| toggle(ui, &mut self.analysis.open, "Analysis", "Ctrl+Y", tip));
+            let tip = "Find signals in the recording, choose some by their frequency, bandwidth, duration or power,\n\
+                       and suppress them in an exported copy of the recording.";
+            ui.add_enabled_ui(!live, |ui| toggle(ui, &mut self.suppression.open, "Suppression", "Ctrl+U", tip));
             let tip = "Make a waveform: write it to a file, show it in the live window, or transmit it";
             toggle(ui, &mut self.siggen.open, "Signal generator", "Ctrl+G", tip);
         });
@@ -807,6 +824,8 @@ impl App {
         self.audio.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D));
         let ctrl_y = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Y));
         self.analysis.open ^= ctrl_y && !self.live.on;
+        let ctrl_u = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::U));
+        self.suppression.open ^= ctrl_u && !self.live.on;
         self.siggen.open ^= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G));
         if ctrl_e && self.on_file() {
             self.export.toggle(&self.viewer);

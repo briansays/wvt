@@ -236,7 +236,7 @@ pub struct Shape {
 }
 
 /// \[t0, t1\] (s, file time) by \[f_lo, f_hi\] (absolute Hz), before the margins.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Box {
     pub t0: f64,
     pub t1: f64,
@@ -245,6 +245,17 @@ pub struct Box {
     /// With [`Params::shaped`], only these cells (grown by a cell and the margin,
     /// with the ramp around them) are suppressed. `None`: the whole box.
     pub shape: Option<Arc<Shape>>,
+}
+impl PartialEq for Box {
+    fn eq(&self, o: &Box) -> bool {
+        // The window compares its boxes in each frame: the cells only when they are not the same ones.
+        let same = |a: &Arc<Shape>, b: &Arc<Shape>| Arc::ptr_eq(a, b) || a == b;
+        let shapes = match (&self.shape, &o.shape) {
+            (Some(a), Some(b)) => same(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        (self.t0, self.t1, self.f_lo, self.f_hi) == (o.t0, o.t1, o.f_lo, o.f_hi) && shapes
+    }
 }
 
 /// The boxes of the signals that match `r`. `shapes`: one for each signal, or empty.

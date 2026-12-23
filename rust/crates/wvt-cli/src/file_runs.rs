@@ -194,7 +194,7 @@ pub fn analyze(path: &BStr, o: &Options, kind: AnaKind, json: bool) -> Run {
 }
 
 /// The settings of a --suppress file.
-fn suppression(path: &BStr) -> Result<Settings, String> {
+pub fn suppression(path: &BStr) -> Result<Settings, String> {
     let text = std::fs::read(os::to_path(&os::expand_home(path))).map_err(|_| format!("cannot read {path}"))?;
     let v = json::parse(&text).map_err(|e| format!("{path}: {e}"))?;
     Settings::default().with_json(&v).map_err(|e| format!("{path}: {e}"))

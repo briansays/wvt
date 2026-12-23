@@ -874,18 +874,17 @@ fn viewer_sessions() {
     let mut r = Random(5);
     let noise: Vec<u8> = (0..400_000).map(|_| r.below(256) as u8).collect();
     p.write("noise.cs8", noise);
-    // The Suppression window is not in wvt-rs yet: its settings are not in its sessions.
-    let viewer = |text: &str| {
-        let own = |l: &&str| !l.starts_with("  \"suppress\"");
-        text.lines().filter(own).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join("\n")
-    };
     let read = |k: usize, name: &str| {
         let dir = p.dirs[k].path().file_name().unwrap().to_str().unwrap();
         fs::read_to_string(p.dirs[k].path().join(name)).unwrap().replace(dir, "DIR")
     };
-    let same_view = |name: &str| assert_eq!(viewer(&read(0, name)), viewer(&read(1, name)), "{name}");
+    let same_view = |name: &str| assert_eq!(read(0, name), read(1, name), "{name}");
     let file = ["-f", "ci8", "-r", "1M", "-c", "433.92M", "noise.cs8"];
-    let cases: [&[&str]; 17] = [
+    let rules = r#"{"detect": {"nfft": 512, "gap_s": 0.002}, "rules": {"bw_hz": {"lo": 1000, "hi": 2e5}, "sk": {"lo": -1, "hi": 0.5}},
+        "attenuation_db": "full", "nfft": 2048, "method": "cancel", "shaped": false}"#;
+    p.write("rules.json", rules);
+    p.write("bad.json", r#"{"rules": {"width": {}}}"#);
+    let cases: [&[&str]; 19] = [
         &[],
         &["--view", "0.01:0.02", "--chan", "100k:50k"],
         &["--segment", "0.05:-1"],
@@ -904,6 +903,8 @@ fn viewer_sessions() {
         &["--analyze", "demod", "--analyze-opt", "mode=qpsk,rate=20k,differential=1,loop=0.1,bits=raster"],
         &["--analyze", "detect", "--analyze-opt", "nfft=512,threshold=12,gap-time=1m,min-bw=2k"],
         &["--analyze", "rangedoppler"],
+        &["--suppress", "rules.json"],
+        &["--suppress", "bad.json"],
     ];
     for (k, more) in cases.into_iter().enumerate() {
         let name = format!("s{k}.json");
@@ -935,6 +936,12 @@ fn viewer_sessions() {
         ("\"pattern\": \"\"", "\"pattern\": \"0xA5 01\""),
         ("\"reference\": \"mean\"", "\"reference\": \"pulse\""),
         ("\"per_decade\": 20", "\"per_decade\": 1"),
+        ("\"scope\": \"view\"", "\"scope\": \"segment\""),
+        ("\"show_others\": true", "\"show_others\": false"),
+        ("\"layout\": 0", "\"layout\": 2"),
+        ("\"pct\": 5", "\"pct\": 2000"),
+        ("\"sk_tol\": 0.3", "\"sk_tol\": 0.4"),
+        ("\"attenuation_db\": 40", "\"attenuation_db\": 33"),
         ("\"bookmarks\": []", "\"bookmarks\": [{\"name\": \"here\", \"t0_s\": 0.01, \"t1_s\": 0.02}]"),
     ] {
         assert!(s.contains(from), "no {from} in {s}");
@@ -942,7 +949,6 @@ fn viewer_sessions() {
     }
     p.write("changed.json", s);
     assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 0);
-    // Also the settings of the windows that wvt-rs does not have.
     assert_eq!(read(0, "again.json"), read(1, "again.json"));
 
     assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 1, "it is not replaced");
