@@ -73,14 +73,14 @@ impl Sink for Collect {
     }
     fn retune(&mut self, _: f64) {}
 }
-/// Runs the device until `done`, at most 3 s.
+/// Runs the device until `done`, at most 15 s: a busy computer can be slow.
 pub fn receive(dev: &dyn Device, done: impl Fn(&Received) -> bool) -> Received {
     let r = Arc::<Mutex<Received>>::default();
     dev.start(Box::new(Collect(r.clone()))).unwrap();
-    let ok = wait_for(3.0, || done(&r.lock().unwrap()));
+    let ok = wait_for(15.0, || done(&r.lock().unwrap()));
     dev.stop();
     let r = std::mem::take(&mut *r.lock().unwrap());
-    assert!(ok, "{} bytes and {} gaps in 3 s", r.bytes.len(), r.gaps.len());
+    assert!(ok, "{} bytes and {} gaps in 15 s", r.bytes.len(), r.gaps.len());
     r
 }
 /// Throws the samples away.

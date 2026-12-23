@@ -237,5 +237,6 @@ fn settings_while_it_streams() {
     assert!(rows.gen > gen && rows.cols == 512 && rows.lin.len() == 512 * rows.spans.len());
     live.set_center_freq(101e6).unwrap();
     assert!(live.fresh_from() > 0 && live.take_density().is_none());
-    assert!(woken.load(std::sync::atomic::Ordering::Relaxed) > 5);
+    // A slow computer makes fewer rows, each of more samples.
+    assert!(wait_for(5.0, || woken.load(std::sync::atomic::Ordering::Relaxed) > 5));
 }

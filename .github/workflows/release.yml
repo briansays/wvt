@@ -75,7 +75,7 @@ jobs:
           echo "IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Self-tests
         working-directory: rust
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Make the package
         run: |
           case $GITHUB_REF in refs/tags/v*) version=${GITHUB_REF_NAME#v} ;; *) version= ;; esac
@@ -126,7 +126,7 @@ jobs:
         working-directory: rust
       - name: Self-tests
         working-directory: rust
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Make the package
         run: |
           $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME -replace '^v', '' } else { '' }
