@@ -28,7 +28,8 @@ if ($bad) { throw "these need the debug C runtime: $($bad.Name -join ', ')" }
 # The manifest and the version of src/app/wvt.rc.
 foreach ($exe in 'wvt.exe', 'iqgen.exe') {
     $path = Join-Path $dir $exe
-    if ((Get-Item $path).VersionInfo.ProductName -ne 'wvt') { throw "$exe has no version information" }
+    # The number: .NET leaves out all the texts when there is no FileVersion among them.
+    if ((Get-Item $path).VersionInfo.FileMajorPart -lt 1) { throw "$exe has no version information" }
     if (-not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path)).Contains('longPathAware')) { throw "$exe has no manifest" }
 }
 foreach ($file in 'MANUAL.md', 'LICENSE', 'THIRD_PARTY_RUST.md', 'manual\layout.png', 'examples\wvt.conf.example') {
@@ -46,9 +47,15 @@ Run 'wvt.exe' ($common + @('--device', 'sim', '-c', '100M', '-r', '1M', '--no-gu
 # The renderer of Windows in software (WARP) is enough for both pictures.
 Run 'wvt.exe' ($common + @("$data\a.sigmf-meta", '--headless', '--screenshot', "$data\a.ppm"))
 Run 'wvt.exe' ($common + @("$data\a.sigmf-meta", '--screenshot', "$data\b.ppm"))
+# 1 s of audio is 96 kB.
 foreach ($file in 'a.wav', 'a.ppm', 'b.ppm') {
-    if ((Get-Item (Join-Path $data $file)).Length -lt 100000) { throw "$file is too small" }
+    if ((Get-Item (Join-Path $data $file)).Length -lt 90000) { throw "$file is too small" }
 }
 if ((Get-ChildItem "$data\rec_*.sigmf-data").Length -ne 4000000) { throw 'the recording is not complete' }
-Remove-Item -Recurse -Force $dest
+if (Get-Process wvt, iqgen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" }) { throw 'a program still runs' }
+# Windows can hold a program for a moment after its end (the virus scanner).
+for ($i = 0; (Test-Path $dest) -and $i -lt 10; $i++) {
+    Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
+    if (Test-Path $dest) { Start-Sleep 1 }
+}
 Write-Host 'the package is good'

@@ -100,7 +100,7 @@ With the vendor SDKs, put `-f docker/compose.vendor.yaml` before the last `-f`.
 
 ## Windows
 
-You need Visual Studio 2022 with **Desktop development with C++**, Rust, and for the ZIP also Python 3
+You need Visual Studio 2022 or later with **Desktop development with C++**, Rust, and for the ZIP also Python 3
 and vcpkg (`VCPKG_ROOT`), which supplies librtlsdr. In PowerShell:
 
 ```powershell
@@ -109,7 +109,8 @@ rust\package\windows.ps1 -UhdDir "C:\Program Files\UHD" -BbApiDir C:\sdk\bb_api 
 ```
 
 The ZIP has `wvt.exe`, `iqgen.exe`, their DLLs, the Microsoft C++ runtime, the documents and
-`examples\`. `-NoRtlsdr` needs no vcpkg. `-Cuda` adds the GPU; no one has tried this yet.
+`examples\`. `rust\package\windows-check.ps1` starts its programs from an empty folder; it opens a
+window, so run it on a desktop and not through SSH. `-NoRtlsdr` needs no vcpkg. `-Cuda` adds the GPU; no one has tried this yet.
 
 ## The licenses in a package
 

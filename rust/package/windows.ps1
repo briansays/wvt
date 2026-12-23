@@ -3,7 +3,7 @@
 Makes the Windows package of the Rust wvt: wvt-<version>-windows-x64.zip.
 
 .DESCRIPTION
-It needs Visual Studio 2022 with "Desktop development with C++", Rust, Python 3, and vcpkg for
+It needs Visual Studio 2022 or later with "Desktop development with C++", Rust, Python 3, and vcpkg for
 librtlsdr. The ZIP has wvt.exe, iqgen.exe, their DLLs, the Microsoft C++ runtime, the documents and
 the examples, like that of scripts\build.ps1 -Package.
 #>
@@ -71,8 +71,13 @@ if ($Cuda) { $features += 'gpu' }
 
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $Out 'target' }
 $list = $features -join ','
+# Named, so that Windows on ARM makes the same package.
+$target = 'x86_64-pc-windows-msvc'
 Push-Location (Join-Path $root 'rust')
-try { Run 'cargo' @('build', '--release', '--locked', '-p', 'wvt-cli', '--features', $list) }
+try {
+    Run 'rustup' @('target', 'add', $target)
+    Run 'cargo' @('build', '--release', '--locked', '-p', 'wvt-cli', '--target', $target, '--features', $list)
+}
 finally { Pop-Location }
 
 # A folder in the ZIP, so that it does not spill its files.
@@ -80,7 +85,7 @@ $name = "wvt-$Version-windows-x64"
 $folder = Join-Path $Out $name
 if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
 New-Item -ItemType Directory $folder | Out-Null
-$release = Join-Path $env:CARGO_TARGET_DIR 'release'
+$release = Join-Path $env:CARGO_TARGET_DIR "$target\release"
 Copy-Item (Join-Path $release 'wvt-rs.exe') (Join-Path $folder 'wvt.exe')
 Copy-Item (Join-Path $release 'iqgen.exe') $folder
 $dlls | ForEach-Object { Copy-Item $_.FullName $folder }
@@ -95,7 +100,7 @@ Copy-Item (Join-Path $crt.FullName '*.dll') $folder
 
 # Not config\: wvt would take that folder next to the program for its configuration.
 Run 'python' @((Join-Path $PSScriptRoot 'documents.py'), $folder, (Join-Path $folder 'examples'),
-    'x86_64-pc-windows-msvc', $list)
+    $target, $list)
 
 $zip = Join-Path $Out "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip }

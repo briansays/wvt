@@ -28,9 +28,16 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 impl Gpu {
     fn new(size: [u32; 2]) -> Result<Gpu, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .map_err(|e| e.to_string())?;
+        // OpenGL only when there is nothing else: a driver of it can crash without a desktop (that
+        // of VMware on Windows did), and an instance starts the drivers of all its backends.
+        let adapter = |backends| {
+            let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle();
+            wanted.backends = backends;
+            let instance = wgpu::Instance::new(wanted);
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        };
+        let adapter =
+            adapter(wgpu::Backends::PRIMARY).or_else(|_| adapter(wgpu::Backends::GL)).map_err(|e| e.to_string())?;
         let wanted = wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&wanted)).map_err(|e| e.to_string())?;
         let most = device.limits().max_texture_dimension_2d;
