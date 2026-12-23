@@ -543,7 +543,8 @@ std::function<void(Run&, bool)> uhdSession() {
             } else if ((o.kind == 6 || o.kind == 7 || o.kind == 10) && tx) {
                 if (o.kind == 6) ok = tx->setCenterFreq(o.value, err);
                 if (o.kind == 7) ok = tx->setGain(o.value, err);
-                if (o.kind == 10) {
+                // After an error nothing starts it again: whether a packet still goes out is chance.
+                if (o.kind == 10 && tx->fatalError().empty()) {
                     const double w = 2 * M_PI * 50e3 / tx->sampleRate();
                     const float a = (float)o.value;
                     ok = tx->start(
@@ -563,6 +564,10 @@ std::function<void(Run&, bool)> uhdSession() {
                         setOrUnset(v + "_OFF", off);
                         ok = tx->setCenterFreq(o.tx.fc, err);
                         setOrUnset(v + "_OFF", "");
+                        // After an error it goes quiet by itself, on its own thread.
+                        const auto end = Clock::now() + std::chrono::seconds(5);
+                        for (s.burst = true; !tx->fatalError().empty() && s.burst && Clock::now() < end; uhd_sim_tx_state(&s))
+                            std::this_thread::sleep_for(std::chrono::microseconds(200));
                         r.line("retuned", (ok ? "ok" : err) + (tx->setGain(o.tx.gain, err) ? "" : err));
                         if (rx && tx->fatalError().empty()) r.line("both", stream(*rx, 16000, true, {1, 20}));
                         txState();
