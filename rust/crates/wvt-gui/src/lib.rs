@@ -17,8 +17,11 @@ use std::time::Duration;
 use bstr::{BStr, BString};
 use egui::{ColorImage, Context, Event, ViewportCommand};
 use wvt_common::{log, log_error, log_info, os};
+use wvt_dsp::live_detect::SignalOptions;
+use wvt_io::recorder::RecordConfig;
 use wvt_io::snapshot::RgbImage;
 use wvt_live::device::StreamConfig;
+use wvt_live::publish::PublishConfig;
 
 use ui::App;
 pub use ui::{About, AudioStart, DeviceBook, LiveDefaults};
@@ -50,6 +53,12 @@ pub struct Start {
     pub audio: AudioStart,
     /// Stream from this device; there is no file then.
     pub device: Option<StreamConfig>,
+    pub record: Option<RecordConfig>,
+    pub publish: Option<PublishConfig>,
+    /// Mark the signals of the stream.
+    pub detect: Option<SignalOptions>,
+    /// `record` waits for a signal.
+    pub record_on_signal: bool,
 
     /// Write one of these when the plots are complete, and end. Empty = not.
     pub screenshot: BString,
@@ -99,6 +108,17 @@ impl Program {
                     (v.fs, v.fc) = (app.live.stats.rate, app.live.stats.fc);
                     v.set_channel(offset, bw);
                 }
+                let on_signal = start.record.as_ref().filter(|_| start.record_on_signal);
+                if let Some(o) = start.detect {
+                    app.live.detect(o, start.channel.is_some(), on_signal);
+                }
+                // The log has the reason when one of these fails.
+                if let (Some(c), None) = (&start.record, on_signal) {
+                    app.live.start_recording(c, v);
+                }
+                if let Some(c) = &start.publish {
+                    app.live.start_publishing(c, v);
+                }
             }
         } else if !start.file.is_empty() {
             log_info!("main", "opening {}", start.file);
@@ -116,9 +136,8 @@ impl Program {
                 app.export.open_for(&app.viewer);
             }
         }
-        if start.device.is_none() {
-            app.audio.start(&start.audio, &mut app.viewer);
-        }
+        let live = app.live.on.then_some(&app.live);
+        app.audio.start(&start.audio, &mut app.viewer, live);
         let (screenshot, session_out) = (start.screenshot.clone(), start.session_out.clone());
         Program { app, screenshot, session_out, frame: 0, idle: 0, ok: true, done: false }
     }

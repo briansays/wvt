@@ -40,9 +40,8 @@ Phases 0 (the workspace and the bridge), 1 (files and parsers), 2 (signal
 processing on the CPU, the generator and the audio) and 3 (the network and `wvt-rs`)
 are done. Phase 4, the radios, is done with simulated libraries: the tests with real
 hardware come before phase 6. Of phase 5, the window, the viewer of recordings, the export of a
-region and the audio of a recording are done, and of the live window the device, the spectrum, the
-waterfall and the density. Its recording, publishing, signal detection and audio, then the generator,
-the analysis and the suppression follow.
+region, the audio and the live window are done (the live window with simulated devices); the
+generator, the analysis and the suppression follow.
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
 
@@ -95,12 +94,11 @@ crates stay at the `rust-version` of `Cargo.toml`.
 | C++ | Rust | Ported from |
 |---|---|---|
 | `app/app`, `app/app_menu`, `app/app_audio`, `app/app_export`, `app/app_measure`, `app/app_session`, `app/app_snapshot` (the file mode) | `wvt_gui` | 7f45085 |
-| `app/app_live` (the device, the plots) | `wvt_gui::ui::{live, device}`, `history` | 7f45085 |
+| `app/app_live` | `wvt_gui::ui::{live, device, stream}`, `history` | 7f45085 |
 | ImPlot | `wvt_gui::plot`, `axis` | |
 | `app/platform_headless`, `app/sw_renderer` | `wvt_gui::offscreen` | |
 
-Not in the window yet, so there is no button for it: recording, publishing, signal detection and audio
-of a live stream, the Analysis and the Suppression windows, and the generator. A session that wvt-rs
+Not in the window yet, so there is no button for it: the Analysis and the Suppression windows, and the generator. A session that wvt-rs
 opens keeps the settings of the last two when it is saved.
 
 - `ui/tests.rs` moves a made-up mouse over the whole window and finds the controls by their
@@ -218,8 +216,8 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **Binary numbers in a format file** (`match.type = u8 @ 4 == 0b1`) are an error on every
   system. In C++ it depends on `strtol`: glibc takes them from 2.38 on, macOS does not.
 - **A publisher that fails** closes its socket at once, not when the stream stops.
-- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: in the window
-  `--record`, `--publish`, `--live-detect` and the audio of a device, the other windows, and `--gpu on`. `--help` has no part about the mouse and the keys.
+- **`wvt-rs`** has all the options of wvt and says which ones it cannot do yet: the other
+  windows, and `--gpu on`. `--help` has no part about the mouse and the keys.
 - **The size of the window** is in points of the display when `ui.scale` is 1, so `--geometry`
   gives the same size on a Retina display and on another one. In C++ it is in pixels.
 - **`--headless --screenshot`** needs a graphics driver; on Linux, that of Mesa in software is

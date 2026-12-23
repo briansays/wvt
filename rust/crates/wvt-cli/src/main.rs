@@ -172,9 +172,9 @@ fn run(all: Vec<OsString>) -> Run {
             print(table.help(
                 "usage: wvt-rs [options] [file]\n\n\
                  The functions of wvt that need no window: --analyze-out, --extract-out, --audio-out, --gen-out,\n\
-                 --no-gui with --record or --publish, and the lists; and the viewer of recordings, if wvt-rs is\n\
-                 built with it. The options are those of wvt; the ones for the live window, the generator, the\n\
-                 Analysis window and the GPU have no function in wvt-rs yet.\n",
+                 --no-gui with --record or --publish, and the lists; and the window for recordings and live\n\
+                 streams, if wvt-rs is built with it. The options are those of wvt; the ones for the generator,\n\
+                 the Analysis window and the GPU have no function in wvt-rs yet.\n",
             ));
             return Ok(());
         }
@@ -698,6 +698,17 @@ fn audio_params(o: &Options) -> AudioParams {
     AudioParams { offset, bw, deemphasis, ..o.audio }
 }
 
+/// The options start with the values of the configuration file.
+fn record_config(o: &Options, prefix: &BString) -> RecordConfig {
+    RecordConfig {
+        name: OutputName::Prefix(prefix.clone()),
+        container: o.container,
+        blue: o.blue.layout(),
+        cf32: o.cf32,
+        max_seconds: o.max_seconds,
+        ..Default::default()
+    }
+}
 fn run_files_and_streams(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let audio = audio_params(o);
     let have = |s: &BString| !s.is_empty();
@@ -748,14 +759,7 @@ fn run_files_and_streams(setup: &Setup, o: &Options, file: Option<&BStr>, publis
         if o.record.is_none() && publish.is_none() {
             return Err(usage("--no-gui needs --record or --publish"));
         }
-        let record = o.record.as_ref().map(|prefix| RecordConfig {
-            name: OutputName::Prefix(prefix.clone()),
-            container: o.container,
-            blue: o.blue.layout(),
-            cf32: o.cf32,
-            max_seconds: o.max_seconds,
-            ..Default::default()
-        });
+        let record = o.record.as_ref().map(|prefix| record_config(o, prefix));
         let (offset, half) = o.chan.map_or((0.0, o.dev.rate), |(offset, bw)| (offset, bw / 2.0));
         let signal = o
             .record_on_signal
@@ -806,10 +810,6 @@ impl wvt_gui::DeviceBook for Devices {
 fn window(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<PublishConfig>) -> Run {
     let cfg = &setup.cfg;
     let missing = [
-        (o.record.is_some(), "--record with a window"),
-        (publish.is_some(), "--publish with a window"),
-        (o.live_detect, "--live-detect"),
-        (o.have_device && o.have_audio, "--audio with --device"),
         (o.have_gen, "the signal generator"),
         (o.analyze.is_some(), "--analyze without --analyze-out"),
         (!o.suppress.is_empty(), "--suppress without --extract-out"),
@@ -837,6 +837,9 @@ fn window(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<Publi
         format_folder: setup.dir.path.clone(),
         format: cfg.zmq_format.clone(),
         address: cfg.zmq_address.clone(),
+        record: record_config(o, &wvt_common::os::join(&cfg.recording_folder, &cfg.recording_name)),
+        publish_format: cfg.publish_format.clone(),
+        publish_ttl: cfg.zmq_ttl,
     };
     let pixels = |v: i64| u32::try_from(v).unwrap_or(0);
     let start = wvt_gui::Start {
@@ -855,6 +858,10 @@ fn window(setup: &Setup, o: &Options, file: Option<&BStr>, publish: Option<Publi
         },
         live,
         device: o.have_device.then(|| o.dev.clone()),
+        record: o.record.as_ref().map(|prefix| record_config(o, prefix)),
+        publish,
+        detect: (o.live_detect || o.record_on_signal).then_some(o.signal),
+        record_on_signal: o.record_on_signal,
         build: env!("WVT_BUILD").into(),
         scale: o.scale.clamp(0.5, 4.0),
         size: (pixels(o.size.0), pixels(o.size.1)),

@@ -44,6 +44,17 @@ impl LiveSignals {
         self.trigger.arm(self.pos);
         self.recordings = 0;
     }
+    /// It waits for a signal, or records one.
+    pub fn armed(&self) -> bool {
+        self.trigger.armed()
+    }
+    /// Ends the recording of a signal too.
+    pub fn disarm(&mut self, live: &mut LiveEngine) {
+        if self.trigger.recording() {
+            live.stop_recording();
+        }
+        self.trigger.disarm();
+    }
     pub fn recording(&self) -> bool {
         self.trigger.recording()
     }
@@ -55,7 +66,8 @@ impl LiveSignals {
         &self.detector
     }
 
-    fn reset(&mut self) {
+    /// Forgets the signals, and learns the noise again.
+    pub fn reset(&mut self) {
         self.detector.reset();
         self.updated_at = self.pos;
     }

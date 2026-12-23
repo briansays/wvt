@@ -9,6 +9,7 @@ use wvt_common::num::{fmt_g, fmt_si};
 use wvt_common::{log_debug, log_error, log_info, log_warn};
 use wvt_dsp::density::{fast_db, DensityImage};
 use wvt_dsp::filter::WindowType;
+use wvt_io::recorder::RecordConfig;
 use wvt_io::snapshot::SnapPlot;
 use wvt_live::device::{self, Caps, DeviceInfo, GainRange, StreamConfig};
 use wvt_live::live::{LiveEngine, LiveParams, Stats};
@@ -16,6 +17,7 @@ use wvt_net::format::{self, StreamFormat};
 
 use super::fields::{choose, label, number, options, row, si_field, width};
 use super::spectrum::{color_bar, color_bar_width, db_fields, key, split, AVG, PEAK};
+use super::stream::Outputs;
 use super::{App, HOVER};
 use crate::axis::{Format, View};
 use crate::colormap;
@@ -59,6 +61,10 @@ pub struct LiveDefaults {
     /// The message format of the device ZMQ stream, and its address for the built-in one.
     pub format: String,
     pub address: String,
+    pub record: RecordConfig,
+    /// Of the publisher.
+    pub publish_format: String,
+    pub publish_ttl: u8,
 }
 impl Default for LiveDefaults {
     fn default() -> Self {
@@ -69,6 +75,9 @@ impl Default for LiveDefaults {
             format_folder: BString::default(),
             format: String::new(),
             address: String::new(),
+            record: RecordConfig::default(),
+            publish_format: String::new(),
+            publish_ttl: 1,
         }
     }
 }
@@ -102,6 +111,7 @@ pub struct Live {
     scan: Option<Receiver<Vec<DeviceInfo>>>,
     pub(super) formats: Formats,
     pub error: String,
+    pub(super) out: Outputs,
 
     pub params: LiveParams,
     pub history_rows: usize,
@@ -149,6 +159,7 @@ impl Live {
             scan: None,
             formats: Formats { list: Vec::new(), folder: d.format_folder.clone() },
             error: String::new(),
+            out: Outputs::new(d),
             params: d.params,
             history_rows: d.history,
             spec_avg: 8,
@@ -365,6 +376,7 @@ impl Live {
             self.rows_received += r.spans.len();
             h.push(&r, self.spec_avg);
         }
+        self.poll_signals(&r, v);
         self.auto_range(v);
         if self.fit_level && self.history.is_some() {
             v.level = View::new(f64::from(v.db.0) - 5.0, f64::from(v.db.1) + 10.0);
@@ -557,6 +569,7 @@ impl App {
             let tip = "A logarithmic color scale shows rare signals. Off: in proportion to the time.";
             row(ui, "Log colors", tip, |ui| ui.add_enabled(on, egui::Checkbox::without_text(&mut l.density_log)));
         });
+        l.signal_controls(ui, v);
     }
 
     fn live_freqs<'a>(v: &Viewer, freq: &'a mut View, format: Format) -> Axis<'a> {
@@ -626,6 +639,7 @@ impl App {
                 }
             }
             self.on_freqs(p);
+            self.live.draw_signals(p, dt);
             if let Some(a) = self.live.hover_ago.0 {
                 p.hline(a, HOVER);
             }
@@ -671,6 +685,6 @@ impl App {
                 right += &format!(" ({} lost)", fmt_si(t.dropped as f64, "S", 3));
             }
         }
-        (s, right)
+        (s, right + &l.output_status())
     }
 }

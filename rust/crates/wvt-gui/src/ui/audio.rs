@@ -1,9 +1,9 @@
-//! The audio window: demodulates a channel of the recording and plays it, or writes a part of the
-//! recording to a WAV file.
+//! The audio window: demodulates a channel of the recording or of the live stream and plays it, or
+//! writes it to a WAV file.
+use std::sync::Arc;
+
 use bstr::{BStr, ByteSlice};
-use egui::{
-    Color32, ComboBox, Context, ProgressBar, RichText, ScrollArea, Slider, SliderClamping, TextEdit, Ui, Window,
-};
+use egui::{Color32, ComboBox, Context, ProgressBar, RichText, ScrollArea, Slider, SliderClamping, Ui, Window};
 use wvt_audio::demod::{AudioMode, AudioParams, Deemphasis};
 use wvt_audio::engine::{AudioEngine, Output, Stats};
 use wvt_audio::export::{self, WavExportConfig, WavExportJob};
@@ -13,9 +13,11 @@ use wvt_common::{log_error, os};
 use wvt_dsp::engine::Source;
 use wvt_io::wav::wav_path;
 
+use super::device::tip;
 use super::fields::{choose, row, si_field, weak, width, ERROR, GOOD, LINE, WARN};
+use super::live::Live;
+use super::stream::{prefix_field, red_button, RECORDING};
 use crate::axis::View;
-use crate::dialogs;
 use crate::plot::{em, Plot};
 use crate::viewer::{Defaults, Viewer};
 
@@ -120,7 +122,7 @@ impl Audio {
             message: String::new(),
         }
     }
-    pub fn start(&mut self, s: &AudioStart, v: &mut Viewer) {
+    pub fn start(&mut self, s: &AudioStart, v: &mut Viewer, live: Option<&Live>) {
         self.device.clone_from(&s.device);
         self.volume_db = s.volume_db.clamp(-60.0, 20.0);
         let Some(p) = s.play else { return };
@@ -130,7 +132,9 @@ impl Audio {
             v.demod.chan.bw = p.bw;
         }
         self.open = true;
-        if v.file.is_some() {
+        if let Some(l) = live.filter(|l| l.running()) {
+            self.play_live(v, l, true);
+        } else if live.is_none() && v.file.is_some() {
             self.play(v, None);
         }
     }
@@ -140,7 +144,8 @@ impl Audio {
     }
     /// The playhead moves, or a file is being written.
     pub fn moving(&self) -> bool {
-        self.written.active || self.stats.as_ref().is_some_and(|s| !s.paused && !s.finished)
+        // A live stream wakes the window by itself.
+        self.written.active || self.stats.as_ref().is_some_and(|s| !s.live && !s.paused && !s.finished)
     }
 
     pub fn set_mode(&mut self, mode: AudioMode, v: &mut Viewer) {
@@ -169,36 +174,61 @@ impl Audio {
         }
     }
 
-    /// From a sample, or from the start of the range.
-    pub fn play(&mut self, v: &mut Viewer, from: Option<i64>) {
+    /// The engine, for the channel of the viewer.
+    fn prepare(&mut self, v: &mut Viewer) -> &mut AudioEngine {
         if self.follow && !v.demod.chan_on {
             v.demod.chan_on = true;
             v.demod.chan.bw = self.params.bw.min(v.fs);
         }
         self.sync_channel(v);
+        let wake = v.wake.clone();
+        let engine = self.engine.get_or_insert_with(|| AudioEngine::new(move || wake()));
+        engine.set_volume(self.volume_db, self.mute);
+        engine
+    }
+    fn started(&mut self, r: Result<(), String>, v: &mut Viewer) -> bool {
+        self.stats = self.engine.as_ref().and_then(AudioEngine::stats);
+        self.error = r.err().unwrap_or_default();
+        if self.error.is_empty() {
+            self.message.clear();
+            return true;
+        }
+        log_error!("app", "audio: {}", self.error);
+        v.status = format!("Audio: {}", self.error);
+        false
+    }
+    /// The stream of a device. `card`: it needs the sound card.
+    pub fn play_live(&mut self, v: &mut Viewer, live: &Live, card: bool) -> bool {
+        self.prepare(v);
+        let output = match card {
+            _ if cfg!(test) => Output::None,
+            true => Output::Require(&self.device),
+            false => Output::Optional(&self.device),
+        };
+        let r = match (&mut self.engine, live.engine.ring()) {
+            (Some(engine), Some(ring)) => {
+                let r = engine.start_live(ring, live.stats.fmt, live.stats.rate, &self.params, output);
+                engine.note_fresh(live.engine.fresh_from());
+                r
+            }
+            _ => Err("start a device first".into()),
+        };
+        self.started(r, v)
+    }
+    /// From a sample, or from the start of the range.
+    pub fn play(&mut self, v: &mut Viewer, from: Option<i64>) {
+        self.prepare(v);
         let mut range = self.samples(v);
         if let Some(from) = from.filter(|s| !(range.0..range.1).contains(s)) {
             range = (from, v.seg.1);
         }
-        let wake = v.wake.clone();
-        let engine = self.engine.get_or_insert_with(|| AudioEngine::new(move || wake()));
-        engine.set_volume(self.volume_db, self.mute);
         self.source = v.source();
         // The tests have no sound card.
         let output = if cfg!(test) { Output::None } else { Output::Require(&self.device) };
         let from = from.unwrap_or(range.0);
-        match engine.start_file(&self.source, range, from, self.looped, &self.params, output) {
-            Ok(()) => {
-                self.error.clear();
-                self.message.clear();
-            }
-            Err(e) => {
-                log_error!("app", "audio: {e}");
-                v.status = format!("Audio: {e}");
-                self.error = e;
-            }
-        }
-        self.stats = engine.stats();
+        let Some(engine) = &mut self.engine else { return };
+        let r = engine.start_file(&self.source, range, from, self.looped, &self.params, output);
+        self.started(r, v);
     }
     /// Shift+click on a plot.
     pub fn play_from(&mut self, t: f64, v: &mut Viewer) {
@@ -270,10 +300,12 @@ impl Audio {
     }
 
     /// Before the plots of a frame.
-    pub(super) fn poll(&mut self, ctx: &Context, v: &mut Viewer) {
+    pub(super) fn poll(&mut self, ctx: &Context, v: &mut Viewer, live: Option<&Live>) {
         self.poll_wav(v);
         if !self.running() {
             (self.stats, self.playhead) = (None, None);
+        } else if let Some(l) = live {
+            self.poll_live(ctx, v, l);
         } else if self.source != v.source() {
             self.stop("Audio stopped (source changed)");
         } else {
@@ -284,6 +316,22 @@ impl Audio {
         if self.moving() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
+    }
+    fn poll_live(&mut self, ctx: &Context, v: &mut Viewer, live: &Live) {
+        let playing = self.engine.as_ref().and_then(AudioEngine::live_ring).cloned();
+        let Some(ring) = live.engine.ring() else {
+            self.stop("Audio stopped (device stopped)");
+            return;
+        };
+        // The device started again.
+        if !playing.is_some_and(|p| Arc::ptr_eq(&p, &ring)) && !self.play_live(v, live, true) {
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            engine.note_fresh(live.engine.fresh_from());
+        }
+        self.sync_channel(v);
+        self.follow_engine(v, ctx.input(|i| i.time), false);
     }
     fn follow_engine(&mut self, v: &mut Viewer, now: f64, held: bool) {
         let Some(engine) = &self.engine else { return };
@@ -304,7 +352,7 @@ impl Audio {
             return;
         }
         let before = self.playhead;
-        self.playhead = st.pos.map(|s| s / v.fs);
+        self.playhead = st.pos.filter(|_| !st.live).map(|s| s / v.fs);
         // The next page when it goes over the right edge of the view.
         let over = |(a, b): (f64, f64)| a <= v.time.max && b > v.time.max;
         let span = v.time.span();
@@ -345,7 +393,7 @@ impl Audio {
     }
 
     // --- the window ---------------------------------------------------------
-    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, dialogs: bool) {
+    pub(super) fn window(&mut self, ctx: &Context, v: &mut Viewer, dialogs: bool, live: Option<&Live>) {
         if !self.open {
             return;
         }
@@ -356,18 +404,91 @@ impl Audio {
         let window = Window::new("Audio").open(&mut open).collapsible(false).default_pos(at);
         window.default_size([LINE * 29.0, height]).min_width(LINE * 22.0).show(ctx, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
-                self.transport(ui, v);
+                match live {
+                    Some(l) => self.live_transport(ui, v, l),
+                    None => self.transport(ui, v),
+                }
                 heading(ui, "Demodulator");
                 form(ui, "demodulator", |ui| self.demodulator(ui, v));
                 heading(ui, "Output");
-                form(ui, "output", |ui| self.output(ui, v));
+                form(ui, "output", |ui| self.output(ui, v, live.is_some()));
                 heading(ui, "WAV (48 kHz, 16-bit mono)");
-                self.wav(ui, v, dialogs);
+                self.wav(ui, v, dialogs, live);
                 ui.separator();
                 self.state(ui);
             });
         });
         self.open = open;
+    }
+
+    fn live_transport(&mut self, ui: &mut Ui, v: &mut Viewer, live: &Live) {
+        let running = self.running();
+        ui.horizontal(|ui| {
+            let button = |text, ems: f32| egui::Button::new(text).min_size(egui::vec2(em(ui) * ems, 0.0));
+            let (play, live_now, stop) = (button("Play", 5.0), button("Live", 5.0), button("Stop", 4.0));
+            if running {
+                ui.add_enabled(false, live_now);
+            } else {
+                let r = ui.add_enabled(live.running(), play);
+                let r = r.on_hover_text("Play the selected channel of the live stream");
+                if r.on_disabled_hover_text("Start a device first").clicked() {
+                    self.play_live(v, live, true);
+                }
+            }
+            if ui.add_enabled(running, stop).clicked() {
+                self.stop("");
+            }
+            self.meter(ui, running);
+        });
+        let name = if live.running() { live.stats.description.to_str_lossy() } else { "no device streaming".into() };
+        ui.label(weak(format!("Live: {name}")));
+    }
+    /// Writes the audio of the stream, also while nothing plays, and without a sound card.
+    fn record_audio(&mut self, v: &mut Viewer, live: &Live) {
+        if !self.running() && !self.play_live(v, live, false) {
+            return;
+        }
+        let path = wav_path(self.prefix.as_bytes(), v.fc + self.params.offset, self.params.mode.name());
+        let r = self.engine.as_ref().map_or(Ok(()), |e| e.start_wav(path.as_ref()));
+        self.error = r.err().unwrap_or_default();
+        if !self.error.is_empty() {
+            log_error!("app", "WAV recording: {}", self.error);
+        }
+    }
+    fn live_wav(&mut self, ui: &mut Ui, v: &mut Viewer, live: &Live) {
+        ui.horizontal(|ui| {
+            if let Some(w) = self.stats.as_ref().and_then(|s| s.wav.as_ref()) {
+                if red_button(ui, true, "Stop recording").clicked() {
+                    if let Some(engine) = &self.engine {
+                        engine.stop_wav();
+                    }
+                }
+                let text = format!("REC {}", fmt_si(w.seconds, "s", 4));
+                ui.colored_label(RECORDING, text).on_hover_text(w.path.to_string());
+                return;
+            }
+            let about = "Record the demodulated audio to a WAV file (plays too, if a sound device is available)";
+            let r = ui.add_enabled(live.running(), egui::Button::new("Record audio"));
+            if tip(r, about).clicked() {
+                self.record_audio(v, live);
+            }
+        });
+        if let Some(st) = self.stats.as_ref().filter(|s| !s.wav_error.is_empty()) {
+            ui.colored_label(ERROR, format!("WAV: {}", st.wav_error));
+        }
+    }
+    fn meter(&self, ui: &mut Ui, running: bool) {
+        // The highest level of a while, from -60 to 0 dBFS.
+        let part = if running { ((self.peak_db + 60.0) / 60.0).clamp(0.0, 1.0) } else { 0.0 };
+        let known = running && self.peak_db > -100.0;
+        let text = if known { format!("{:.0} dBFS", self.peak_db) } else { "-".into() };
+        let color = match part {
+            0.0 => Color32::TRANSPARENT,
+            _ if self.peak_db > -1.0 => ERROR,
+            _ => METER,
+        };
+        let bar = ProgressBar::new(part).text(text).fill(color).corner_radius(3);
+        ui.add(bar).on_hover_text("Output level (after volume)");
     }
 
     fn transport(&mut self, ui: &mut Ui, v: &mut Viewer) {
@@ -392,17 +513,7 @@ impl Audio {
             if ui.add_enabled(running, stop).clicked() {
                 self.stop("");
             }
-            // The highest level of a while, from -60 to 0 dBFS.
-            let part = if running { ((self.peak_db + 60.0) / 60.0).clamp(0.0, 1.0) } else { 0.0 };
-            let known = running && self.peak_db > -100.0;
-            let text = if known { format!("{:.0} dBFS", self.peak_db) } else { "-".into() };
-            let color = match part {
-                0.0 => Color32::TRANSPARENT,
-                _ if self.peak_db > -1.0 => ERROR,
-                _ => METER,
-            };
-            let bar = ProgressBar::new(part).text(text).fill(color).corner_radius(3);
-            ui.add(bar).on_hover_text("Output level (after volume)");
+            self.meter(ui, running);
         });
         if v.file.is_none() {
             ui.label(weak("No file loaded"));
@@ -474,7 +585,7 @@ impl Audio {
         }
     }
 
-    fn output(&mut self, ui: &mut Ui, v: &Viewer) {
+    fn output(&mut self, ui: &mut Ui, v: &Viewer, live: bool) {
         row(ui, "Volume", "", |ui| {
             ui.checkbox(&mut self.mute, "Mute");
             slider(ui, 6.0, Slider::new(&mut self.volume_db, -60.0..=20.0).suffix(" dB").fixed_decimals(0));
@@ -487,6 +598,9 @@ impl Audio {
                 ui.colored_label(WARN, "built without playback").on_hover_text(tip);
             }
         });
+        if live {
+            return;
+        }
         let tip = "Part of the file to play and to export (always inside the loaded segment)";
         row(ui, "Range", tip, |ui| {
             let all = Range::ALL.map(|r| (r, r.name(v.segment_active()).into()));
@@ -521,20 +635,15 @@ impl Audio {
         });
     }
 
-    fn wav(&mut self, ui: &mut Ui, v: &mut Viewer, dialogs: bool) {
+    fn wav(&mut self, ui: &mut Ui, v: &mut Viewer, dialogs: bool, live: Option<&Live>) {
         form(ui, "wav", |ui| {
             row(ui, "File prefix", "Date, time, frequency and mode are added to the name", |ui| {
-                let button = if dialogs { em(ui) * 4.8 } else { 0.0 };
-                ui.add(TextEdit::singleline(&mut self.prefix).desired_width(width(ui, FIELD) - 8.0 - button));
-                let tip = "Choose the folder in a file browser (the name part is kept)";
-                if dialogs && ui.button("Folder...").on_hover_text(tip).clicked() {
-                    if let Some(folder) = dialogs::pick_folder(os::dir_name(self.prefix.as_bytes())) {
-                        self.prefix = os::join(folder, os::base_name(self.prefix.as_bytes())).to_string();
-                    }
-                }
+                prefix_field(ui, &mut self.prefix, FIELD, dialogs);
             });
         });
-        if self.written.active {
+        if let Some(l) = live {
+            self.live_wav(ui, v, l);
+        } else if self.written.active {
             ui.horizontal(|ui| {
                 let bar = ProgressBar::new(self.written.progress as f32).show_percentage();
                 ui.add(bar.desired_width(ui.available_width() - em(ui) * 5.0));
@@ -569,11 +678,14 @@ impl Audio {
             }
             return;
         };
-        if !st.error.is_empty() {
+        if st.live && st.device.is_none() && !st.error.is_empty() {
+            ui.colored_label(WARN, format!("No sound output ({}); recording only", st.error));
+        } else if !st.error.is_empty() {
             ui.colored_label(ERROR, &st.error);
         }
         let (latency, rate) = (fmt_si(st.latency, "s", 3), fmt_si(st.if_rate, "Sps", 3));
-        ui.label(weak(format!("{latency} latency | IF {rate} | DSP {:.0}%", st.load * 100.0)));
+        let drift = if st.live { format!(" | drift {:+.0} ppm", st.ppm) } else { String::new() };
+        ui.label(weak(format!("{latency} latency | IF {rate} | DSP {:.0}%{drift}", st.load * 100.0)));
         if st.underruns > 0 || st.resyncs > 0 {
             let text = format!("underruns {}  resyncs {}", st.underruns, st.resyncs);
             ui.colored_label(WARN, text).on_hover_text(
@@ -584,7 +696,7 @@ impl Audio {
         if st.load > 0.8 {
             ui.colored_label(WARN, "DSP behind: lower the sample rate");
         }
-        if st.finished {
+        if st.finished && !st.live {
             ui.label(weak("End of range"));
         }
     }

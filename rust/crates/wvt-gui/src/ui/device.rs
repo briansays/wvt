@@ -155,7 +155,8 @@ impl Live {
         self.engine.recorder().active()
     }
 
-    pub(super) fn device_bar(&mut self, ui: &mut Ui, v: &mut Viewer) {
+    /// The recording to open, when the user wants that.
+    pub(super) fn device_bar(&mut self, ui: &mut Ui, v: &mut Viewer, dialogs: bool) -> Option<bstr::BString> {
         let (running, rec) = (self.running(), self.recording());
         let mut restart = self.device_fields(ui, v, running && !rec, rec);
         let zmq = self.cfg.driver == "zmq";
@@ -192,6 +193,9 @@ impl Live {
             room(ui, text_width(ui, &text));
             ui.colored_label(color, text);
         }
+        let open = self.record_bar(ui, v, dialogs);
+        self.publish_bar(ui, v);
+        open
     }
 
     /// The device and its address. True when the stream must start again.

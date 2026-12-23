@@ -5,6 +5,7 @@ mod export;
 mod fields;
 mod live;
 mod spectrum;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod times;
@@ -142,7 +143,8 @@ impl App {
         } else {
             self.viewer.poll();
         }
-        self.audio.poll(ui.ctx(), &mut self.viewer);
+        let live = self.live.on.then_some(&self.live);
+        self.audio.poll(ui.ctx(), &mut self.viewer, live);
         self.snapshots.areas = Default::default();
         self.next_hover = Hover::default();
         let dt = ui.input(|i| i.unstable_dt).max(1e-4);
@@ -294,6 +296,12 @@ impl App {
                 let tip = "Audio is playing. Click to open the audio window.";
                 self.audio.open |= ui.button("Audio").on_hover_text(tip).clicked();
             }
+            let recorder = self.live.engine.recorder();
+            if recorder.active() {
+                let s = recorder.status();
+                let text = format!("REC {}", fmt_si(s.seconds, "s", 3));
+                ui.colored_label(stream::RECORDING, text).on_hover_text(format!("Recording to {}", s.data_path));
+            }
         });
     }
 
@@ -351,7 +359,8 @@ impl App {
     fn source_field(&mut self, ui: &mut Ui) {
         let mut live = self.live.on;
         let names = [(false, "File".to_string()), (true, "Device".to_string())];
-        let r = ui.scope(|ui| choose(ui, "source", &mut live, 8.0, names));
+        let recording = self.live.engine.recorder().active();
+        let r = ui.add_enabled_ui(!recording, |ui| choose(ui, "source", &mut live, 8.0, names));
         r.response.on_hover_text(
             "File: analyze a recording.\nDevice: stream live from an RTL-SDR, a USRP, a Signal Hound BB60 or a \
              Sidekiq,\nor receive the stream of another wvt over the network (ZMQ stream).",
@@ -366,8 +375,13 @@ impl App {
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.add_space(3.0);
         if self.live.on {
-            ui.horizontal_wrapped(|ui| self.live.device_bar(ui, &mut self.viewer));
+            let bar = |ui: &mut Ui| self.live.device_bar(ui, &mut self.viewer, self.dialogs);
+            let recording = ui.horizontal_wrapped(bar).inner;
             ui.add_space(3.0);
+            if let Some(path) = recording {
+                self.set_live(false);
+                self.viewer.open(&path, &Default::default());
+            }
             return;
         }
         ui.horizontal_wrapped(|ui| self.file_row(ui));

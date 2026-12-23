@@ -7,7 +7,9 @@ use egui::{pos2, vec2, Context, Event, Key, Modifiers, MouseWheelUnit, PointerBu
 use wvt_common::os;
 use wvt_io::format::SampleFormat;
 use wvt_io::marker::MeasPlot;
+use wvt_io::recorder::{OutputName, RecordConfig};
 use wvt_io::snapshot::SnapPlot;
+use wvt_live::device::StreamConfig;
 
 use super::{App, LiveDefaults};
 use crate::axis::View;
@@ -797,4 +799,163 @@ fn device_choice() {
         l.poll(&mut v);
     }
     assert_eq!(l.cfg.driver, "zmq");
+}
+
+impl Bench {
+    /// The simulator streams.
+    fn stream(&mut self, rate: f64) {
+        self.app.live.start_with(&StreamConfig { rate, ..Default::default() }, &mut self.app.viewer);
+        assert_eq!(self.app.live.error, "");
+        self.wait("rows", |b| b.app.live.rows_received > 10);
+    }
+    fn wait(&mut self, what: &str, done: impl Fn(&Bench) -> bool) {
+        let start = Instant::now();
+        while !done(self) {
+            self.frame(vec![]);
+            assert!(start.elapsed() < Duration::from_secs(30), "{what}: {}", self.app.viewer.status);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// Record, the name and the marks while it runs, and the recording in the file mode.
+#[test]
+fn live_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = Bench::new();
+    b.app.set_live(true);
+    b.app.live.out.prefix = dir.path().join("new/cap").to_str().unwrap().into();
+    b.frame(vec![]);
+    b.click("Record"); // not enabled
+    assert!(!b.app.live.engine.recorder().active());
+    b.stream(1e6);
+    b.click("Record");
+    b.wait("samples", |b| b.app.live.engine.recorder().status().samples > 300_000);
+    b.frame(vec![]);
+    assert!(b.shows("REC ") && b.shows("buffer ") && b.shows(" | REC "));
+    // One rate, and no way out to the file.
+    b.source("File");
+    assert!(b.app.live.on);
+    b.click("Stop recording");
+    b.frame(vec![]);
+    assert!(b.shows("Saved cap_") && !b.app.live.engine.recorder().active());
+    let s = b.app.live.engine.recorder().status();
+    b.click("Open recording");
+    assert!(!b.app.live.on && !b.app.live.running());
+    let v = &b.app.viewer;
+    assert_eq!((v.path(), v.fs, v.fc, v.seg.1), (s.data_path.as_ref(), 1e6, 100e6, s.samples));
+    b.settle();
+
+    // An error is shown, and does not end the stream.
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    b.app.live.out.prefix = dir.path().join("file/cap").to_str().unwrap().into();
+    b.app.set_live(true);
+    b.stream(1e6);
+    b.click("Record");
+    b.frame(vec![]);
+    assert!(b.app.viewer.status.starts_with("Recording failed: ") && b.app.live.running());
+}
+
+/// The signals of the simulator in the channel: marked, then each one recorded.
+#[test]
+fn live_signals() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = Bench::new();
+    b.app.live.params.rows_per_sec = 100.0;
+    b.stream(2.4e6);
+    b.app.viewer.set_channel(780e3, 100e3);
+    b.click("Detect");
+    b.wait("a signal", |b| b.app.live.out.signals.detector().signals().iter().any(|s| s.active));
+    // Two carriers and the FM signal are always on, also outside the channel.
+    b.wait("the text", |b| b.shows("3 on"));
+    let prefix = dir.path().join("cap");
+    let mut o = b.app.live.out.signals.options;
+    (o.trigger.before_s, o.trigger.after_s, o.count) = (0.05, 0.02, 2);
+    let record = RecordConfig { name: OutputName::Prefix(prefix.to_str().unwrap().into()), ..Default::default() };
+    b.app.live.detect(o, true, Some(&record));
+    b.frame(vec![]);
+    assert!(b.shows("waiting to record"));
+    b.wait("two recordings", |b| b.app.live.out.signals.recordings() == 2);
+    b.frame(vec![]);
+    assert!(b.app.viewer.status.starts_with("Recorded ") && !b.shows("waiting to record"));
+    let mut names: Vec<String> =
+        std::fs::read_dir(dir.path()).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    names.retain(|n| n.ends_with(".sigmf-data"));
+    names.sort();
+    assert!(names.len() == 2 && names[0].contains("_sig0001_") && names[1].contains("_sig0002_"), "{names:?}");
+    // Off ends the wait and takes the boxes away.
+    b.app.live.detect(o, true, Some(&record));
+    b.click("Detect");
+    assert!(!b.app.live.out.signals.armed() && !b.shows(" on"));
+}
+
+/// One wvt publishes, the other one shows the stream and must not send it back.
+#[test]
+fn live_publishing() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut a = Bench::new();
+    a.stream(1e6);
+    assert!(a.shows("*:5600"));
+    a.app.live.out.publish.address = format!("127.0.0.1:{free}");
+    a.frame(vec![]);
+    a.click("Publish");
+    assert_eq!(a.app.viewer.status, format!("Publishing to 127.0.0.1:{free}"));
+    a.frame(vec![]);
+    assert!(a.shows("0 subscribers") && a.shows(" | PUB "));
+
+    let mut b = Bench::new();
+    let zmq = StreamConfig { driver: "zmq".into(), args: format!("127.0.0.1:{free}"), ..Default::default() };
+    assert!(b.app.live.start_with(&zmq, &mut b.app.viewer), "{}", b.app.live.error);
+    b.wait("the stream", |b| b.app.live.rows_received > 5);
+    assert_eq!((b.app.viewer.fs, b.app.viewer.fc), (1e6, 100e6));
+    a.wait("the subscriber", |a| a.shows("1 subscriber"));
+    let mut back = b.app.live.out.publish.clone();
+    back.address = format!("*:{free}");
+    assert!(!b.app.live.start_publishing(&back, &mut b.app.viewer));
+    assert!(b.app.viewer.status.contains("would come back to this wvt"));
+
+    a.click("Stop publishing");
+    assert_eq!(a.app.viewer.status, "Stopped publishing");
+    a.frame(vec![]);
+    assert!(a.shows("Publish") && !a.shows("PUB "));
+}
+
+/// The audio of a stream: play, record, another device setting, and the end of the stream.
+#[test]
+fn live_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = Bench::new();
+    b.app.live.cfg.rate = 1e6;
+    b.app.audio.open = true;
+    b.app.audio.prefix = dir.path().join("audio").to_str().unwrap().into();
+    b.app.set_live(true);
+    b.frame(vec![]);
+    b.frame(vec![]); // a new window is measured first
+    b.click("Play"); // not enabled
+    assert!(!b.app.audio.running() && b.shows("Live: no device streaming"));
+    b.stream(1e6);
+    b.app.viewer.set_channel(-125e3, 10e3); // a carrier
+                                            // Without playing first
+    b.click("Record audio");
+    assert!(b.app.audio.running(), "{}", b.app.audio.error);
+    b.wait("half a second", |b| {
+        b.app.audio.stats.as_ref().and_then(|s| s.wav.as_ref()).is_some_and(|w| w.seconds > 0.5)
+    });
+    let st = b.app.audio.stats.clone().unwrap();
+    assert!(st.live && st.channel_db > -60.0 && b.app.audio.playhead.is_none(), "{st:?}");
+    let ring = b.app.live.engine.ring().unwrap();
+    b.click("Stop recording");
+    b.wait("the end of the file", |b| b.app.audio.stats.as_ref().is_some_and(|s| s.wav.is_none()));
+    let wav = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+    assert!(wav.metadata().unwrap().len() > 48_000, "16 bits, over 0.5 s");
+
+    // The device opens again: the audio goes on with the new stream.
+    b.app.live.cfg.rate = 2e6;
+    assert!(b.app.live.start(&mut b.app.viewer));
+    b.wait("rows", |b| b.app.live.rows_received > 5);
+    assert!(b.app.audio.running() && !Arc::ptr_eq(&ring, &b.app.live.engine.ring().unwrap()));
+    b.app.live.engine.stop();
+    b.frame(vec![]);
+    assert!(!b.app.audio.running());
+    assert_eq!(b.app.audio.message, "Audio stopped (device stopped)");
 }

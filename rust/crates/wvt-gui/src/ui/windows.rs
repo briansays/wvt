@@ -233,8 +233,9 @@ impl App {
         self.session_window(ctx);
         if !self.live.on {
             self.export.window(ctx, &mut self.viewer, self.dialogs, self.audio.open);
-            self.audio.window(ctx, &mut self.viewer, self.dialogs);
         }
+        let live = self.live.on.then_some(&self.live);
+        self.audio.window(ctx, &mut self.viewer, self.dialogs, live);
         help(ctx, &mut self.help_open);
         self.about_window(ctx);
     }
