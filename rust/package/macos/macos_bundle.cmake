@@ -4,7 +4,6 @@
 #   APP       the installed wvt.app
 #   EXES      the executables in the build folder (wvt, iqgen): their rpaths
 #             find the libraries, so the search starts from them
-#   DIRS      more folders to search (the BB60 library folder)
 #   IDENTITY  the codesign identity: "-" (ad-hoc), or a "Developer ID
 #             Application: ..." name for a release. With a real identity, the
 #             app also gets the hardened runtime (needed for notarization).
@@ -22,7 +21,6 @@ file(MAKE_DIRECTORY ${fw})
 
 file(GET_RUNTIME_DEPENDENCIES
   EXECUTABLES ${EXES}
-  DIRECTORIES ${DIRS}
   RESOLVED_DEPENDENCIES_VAR deps
   UNRESOLVED_DEPENDENCIES_VAR missing
   POST_EXCLUDE_REGEXES "^/usr/lib/" "^/System/Library/")

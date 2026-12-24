@@ -202,9 +202,9 @@ build-rust/parity_net . --seconds 10 --seed 7 message decode            # the ne
 # The radios. The programs that can receive from an RTL-SDR (librtlsdr from pkg-config, or
 # the folder $RTLSDR_DIR), and the tests with a simulated library
 cargo build --release -p wvt-cli --features rtlsdr                      # in rust/
-BB_API_DIR=FOLDER cargo build --release -p wvt-cli --features bb60      # BB60: the folder with libbb_api
+cargo build --release -p wvt-cli --features bb60      # BB60: the SDK in third_party/signal_hound_sdk
 cargo build --release -p wvt-cli --features uhd                         # USRP: UHD from pkg-config, or $UHD_DIR
-SIDEKIQ_SDK_DIR=FOLDER cargo build --release -p wvt-cli --features skiq # Sidekiq, on Linux
+cargo build --release -p wvt-cli --features skiq      # Sidekiq, on Linux: third_party/sidekiq_sdk/sidekiq_sdk_v*
 cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim  # in rust/; no skiq-sim on Windows
 build-rust/parity_radio --seconds 10 --seed 7 rtlsdr uhd bb skiq
 cmake -S . -B build-sim -DWVT_WITH_RUST=ON -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON   # wvt with a simulated RTL-SDR

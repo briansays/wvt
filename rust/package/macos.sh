@@ -11,7 +11,7 @@
 #               for rust/package/macos/notarize.sh
 #   BUNDLE_ID   default io.github.briansays.wvt
 #   FEATURES    of wvt-cli (default window,gpu,rtlsdr,uhd)
-#   BB_API_DIR  with the feature bb60, the folder of its library
+#               (bb60 needs the Signal Hound SDK, in third_party/signal_hound_sdk or SIGNALHOUND_SDK_DIR)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -42,7 +42,8 @@ plutil -lint -s "$contents/Info.plist"
 cmake -DIN="$root/assets/wvt-icon.png" -DOUT="$contents/Resources/wvt.icns" -DTMP="$out" -P rust/package/macos/make_icns.cmake
 python3 rust/package/documents.py "$contents/Resources" "$contents/Resources/examples" "$target" "$features"
 
-cmake -DAPP="$app" -DEXES="$contents/MacOS/wvt;$contents/MacOS/iqgen" -DDIRS="${BB_API_DIR:-}" \
+# The search starts from the programs that cargo built: the BB60 library is next to those.
+cmake -DAPP="$app" -DEXES="$CARGO_TARGET_DIR/release/wvt-rs;$CARGO_TARGET_DIR/release/iqgen" \
     -DIDENTITY="${IDENTITY:--}" -P rust/package/macos/macos_bundle.cmake
 
 dmg=$out/wvt-$version-macos-$arch.dmg

@@ -23,8 +23,40 @@ fn windows_resources() {
     }
 }
 
+/// Puts the BB60 library that wvt-live found next to the program: on Windows with it, else in bb_api/.
+fn bb_library() {
+    let Some(from) = std::env::var_os("DEP_WVT_RADIO_BB_API") else { return };
+    // OUT_DIR is target/release/build/wvt-cli-<hash>/out.
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let programs = out.ancestors().nth(3).unwrap();
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let to = if os == "windows" { programs.to_path_buf() } else { programs.join("bb_api") };
+    std::fs::create_dir_all(&to).unwrap();
+    for file in std::fs::read_dir(from).unwrap().flatten() {
+        let name = file.file_name();
+        // The other names are only for the linker.
+        if !["bb_api.lib", "libbb_api.so", "libbb_api.dylib"].iter().any(|n| name == *n) {
+            // Not over the old file: a program that runs may have it open.
+            let _ = std::fs::remove_file(to.join(&name));
+            std::fs::copy(file.path(), to.join(&name)).unwrap_or_else(|e| panic!("cannot copy {name:?}: {e}"));
+        }
+    }
+    match os.as_str() {
+        "windows" => {}
+        "macos" => println!("cargo::rustc-link-arg-bins=-Wl,-rpath,@executable_path/bb_api"),
+        // An RPATH of the old kind, which the loader also uses for the libftd2xx of libbb_api. wvt must
+        // not name libftd2xx itself: that has its own libusb, which would take the calls of the others.
+        _ => {
+            println!("cargo::rustc-link-arg-bins=-Wl,-rpath,$ORIGIN/bb_api");
+            println!("cargo::rustc-link-arg-bins=-Wl,--disable-new-dtags");
+            println!("cargo::rustc-link-arg-bins=-Wl,-rpath-link,{}", to.display());
+        }
+    }
+}
+
 fn main() {
     windows_resources();
+    bb_library();
     println!("cargo::rerun-if-changed=src");
     for name in ["HEAD", "logs/HEAD"] {
         if let Some(path) = git(&["rev-parse", "--git-path", name]) {

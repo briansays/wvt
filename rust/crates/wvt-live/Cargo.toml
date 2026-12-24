@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# So that build.rs can tell that of wvt-cli where the BB60 library is.
+links = "wvt_radio"
 
 [features]
 default = ["zmq"]
@@ -17,13 +19,15 @@ zmq = ["dep:zeromq-src"]
 rtlsdr = ["dep:pkg-config"]
 # For tests: RTL-SDR with the simulated library in rust/sim.
 rtlsdr-sim = ["rtlsdr", "dep:cc"]
-# Signal Hound BB60 receivers. $BB_API_DIR is the folder with libbb_api.
+# Signal Hound BB60 receivers. The SDK is in third_party/signal_hound_sdk, ~/signal_hound_sdk or
+# $SIGNALHOUND_SDK_DIR; $BB_API_DIR is a folder with only libbb_api.
 bb60 = []
 bb60-sim = ["bb60", "dep:cc"]
 # USRP radios, with UHD: from pkg-config, or the folder $UHD_DIR.
 uhd = ["dep:pkg-config"]
 uhd-sim = ["uhd", "dep:cc"]
-# Epiq Sidekiq cards, only on Linux. $SIDEKIQ_SDK_DIR is the folder of the SDK.
+# Epiq Sidekiq cards, only on Linux. The SDK is in third_party/sidekiq_sdk/sidekiq_sdk_v*,
+# ~/sidekiq_sdk_current or $SIDEKIQ_SDK_DIR.
 skiq = ["dep:cc", "dep:pkg-config"]
 # Not on Windows.
 skiq-sim = ["skiq"]

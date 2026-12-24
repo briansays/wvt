@@ -26,33 +26,16 @@ esac
 export SIDEKIQ_SDK_DIR=${SIDEKIQ_SDK_DIR:-/opt/sidekiq_sdk}
 if [ -d "$SIDEKIQ_SDK_DIR/sidekiq_core" ]; then features+=,skiq; fi
 
-# The newest library for this processor. Its copy is next to wvt, with the name that the loader
-# looks for, and with the libftd2xx that it needs.
-sdk=${SIGNALHOUND_SDK_DIR:-/opt/signalhound_sdk}
-case $(uname -m) in x86_64) machine='x86-64' ;; *) machine='aarch64' ;; esac
-library=
-if [ -d "$sdk/device_apis" ]; then
-    while read -r file; do
-        if readelf -h "$file" 2> /dev/null | tr '[:upper:]' '[:lower:]' | grep -q "machine:.*$machine"; then library=$file; fi
-    done < <(find "$sdk" -name 'libbb_api.so.*.*.*' -type f | sort -V)
-fi
-if [ -n "$library" ]; then
-    features+=,bb60
-    export BB_API_DIR=$out/build/bb_api
-    mkdir -p "$BB_API_DIR"
-    version=${library##*.so.}
-    cp "$library" "$BB_API_DIR/libbb_api.so.$version"
-    ln -sf "libbb_api.so.$version" "$BB_API_DIR/libbb_api.so.${version%%.*}"
-    ln -sf "libbb_api.so.$version" "$BB_API_DIR/libbb_api.so"
-    if [ -f "$(dirname "$library")/libftd2xx.so" ]; then cp "$(dirname "$library")/libftd2xx.so" "$BB_API_DIR"; fi
-    # An RPATH of the old kind, which the loader also uses for the libftd2xx of libbb_api. wvt must
-    # not name libftd2xx itself: that has its own libusb, which would take the calls of the others.
-    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,\$ORIGIN/bb_api -C link-arg=-Wl,--disable-new-dtags -C link-arg=-Wl,-rpath-link,$BB_API_DIR"
-fi
+export SIGNALHOUND_SDK_DIR=${SIGNALHOUND_SDK_DIR:-/opt/signalhound_sdk}
+bb60=
+if [ -d "$SIGNALHOUND_SDK_DIR/device_apis/bb_series" ]; then features+=,bb60 bb60=1; fi
 
 echo "features: $features"
 (cd rust && cargo build --release --locked -p wvt-cli --features "$features")
 strip -o "$out/build/wvt" "$CARGO_TARGET_DIR/release/wvt-rs"
 strip -o "$out/build/iqgen" "$CARGO_TARGET_DIR/release/iqgen"
+# The build puts the BB60 library, and what that needs, next to wvt.
+rm -rf "$out/build/bb_api"
+if [ -n "$bb60" ]; then cp -R "$CARGO_TARGET_DIR/release/bb_api" "$out/build/bb_api"; fi
 target=$(cd rust && rustc -vV | sed -n 's/^host: //p')
 python3 rust/package/documents.py "$out/share" "$out/share/examples" "$target" "$features"

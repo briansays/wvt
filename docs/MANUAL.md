@@ -514,8 +514,8 @@ of a feature is missing, the build stops and tells you which one.
 | `gpu` | [GPU processing](#gpu-processing) | macOS: nothing. Linux and Windows: the CUDA toolkit 12.0 or later, from `CUDA_HOME` or with `nvcc` in the `PATH` |
 | `rtlsdr` | RTL-SDR | librtlsdr 0.6.0 or later, through pkg-config or in the folder `RTLSDR_DIR` |
 | `uhd` | USRP | UHD, through pkg-config or in the folder `UHD_DIR` |
-| `bb60` | Signal Hound BB60 | `BB_API_DIR`, the folder with the bb_api library |
-| `skiq` | Epiq Sidekiq (Linux) | `SIDEKIQ_SDK_DIR`, the folder of the SDK; also libusb, glib and libtirpc |
+| `bb60` | Signal Hound BB60 | The Signal Hound SDK in `third_party/signal_hound_sdk`, in `~/signal_hound_sdk` or in the folder `SIGNALHOUND_SDK_DIR` |
+| `skiq` | Epiq Sidekiq (Linux) | The Sidekiq SDK in `third_party/sidekiq_sdk/sidekiq_sdk_v<version>`, in `~/sidekiq_sdk_current` or in the folder `SIDEKIQ_SDK_DIR`; also libusb, glib and libtirpc |
 | `sound` | Audio playback. It is on by default; `--no-default-features` turns it off | Linux: the ALSA headers |
 
 The network streams (ZMQ, TCP and UDP) and Protobuf are always in the build. They need no library.
@@ -2606,16 +2606,20 @@ different master clock, add `master_clock_rate=` to the device arguments, for ex
 
 This applies to the BB60D, BB60C and BB60A.
 
-1. Download the Signal Hound SDK from the Signal Hound web site, and extract it.
-2. Build wvt with the feature `bb60` and the folder of the library:
+1. Download the Signal Hound SDK from the Signal Hound web site. Extract it to
+   `third_party/signal_hound_sdk` in the repository, so that this folder has `device_apis/` in it. Git
+   ignores the folder.
+2. Build wvt with the feature `bb60`:
 
    ```sh
    cd rust
-   BB_API_DIR=$HOME/signal_hound_sdk/<folder> cargo build --release -p wvt-cli --features window,bb60
+   cargo build --release -p wvt-cli --features window,bb60
    ```
 
-   The table below gives the folder. The library must also be there when wvt runs. On Linux,
-   `rust/package/linux.sh` finds the library in `SIGNALHOUND_SDK_DIR` and puts it next to wvt.
+   For an SDK in a different folder, set `SIGNALHOUND_SDK_DIR`. The build uses the newest library for
+   the computer, and puts a copy next to the program: in `target/release/bb_api/`, or on Windows in
+   `target\release\`. When you move the program, move the copy too. To use a different library of the
+   SDK, set `BB_API_DIR` to its folder. The table below gives the folders.
 3. On Linux, install the udev rule of the SDK (`lib/linux_x64/sh_usb.rules` or
    `lib/aarch64/sh_usb.rules`) in `/etc/udev/rules.d/`, so that the BB60 works without root. Then
    connect the BB60 again.
@@ -2640,19 +2644,23 @@ This applies to the Sidekiq cards in a Linux computer: M.2, M.2-2280 (Stretch), 
 NV100. wvt receives on one channel (handle A1). The embedded products (Z2, Z3u, Z4, Matchstiq) run
 their own Linux, and wvt does not run on them.
 
-1. Get the Sidekiq SDK from the Epiq Solutions support portal, and extract it. The SDK must be
-   version 4.14.0 or later. wvt is tested with 4.26.0. The SDK is not open source. Do not add it to
-   the repository.
+1. Get the Sidekiq SDK from the Epiq Solutions support portal. Extract it to `third_party/sidekiq_sdk/`
+   in the repository, for example `third_party/sidekiq_sdk/sidekiq_sdk_v4.26.0`. The SDK must be
+   version 4.14.0 or later. wvt is tested with 4.26.0. The SDK is not open source. Do not commit it:
+   Git ignores the folder.
 2. Install the kernel modules and the udev rules of the SDK, as the SDK manual tells you
    (*Installation procedure*). Make sure that the SDK program `sidekiq_probe` finds the card.
-3. Build wvt with the feature `skiq` and the SDK folder:
+3. Install the libraries that the SDK needs, and build wvt with the feature `skiq`:
 
    ```sh
    cd rust
-   SIDEKIQ_SDK_DIR=$HOME/sidekiq_sdk_v4.26.0 cargo build --release -p wvt-cli --features window,skiq
+   cargo build --release -p wvt-cli --features window,skiq
    ```
 
-   The build links `libsidekiq` statically, and it needs libusb, glib and libtirpc.
+   On Debian and Ubuntu, the libraries are `sudo apt install libusb-1.0-0-dev libglib2.0-dev libtirpc-dev`.
+   The build uses the newest `sidekiq_sdk_v*` folder. For an SDK in a different folder, set
+   `SIDEKIQ_SDK_DIR`. A folder that is not absolute is relative to `rust/`. The build links
+   `libsidekiq` statically.
 4. Close the other programs that use the card. Only one program at a time can use a card. If a
    card is in use, the device list and the error message give the process ID of the program that
    has it.
