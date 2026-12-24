@@ -292,6 +292,9 @@ cargo +nightly fuzz run json -- -max_total_time=60       # json, meta, chain, pa
 - **A transmit gain that the device refuses**: the slider goes back to the gain that it has.
 - **The live waterfall** loads only its new rows to the graphics driver.
 - **Zoom at the end of the file**: a drag past the end stops, and keeps the length of the view.
+- **A drive that goes away on Windows** while a recording on it is open: when two threads meet it at the
+  same time, or Windows does not map the rest of the file again, C++ still stops. Rust goes on with zeros.
+  The message says that the drive went away, not that the file got shorter.
 - **An RTL-SDR without a driver on Windows** is "connected, but it has no WinUSB driver" in the list of
   devices, and to open it tells how to install one. The C++ program says "none detected".
 - **The RTL-SDR backend** needs librtlsdr 0.6.0 or newer. With an older one, `WVT_WITH_RUST` keeps
@@ -316,8 +319,6 @@ web page is the last stage, so the service `wvt` also gets it, and does not use 
 
 ## Not ported yet
 
-- Windows: the guard for a mapped file whose drive goes away
-  (`EXCEPTION_IN_PAGE_ERROR`). With `WVT_WITH_RUST=ON` on Windows, such a read stops wvt.
 - Tests of the whole program that do not need the C++ one: `wvt-cli/tests/against_cpp.rs` and the scripts
   `tools/*.cmake` go with it.
 - The sanitizers (ASan, TSan) for the Rust code, and the fuzz target `config`.

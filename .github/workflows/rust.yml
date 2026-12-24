@@ -66,6 +66,9 @@ jobs:
           sudo apt-get $APT_OPTS install -y --no-install-recommends mesa-vulkan-drivers
           echo WVT_NEED_GPU=1 >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked --no-fail-fast
+      - name: A disk that goes away while a recording on it is open
+        if: runner.os == 'Windows'
+        run: cargo test -p wvt-io --locked --test lost_drive -- --ignored --nocapture
       - name: The radios, with simulated libraries
         run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim --locked --test rtlsdr --test bb60 --test uhd
       - name: The transmitter of the generator window, with a simulated USRP

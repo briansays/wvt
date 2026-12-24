@@ -3,23 +3,27 @@
 //! If another program makes the file shorter while it is open, a read past
 //! the new end would raise SIGBUS and stop wvt. A SIGBUS handler for these
 //! mappings puts zero pages there instead, so the read gets zeros, and
-//! [`IqFile::truncated`] becomes true (issue #41). wvt does not support viewing
-//! a file while it is still being written.
+//! [`IqFile::truncated`] becomes true (issue #41). On Windows, `map_windows` does the
+//! same for a drive that goes away. wvt does not support viewing a file while it is
+//! still being written.
 use crate::bluefile::{Header, HEADER_BYTES};
 use crate::format::{decode, Cf32, FormatParams};
 use bstr::{BStr, BString};
-use memmap2::Mmap;
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use wvt_common::log_debug;
 use wvt_common::os::{error_text, to_path};
+
+#[cfg(windows)]
+use crate::map_windows as guard;
+use guard::View;
 
 /// Immutable after `open`, so it can be shared between threads.
 pub struct IqFile {
     path: BString,
     /// Before `map` and `truncated`: the guard must let go of both first.
     _guard: Option<guard::Slot>,
-    map: Option<Mmap>,
+    map: Option<View>,
     data_end: u64,
     truncated: Flag,
 }
@@ -64,10 +68,12 @@ impl IqFile {
         // SAFETY: the mapping is read-only. Another program can change the
         // file under it, as in any program that maps files: the bytes are only
         // ever read as numbers, so a change gives other samples, and `guard`
-        // handles a file that gets shorter.
-        let map = unsafe { Mmap::map(&file) };
+        // handles a file that gets shorter, or a drive that goes away.
+        #[cfg(unix)]
+        let map = unsafe { View::map(&file) }.map(|m| (!m.is_empty()).then_some(m));
+        #[cfg(windows)]
+        let map = View::map(&file);
         let map = map.map_err(|e| format!("mmap failed for '{name}': {}", error_text(&e)))?;
-        let map = (!map.is_empty()).then_some(map);
         #[cfg(unix)]
         if let Some(m) = &map {
             let _ = m.advise(memmap2::Advice::Random); // only a hint
@@ -106,7 +112,8 @@ impl IqFile {
     pub fn data(&self) -> &[u8] {
         self.map.as_deref().unwrap_or_default()
     }
-    /// The file got shorter after `open`: the samples past its new end read as zeros.
+    /// The file got shorter after `open` (on Windows: its drive went away). The samples that are
+    /// gone read as zeros.
     pub fn truncated(&self) -> bool {
         self.truncated.get().load(Relaxed)
     }
@@ -142,7 +149,7 @@ impl IqFile {
 
 #[cfg(unix)]
 mod guard {
-    use memmap2::Mmap;
+    pub use memmap2::Mmap as View;
     use std::ffi::{c_int, c_void};
     use std::ptr::null_mut;
     use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::*};
@@ -169,7 +176,7 @@ mod guard {
 
     impl Slot {
         /// The mapping and the flag must outlive the slot (see the fields of `IqFile`).
-        pub fn take(map: &Mmap, truncated: &AtomicBool) -> Option<Slot> {
+        pub fn take(map: &View, truncated: &AtomicBool) -> Option<Slot> {
             install();
             let flag = std::ptr::from_ref(truncated).cast_mut();
             for (k, e) in TABLE.iter().enumerate() {
@@ -265,18 +272,6 @@ mod guard {
                     f(sig);
                 }
             }
-        }
-    }
-}
-
-/// Windows does not let a program shorten a mapped file. The other failure
-/// there, a drive that goes away, is not handled yet (see PORTING.md).
-#[cfg(windows)]
-mod guard {
-    pub struct Slot;
-    impl Slot {
-        pub fn take(_: &memmap2::Mmap, _: &std::sync::atomic::AtomicBool) -> Option<Slot> {
-            None
         }
     }
 }

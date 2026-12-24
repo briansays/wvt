@@ -699,9 +699,17 @@ impl Viewer {
     pub fn poll(&mut self) {
         if self.file.as_ref().is_some_and(|f| f.truncated()) && !self.trunc_warned {
             self.trunc_warned = true;
-            self.status =
-                "The file got shorter while open: its end shows as zeros. Open it again to see its new length.".into();
-            log_warn!("app", "{} got shorter while open; the part past its new end reads as zeros", self.path());
+            if cfg!(windows) {
+                self.status = "The drive of the file went away: the part that wvt cannot read shows as zeros. \
+                               Connect the drive and open the file again."
+                    .into();
+                log_warn!("app", "cannot read {} any more; the part that is lost reads as zeros", self.path());
+            } else {
+                self.status =
+                    "The file got shorter while open: its end shows as zeros. Open it again to see its new length."
+                        .into();
+                log_warn!("app", "{} got shorter while open; the part past its new end reads as zeros", self.path());
+            }
         }
         if let Some((req, res)) = self.waterfall_worker.take() {
             self.take_waterfall(&req, res);
