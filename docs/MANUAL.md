@@ -2631,7 +2631,7 @@ The SDK has libraries for these computers:
 | Computer | Library | Notes |
 |---|---|---|
 | Linux x86-64 | `lib/linux_x64/<distribution>/libbb_api.so.5.x` | It also needs `libftd2xx.so`, which is in the SDK |
-| Linux ARM64 | `lib/aarch64/libbb_api.so.5.x` | For example a Raspberry Pi 5 or a Jetson |
+| Linux ARM64 | `lib/aarch64/libbb_api.so.5.x` | For example a Raspberry Pi 5 or a Jetson. It also needs `libftd2xx.so`, which is not in the SDK: get the ARMv8 D2XX driver from FTDI, copy its `.so` files to `/usr/local/lib`, and run `sudo ldconfig` before you build |
 | macOS ARM (Apple silicon) | `lib/macos_arm/libbb_api.5.x.dylib` | Needs libusb from the ARM Homebrew (`/opt/homebrew`): `brew install libusb`. The rates go down to 312.5 kS/s only (decimation up to 128) |
 
 :::{note}
