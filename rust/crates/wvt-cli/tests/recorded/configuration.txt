@@ -1,0 +1,1858 @@
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: the quote is not closed: 'siggen.name="open'
+wvt: warning: wvt.conf:2: recording.format: wants sigmf, raw, blue (got '-20'); the line is not used
+wvt: warning: wvt.conf:3: log.folder: 'a b' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:4: display.db_max: 'ci16' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:5: text after the closing quote: 'sdr.2.amp="x" y'
+wvt: warning: wvt.conf:6: gpu.device: wants a whole number from 0 to 63 (got 'a b'); the line is not used
+wvt: warning: wvt.conf:7: unknown key 'sdr.99.typ' (did you mean 'sdr.99.type'?)
+wvt: warning: wvt.conf:8: sdr.1.type: unknown type '1' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:9: snapshot.folder: '0.1' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:10: zmq.ttl: wants a whole number from 1 to 255 (got '1.5'); the line is not used
+wvt: warning: wvt.conf:11: blue.frame_size: wants a whole number from 1 to 1.67772e+07 (got 'turbo'); the line is not used
+wvt: warning: wvt.conf:12: siggen.format: wants sigmf, raw, blue (got 'blackman-harris'); the line is not used
+wvt: warning: wvt.conf:13: live.density_decay: 'cf32' is not a number; the line is not used
+wvt: warning: wvt.conf:15: gpu.device: wants a whole number from 0 to 63 (got '10.0.0.1:99999'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: the quote is not closed: 'siggen.name="open'
+wvt: warning: wvt.conf:2: recording.format: wants sigmf, raw, blue (got '-20'); the line is not used
+wvt: warning: wvt.conf:3: log.folder: 'a b' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:4: display.db_max: 'ci16' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:5: text after the closing quote: 'sdr.2.amp="x" y'
+wvt: warning: wvt.conf:6: gpu.device: wants a whole number from 0 to 63 (got 'a b'); the line is not used
+wvt: warning: wvt.conf:7: unknown key 'sdr.99.typ' (did you mean 'sdr.99.type'?)
+wvt: warning: wvt.conf:8: sdr.1.type: unknown type '1' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:9: snapshot.folder: '0.1' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:10: zmq.ttl: wants a whole number from 1 to 255 (got '1.5'); the line is not used
+wvt: warning: wvt.conf:11: blue.frame_size: wants a whole number from 1 to 1.67772e+07 (got 'turbo'); the line is not used
+wvt: warning: wvt.conf:12: siggen.format: wants sigmf, raw, blue (got 'blackman-harris'); the line is not used
+wvt: warning: wvt.conf:13: live.density_decay: 'cf32' is not a number; the line is not used
+wvt: warning: wvt.conf:15: gpu.device: wants a whole number from 0 to 63 (got '10.0.0.1:99999'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0, an example:
+# sdr.0.type        = b205
+# sdr.0.serial      = 31DDAD7            # only this unit
+# sdr.0.fc          = 100e6
+# sdr.0.rate        = 61.44e6
+# sdr.0.gain_db     = 0                  # BB60: sdr.0.ref_level_dbm
+# sdr.0.agc         = off
+# sdr.0.port        = TX/RX              # USRP antenna or Sidekiq RF port
+# sdr.0.bandwidth   = auto
+# sdr.0.ref         = internal           # USRP: internal | external | gpsdo
+# sdr.0.channel     = 0                  # USRP
+# Also: atten, amp (BB60), ext_ref (BB60, Sidekiq), direct_sampling, bias_tee, ppm (RTL-SDR).
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: display.db_max: 'abc' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:2: expected key = value: 'no equals'
+wvt: warning: wvt.conf:3: export.band_sample: wants cf32, ci16 (got 'sigmf'); the line is not used
+wvt: warning: wvt.conf:4: live.density: wants on or off (got '1000'); the line is not used
+wvt: warning: wvt.conf:5: expected key = value: 'no equals'
+wvt: warning: wvt.conf:7: snapshot.folder: 'ci16' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:8: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:9: tx.max_gain_db: 'gnuradio_sub_cf32' is not a number; the line is not used
+wvt: warning: wvt.conf:10: siggen.format: wants sigmf, raw, blue (got '239.1.2.3'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = gnuradio_sub_cf32               wvt.conf:6
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+sdr.3.serial          = 61.44M                          wvt.conf:8
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: display.db_max: 'abc' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:2: expected key = value: 'no equals'
+wvt: warning: wvt.conf:3: export.band_sample: wants cf32, ci16 (got 'sigmf'); the line is not used
+wvt: warning: wvt.conf:4: live.density: wants on or off (got '1000'); the line is not used
+wvt: warning: wvt.conf:5: expected key = value: 'no equals'
+wvt: warning: wvt.conf:7: snapshot.folder: 'ci16' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:8: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:9: tx.max_gain_db: 'gnuradio_sub_cf32' is not a number; the line is not used
+wvt: warning: wvt.conf:10: siggen.format: wants sigmf, raw, blue (got '239.1.2.3'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = gnuradio_sub_cf32
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 3
+sdr.3.serial        = 61.44M
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:2: live.fft_size: wants a whole number from 64 to 65536 (got 'a#b'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+sdr.3.rate            = 1.5                             wvt.conf:1
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:2: live.fft_size: wants a whole number from 64 to 65536 (got 'a#b'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 3
+sdr.3.rate          = 1.5
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:2: live.fft_size: wants a whole number from 64 to 65536 (got 'a/b'); the line is not used
+wvt: warning: wvt.conf:3: unknown key 'fft.sise' (did you mean 'fft.size'?)
+wvt: warning: wvt.conf:4: sdr.1.ref: wants internal, external, gpsdo (got 'J1'); the line is not used
+wvt: warning: wvt.conf:6: live.density: wants on or off (got 'J1'); the line is not used
+wvt: warning: wvt.conf:7: the quote is not closed: 'sdr.3.ref_level_dbm   ="open'
+wvt: warning: wvt.conf:8: recording.max_seconds: 'ci8' is not a number; the line is not used
+wvt: warning: wvt.conf:10: export.band_sample: wants cf32, ci16 (got 'udp://10.0.0.1'); the line is not used
+wvt: warning: wvt.conf:11: zmq.ttl: wants a whole number from 1 to 255 (got 'J1'); the line is not used
+wvt: warning: wvt.conf:12: sdr.0.type: unknown type 'hann' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:13: gpu: wants auto, on, off (got '20'); the line is not used
+wvt: warning: wvt.conf:14: text after the closing quote: 'gpu="x" y'
+wvt: warning: wvt.conf:15: sdr.2.ppm: wants a whole number from -1000 to 1000 (got 'b205'); the line is not used
+wvt: warning: wvt.conf:16: sdr.1 has no sdr.1.type; the profile is not used
+wvt: warning: wvt.conf:20: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:21: sdr.2.bias_tee: wants on or off (got '2'); the line is not used
+wvt: warning: wvt.conf:22: a value without a key: '= 3'
+wvt: warning: wvt.conf:23: zmq.address: wants a stream address: '4096': 4096 is not an IPv4 address; the line is not used
+wvt: warning: wvt.conf:25: audio.folder: '4096' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:26: the quote is not closed: 'sdr.2.amp   = "open'
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 1.5                             wvt.conf:27
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 256                             wvt.conf:9
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             wvt.conf:1
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = ci8                             wvt.conf:5
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+sdr.1.rate            = 2.4e6                           default
+sdr.3.fc              = 50                              wvt.conf:20
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:2: live.fft_size: wants a whole number from 64 to 65536 (got 'a/b'); the line is not used
+wvt: warning: wvt.conf:3: unknown key 'fft.sise' (did you mean 'fft.size'?)
+wvt: warning: wvt.conf:4: sdr.1.ref: wants internal, external, gpsdo (got 'J1'); the line is not used
+wvt: warning: wvt.conf:6: live.density: wants on or off (got 'J1'); the line is not used
+wvt: warning: wvt.conf:7: the quote is not closed: 'sdr.3.ref_level_dbm   ="open'
+wvt: warning: wvt.conf:8: recording.max_seconds: 'ci8' is not a number; the line is not used
+wvt: warning: wvt.conf:10: export.band_sample: wants cf32, ci16 (got 'udp://10.0.0.1'); the line is not used
+wvt: warning: wvt.conf:11: zmq.ttl: wants a whole number from 1 to 255 (got 'J1'); the line is not used
+wvt: warning: wvt.conf:12: sdr.0.type: unknown type 'hann' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:13: gpu: wants auto, on, off (got '20'); the line is not used
+wvt: warning: wvt.conf:14: text after the closing quote: 'gpu="x" y'
+wvt: warning: wvt.conf:15: sdr.2.ppm: wants a whole number from -1000 to 1000 (got 'b205'); the line is not used
+wvt: warning: wvt.conf:16: sdr.1 has no sdr.1.type; the profile is not used
+wvt: warning: wvt.conf:20: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:21: sdr.2.bias_tee: wants on or off (got '2'); the line is not used
+wvt: warning: wvt.conf:22: a value without a key: '= 3'
+wvt: warning: wvt.conf:23: zmq.address: wants a stream address: '4096': 4096 is not an IPv4 address; the line is not used
+wvt: warning: wvt.conf:25: audio.folder: '4096' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:26: the quote is not closed: 'sdr.2.amp   = "open'
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 1.5              # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 256                # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+zmq.address         = ci8                # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 1
+sdr.1.rate          = 2.4e6
+
+# Profile 3
+sdr.3.fc            = 50
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: sdr.1.fc: '239.1.2.3' is not a number; the line is not used
+wvt: warning: wvt.conf:2: sdr.1.type: unknown type '1e400' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:3: live.fft_size: wants a whole number from 64 to 65536 (got 'rtlsdr'); the line is not used
+wvt: warning: wvt.conf:4: unknown key 'sdr.100.ref' (did you mean 'sdr.0.ref'?)
+wvt: warning: wvt.conf:6: audio.folder: 'turbo' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:7: zmq.address: wants a stream address: '0': 0 is not an IPv4 address; the line is not used
+wvt: warning: wvt.conf:8: tx.max_gain_db: 'hackrf' is not a number; the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = -20                             wvt.conf:5
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: sdr.1.fc: '239.1.2.3' is not a number; the line is not used
+wvt: warning: wvt.conf:2: sdr.1.type: unknown type '1e400' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:3: live.fft_size: wants a whole number from 64 to 65536 (got 'rtlsdr'); the line is not used
+wvt: warning: wvt.conf:4: unknown key 'sdr.100.ref' (did you mean 'sdr.0.ref'?)
+wvt: warning: wvt.conf:6: audio.folder: 'turbo' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:7: zmq.address: wants a stream address: '0': 0 is not an IPv4 address; the line is not used
+wvt: warning: wvt.conf:8: tx.max_gain_db: 'hackrf' is not a number; the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = -20                # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0, an example:
+# sdr.0.type        = b205
+# sdr.0.serial      = 31DDAD7            # only this unit
+# sdr.0.fc          = 100e6
+# sdr.0.rate        = 61.44e6
+# sdr.0.gain_db     = 0                  # BB60: sdr.0.ref_level_dbm
+# sdr.0.agc         = off
+# sdr.0.port        = TX/RX              # USRP antenna or Sidekiq RF port
+# sdr.0.bandwidth   = auto
+# sdr.0.ref         = internal           # USRP: internal | external | gpsdo
+# sdr.0.channel     = 0                  # USRP
+# Also: atten, amp (BB60), ext_ref (BB60, Sidekiq), direct_sampling, bias_tee, ppm (RTL-SDR).
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: ui.geometry: wants WxH, each from 100 to 16384 (got 'rtlsdr'); the line is not used
+wvt: warning: wvt.conf:2: tx.allow: wants bands LO:HI in Hz, separated by commas, e.g. 902e6:928e6 (got '915 MHz'); the line is not used
+wvt: warning: wvt.conf:3: fft.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got '2'); the line is not used
+wvt: warning: wvt.conf:4: fft.overlap_pct: 'cu8' is not a number; the line is not used
+wvt: warning: wvt.conf:5: live.fft_size: wants a whole number from 64 to 65536 (got '10.0.0.1:99999'); the line is not used
+wvt: warning: wvt.conf:6: sdr.2.channel: wants a whole number from 0 to 63 (got '1000'); the line is not used
+wvt: warning: wvt.conf:7: a value without a key: '= 0'
+wvt: warning: wvt.conf:8: unknown key 'sdr..gain_db' (did you mean 'sdr.0.gain_db'?)
+wvt: warning: wvt.conf:11: zmq.address: wants a stream address: 'a b': not a host name or address; the line is not used
+wvt: warning: wvt.conf:12: live.density: wants on or off (got '61.44M'); the line is not used
+wvt: warning: wvt.conf:13: live.rows_per_sec: 'on' is not a number; the line is not used
+wvt: warning: wvt.conf:14: recording.max_seconds: 'a b:5600' is not a number; the line is not used
+wvt: warning: wvt.conf:16: tx.allow: wants bands LO:HI in Hz, separated by commas, e.g. 902e6:928e6 (got 'cu8'); the line is not used
+wvt: warning: wvt.conf:17: sdr.1.amp: wants a whole number from 0 to 3 or auto (got '902e6:928e6, 2.4e9:2.5e9'); the line is not used
+wvt: warning: wvt.conf:18: unknown key 'sdr.100.bandwidth' (did you mean 'sdr.0.bandwidth'?)
+wvt: warning: wvt.conf:20: live.max_columns: wants a whole number from 64 to 8192 (got '902e6:928e6'); the line is not used
+wvt: warning: wvt.conf:21: live.density_decay: '0x10' is not a number; use 0x10 (base units, no suffix); the line is not used
+wvt: warning: wvt.conf:22: display.db_max: '10m' is not a number or auto; use 10e-3 (base units, no suffix); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = 800x600                         wvt.conf:19
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: ui.geometry: wants WxH, each from 100 to 16384 (got 'rtlsdr'); the line is not used
+wvt: warning: wvt.conf:2: tx.allow: wants bands LO:HI in Hz, separated by commas, e.g. 902e6:928e6 (got '915 MHz'); the line is not used
+wvt: warning: wvt.conf:3: fft.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got '2'); the line is not used
+wvt: warning: wvt.conf:4: fft.overlap_pct: 'cu8' is not a number; the line is not used
+wvt: warning: wvt.conf:5: live.fft_size: wants a whole number from 64 to 65536 (got '10.0.0.1:99999'); the line is not used
+wvt: warning: wvt.conf:6: sdr.2.channel: wants a whole number from 0 to 63 (got '1000'); the line is not used
+wvt: warning: wvt.conf:7: a value without a key: '= 0'
+wvt: warning: wvt.conf:8: unknown key 'sdr..gain_db' (did you mean 'sdr.0.gain_db'?)
+wvt: warning: wvt.conf:11: zmq.address: wants a stream address: 'a b': not a host name or address; the line is not used
+wvt: warning: wvt.conf:12: live.density: wants on or off (got '61.44M'); the line is not used
+wvt: warning: wvt.conf:13: live.rows_per_sec: 'on' is not a number; the line is not used
+wvt: warning: wvt.conf:14: recording.max_seconds: 'a b:5600' is not a number; the line is not used
+wvt: warning: wvt.conf:16: tx.allow: wants bands LO:HI in Hz, separated by commas, e.g. 902e6:928e6 (got 'cu8'); the line is not used
+wvt: warning: wvt.conf:17: sdr.1.amp: wants a whole number from 0 to 3 or auto (got '902e6:928e6, 2.4e9:2.5e9'); the line is not used
+wvt: warning: wvt.conf:18: unknown key 'sdr.100.bandwidth' (did you mean 'sdr.0.bandwidth'?)
+wvt: warning: wvt.conf:20: live.max_columns: wants a whole number from 64 to 8192 (got '902e6:928e6'); the line is not used
+wvt: warning: wvt.conf:21: live.density_decay: '0x10' is not a number; use 0x10 (base units, no suffix); the line is not used
+wvt: warning: wvt.conf:22: display.db_max: '10m' is not a number or auto; use 10e-3 (base units, no suffix); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = 800x600            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0, an example:
+# sdr.0.type        = b205
+# sdr.0.serial      = 31DDAD7            # only this unit
+# sdr.0.fc          = 100e6
+# sdr.0.rate        = 61.44e6
+# sdr.0.gain_db     = 0                  # BB60: sdr.0.ref_level_dbm
+# sdr.0.agc         = off
+# sdr.0.port        = TX/RX              # USRP antenna or Sidekiq RF port
+# sdr.0.bandwidth   = auto
+# sdr.0.ref         = internal           # USRP: internal | external | gpsdo
+# sdr.0.channel     = 0                  # USRP
+# Also: atten, amp (BB60), ext_ref (BB60, Sidekiq), direct_sampling, bias_tee, ppm (RTL-SDR).
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:2: sdr.default: 'j1' is not a profile index or an SDR type
+wvt: warning: wvt.conf:3: siggen.sample: wants cf32, ci16, ci8, cu8 (got '0'); the line is not used
+wvt: warning: wvt.conf:5: fft.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got ''); the line is not used
+wvt: warning: wvt.conf:6: unknown key 'sdr.01.typ' (did you mean 'sdr.1.type'?)
+wvt: warning: wvt.conf:7: siggen.format: wants sigmf, raw, blue (got '0'); the line is not used
+wvt: warning: wvt.conf:9: sdr.2.fc: 'ci8' is not a number; the line is not used
+wvt: warning: wvt.conf:10: unknown key 'sdr.0.typ' (did you mean 'sdr.0.type'?)
+wvt: warning: wvt.conf:11: display.db_min: 'blackman-harris' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:12: recording.max_seconds: 'a#b' is not a number; the line is not used
+wvt: warning: wvt.conf:13: siggen.sample: wants cf32, ci16, ci8, cu8 (got 'rel/dir'); the line is not used
+wvt: warning: wvt.conf:14: sdr.0.bias_tee: wants on or off (got 'raw'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = ci16                            wvt.conf:1
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = x4                              wvt.conf:8
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = j1                              wvt.conf:2
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:2: sdr.default: 'j1' is not a profile index or an SDR type
+wvt: warning: wvt.conf:3: siggen.sample: wants cf32, ci16, ci8, cu8 (got '0'); the line is not used
+wvt: warning: wvt.conf:5: fft.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got ''); the line is not used
+wvt: warning: wvt.conf:6: unknown key 'sdr.01.typ' (did you mean 'sdr.1.type'?)
+wvt: warning: wvt.conf:7: siggen.format: wants sigmf, raw, blue (got '0'); the line is not used
+wvt: warning: wvt.conf:9: sdr.2.fc: 'ci8' is not a number; the line is not used
+wvt: warning: wvt.conf:10: unknown key 'sdr.0.typ' (did you mean 'sdr.0.type'?)
+wvt: warning: wvt.conf:11: display.db_min: 'blackman-harris' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:12: recording.max_seconds: 'a#b' is not a number; the line is not used
+wvt: warning: wvt.conf:13: siggen.sample: wants cf32, ci16, ci8, cu8 (got 'rel/dir'); the line is not used
+wvt: warning: wvt.conf:14: sdr.0.bias_tee: wants on or off (got 'raw'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = ci16               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+publish.format      = x4                 # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+sdr.default         = j1
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0, an example:
+# sdr.0.type        = b205
+# sdr.0.serial      = 31DDAD7            # only this unit
+# sdr.0.fc          = 100e6
+# sdr.0.rate        = 61.44e6
+# sdr.0.gain_db     = 0                  # BB60: sdr.0.ref_level_dbm
+# sdr.0.agc         = off
+# sdr.0.port        = TX/RX              # USRP antenna or Sidekiq RF port
+# sdr.0.bandwidth   = auto
+# sdr.0.ref         = internal           # USRP: internal | external | gpsdo
+# sdr.0.channel     = 0                  # USRP
+# Also: atten, amp (BB60), ext_ref (BB60, Sidekiq), direct_sampling, bias_tee, ppm (RTL-SDR).
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: fft.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got 'x310'); the line is not used
+wvt: warning: wvt.conf:2: live.avg: wants a whole number from 1 to 64 or auto (got '0'); the line is not used
+wvt: warning: wvt.conf:3: a value without a key: '= 3'
+wvt: warning: wvt.conf:4: sdr.0.ppm: wants a whole number from -1000 to 1000 (got 'b205'); the line is not used
+wvt: warning: wvt.conf:5: sdr.0.direct_sampling: wants off, i, q (got 'a#b'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = 20                              wvt.conf:6
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: fft.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got 'x310'); the line is not used
+wvt: warning: wvt.conf:2: live.avg: wants a whole number from 1 to 64 or auto (got '0'); the line is not used
+wvt: warning: wvt.conf:3: a value without a key: '= 3'
+wvt: warning: wvt.conf:4: sdr.0.ppm: wants a whole number from -1000 to 1000 (got 'b205'); the line is not used
+wvt: warning: wvt.conf:5: sdr.0.direct_sampling: wants off, i, q (got 'a#b'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+publish.format      = 20                 # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0, an example:
+# sdr.0.type        = b205
+# sdr.0.serial      = 31DDAD7            # only this unit
+# sdr.0.fc          = 100e6
+# sdr.0.rate        = 61.44e6
+# sdr.0.gain_db     = 0                  # BB60: sdr.0.ref_level_dbm
+# sdr.0.agc         = off
+# sdr.0.port        = TX/RX              # USRP antenna or Sidekiq RF port
+# sdr.0.bandwidth   = auto
+# sdr.0.ref         = internal           # USRP: internal | external | gpsdo
+# sdr.0.channel     = 0                  # USRP
+# Also: atten, amp (BB60), ext_ref (BB60, Sidekiq), direct_sampling, bias_tee, ppm (RTL-SDR).
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: siggen.folder: 'a/b' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:2: fft.size: wants a whole number from 64 to 65536 (got 'J1'); the line is not used
+wvt: warning: wvt.conf:4: unknown key 'sdr.3.typ' (did you mean 'sdr.3.type'?)
+wvt: warning: wvt.conf:5: live.avg: wants a whole number from 1 to 64 or auto (got 'BLUE'); the line is not used
+wvt: warning: wvt.conf:6: sdr.1 has no sdr.1.type; the profile is not used
+wvt: warning: wvt.conf:7: siggen.sample: wants cf32, ci16, ci8, cu8 (got '0.1'); the line is not used
+wvt: warning: wvt.conf:8: recording.folder: '1024' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:10: fft.overlap_pct: wants 0 to 95 (got 2.4e6); the line is not used
+wvt: warning: wvt.conf:11: display.db_min: '61.44M' is not a number or auto; use 61.44e6 (base units, no suffix); the line is not used
+wvt: warning: wvt.conf:12: sdr.3.bias_tee: wants on or off (got 'été'); the line is not used
+wvt: warning: wvt.conf:13: live.density: wants on or off (got '4096'); the line is not used
+wvt: warning: wvt.conf:15: live.density_decay: wants 0 to 3600 (got -1); the line is not used
+wvt: warning: wvt.conf:16: unknown key 'sdr.x.bandwidth' (did you mean 'sdr.0.bandwidth'?)
+wvt: warning: wvt.conf:17: snapshot.folder: 'blackman-harris' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:18: sdr.99.ref: wants internal, external, gpsdo (got ''); the line is not used
+wvt: warning: wvt.conf:19: sdr.3.amp: wants a whole number from 0 to 3 or auto (got 'I'); the line is not used
+wvt: warning: wvt.conf:21: sdr.0 has no sdr.0.type; the profile is not used
+wvt: warning: wvt.conf:22: blue.type: wants 1000, 2000 (got '61.44M'); the line is not used
+wvt: warning: wvt.conf:23: sdr.0.direct_sampling: wants off, i, q (got '61.44M'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = 1024                            wvt.conf:9
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0.1                             wvt.conf:3
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = off                             wvt.conf:14
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+sdr.0.serial          = cf32                            wvt.conf:21
+sdr.1.args            = 61.44M                          wvt.conf:6
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: siggen.folder: 'a/b' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:2: fft.size: wants a whole number from 64 to 65536 (got 'J1'); the line is not used
+wvt: warning: wvt.conf:4: unknown key 'sdr.3.typ' (did you mean 'sdr.3.type'?)
+wvt: warning: wvt.conf:5: live.avg: wants a whole number from 1 to 64 or auto (got 'BLUE'); the line is not used
+wvt: warning: wvt.conf:6: sdr.1 has no sdr.1.type; the profile is not used
+wvt: warning: wvt.conf:7: siggen.sample: wants cf32, ci16, ci8, cu8 (got '0.1'); the line is not used
+wvt: warning: wvt.conf:8: recording.folder: '1024' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:10: fft.overlap_pct: wants 0 to 95 (got 2.4e6); the line is not used
+wvt: warning: wvt.conf:11: display.db_min: '61.44M' is not a number or auto; use 61.44e6 (base units, no suffix); the line is not used
+wvt: warning: wvt.conf:12: sdr.3.bias_tee: wants on or off (got 'été'); the line is not used
+wvt: warning: wvt.conf:13: live.density: wants on or off (got '4096'); the line is not used
+wvt: warning: wvt.conf:15: live.density_decay: wants 0 to 3600 (got -1); the line is not used
+wvt: warning: wvt.conf:16: unknown key 'sdr.x.bandwidth' (did you mean 'sdr.0.bandwidth'?)
+wvt: warning: wvt.conf:17: snapshot.folder: 'blackman-harris' is not an absolute folder (start it with / or ~/); the line is not used
+wvt: warning: wvt.conf:18: sdr.99.ref: wants internal, external, gpsdo (got ''); the line is not used
+wvt: warning: wvt.conf:19: sdr.3.amp: wants a whole number from 0 to 3 or auto (got 'I'); the line is not used
+wvt: warning: wvt.conf:21: sdr.0 has no sdr.0.type; the profile is not used
+wvt: warning: wvt.conf:22: blue.type: wants 1000, 2000 (got '61.44M'); the line is not used
+wvt: warning: wvt.conf:23: sdr.0.direct_sampling: wants off, i, q (got '61.44M'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = 1024
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0.1              # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = off                # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0
+sdr.0.serial        = cf32
+
+# Profile 1
+sdr.1.args          = 61.44M
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: live.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got '~/rec/'); the line is not used
+wvt: warning: wvt.conf:3: display.db_min: 'off' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:4: unknown key 'sdr.100.amp' (did you mean 'sdr.0.amp'?)
+wvt: warning: wvt.conf:5: sdr.default: '61.44m' is not a profile index or an SDR type
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = (wvt, the built-in format)      default
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = 61.44m                          wvt.conf:5
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: live.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got '~/rec/'); the line is not used
+wvt: warning: wvt.conf:3: display.db_min: 'off' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:4: unknown key 'sdr.100.amp' (did you mean 'sdr.0.amp'?)
+wvt: warning: wvt.conf:5: sdr.default: '61.44m' is not a profile index or an SDR type
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+# publish.format    = gnuradio_sub_cf32  # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+sdr.default         = 61.44m
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 0, an example:
+# sdr.0.type        = b205
+# sdr.0.serial      = 31DDAD7            # only this unit
+# sdr.0.fc          = 100e6
+# sdr.0.rate        = 61.44e6
+# sdr.0.gain_db     = 0                  # BB60: sdr.0.ref_level_dbm
+# sdr.0.agc         = off
+# sdr.0.port        = TX/RX              # USRP antenna or Sidekiq RF port
+# sdr.0.bandwidth   = auto
+# sdr.0.ref         = internal           # USRP: internal | external | gpsdo
+# sdr.0.channel     = 0                  # USRP
+# Also: atten, amp (BB60), ext_ref (BB60, Sidekiq), direct_sampling, bias_tee, ppm (RTL-SDR).
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:1: sdr.0.ppm: wants a whole number from -1000 to 1000 (got 'sigmf'); the line is not used
+wvt: warning: wvt.conf:2: sdr.2.rate: wants 1 to 1e+10 (got 0); the line is not used
+wvt: warning: wvt.conf:3: sdr.1.bias_tee: wants on or off (got 'TX/RX'); the line is not used
+wvt: warning: wvt.conf:4: recording.max_seconds: 'cu8' is not a number; the line is not used
+wvt: warning: wvt.conf:5: sdr.3.type: unknown type 'auto' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:7: sdr.2.direct_sampling: wants off, i, q (got '3'); the line is not used
+wvt: warning: wvt.conf:8: sdr.99.type: unknown type 'ci16' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:9: unknown key 'sdr.0.typ' (did you mean 'sdr.0.type'?)
+wvt: warning: wvt.conf:11: sdr.0.atten: wants 0, 10, 20, 30, auto (got 'q'); the line is not used
+wvt: warning: wvt.conf:12: sdr.2 has no sdr.2.type; the profile is not used
+wvt: warning: wvt.conf:13: recording.format: wants sigmf, raw, blue (got 'ci8'); the line is not used
+wvt: warning: wvt.conf:14: ui.scale: 'ci8' is not a number; the line is not used
+wvt: warning: wvt.conf:15: blue.type: wants 1000, 2000 (got 'ci8'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = gnuradio_sub_cf32               wvt.conf:10
+publish.format        = ci8                             wvt.conf:6
+tx.max_gain_db        = (no limit)                      default
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+sdr.2.serial          = 10                              wvt.conf:12
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:1: sdr.0.ppm: wants a whole number from -1000 to 1000 (got 'sigmf'); the line is not used
+wvt: warning: wvt.conf:2: sdr.2.rate: wants 1 to 1e+10 (got 0); the line is not used
+wvt: warning: wvt.conf:3: sdr.1.bias_tee: wants on or off (got 'TX/RX'); the line is not used
+wvt: warning: wvt.conf:4: recording.max_seconds: 'cu8' is not a number; the line is not used
+wvt: warning: wvt.conf:5: sdr.3.type: unknown type 'auto' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:7: sdr.2.direct_sampling: wants off, i, q (got '3'); the line is not used
+wvt: warning: wvt.conf:8: sdr.99.type: unknown type 'ci16' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:9: unknown key 'sdr.0.typ' (did you mean 'sdr.0.type'?)
+wvt: warning: wvt.conf:11: sdr.0.atten: wants 0, 10, 20, 30, auto (got 'q'); the line is not used
+wvt: warning: wvt.conf:12: sdr.2 has no sdr.2.type; the profile is not used
+wvt: warning: wvt.conf:13: recording.format: wants sigmf, raw, blue (got 'ci8'); the line is not used
+wvt: warning: wvt.conf:14: ui.scale: 'ci8' is not a number; the line is not used
+wvt: warning: wvt.conf:15: blue.type: wants 1000, 2000 (got 'ci8'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+zmq.format          = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+publish.format      = ci8                # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+# tx.max_gain_db    = 60
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 2
+sdr.2.serial        = 10
+
+=====> --show-config --headless
+exit code Some(0)
+wvt: warning: wvt.conf:2: tx.max_gain_db: 'raw' is not a number; the line is not used
+wvt: warning: wvt.conf:4: live.rows_per_sec: 'gnuradio_sub_cf32' is not a number; the line is not used
+wvt: warning: wvt.conf:5: display.db_max: 'a/b' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:6: blue.type: wants 1000, 2000 (got 'hann'); the line is not used
+wvt: warning: wvt.conf:7: zmq.address: wants a stream address: '800': 800 is not an IPv4 address; the line is not used
+wvt: warning: wvt.conf:8: live.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got 'q'); the line is not used
+wvt: warning: wvt.conf:9: recording.format: wants sigmf, raw, blue (got '902e6:928e6, 2.4e9:2.5e9'); the line is not used
+wvt: warning: wvt.conf:10: live.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got 'b205'); the line is not used
+wvt: warning: wvt.conf:11: the quote is not closed: 'sdr.0.ref_level_dbm   = "open'
+wvt: warning: wvt.conf:12: fft.size: wants a whole number from 64 to 65536 (got 'q"r'); the line is not used
+wvt: warning: wvt.conf:13: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:14: zmq.address: wants a stream address: '902e6:928e6, 2.4e9:2.5e9': put an IPv6 address in [], for example [::1]:5600; the line is not used
+wvt: warning: wvt.conf:16: a value without a key: '= 3'
+wvt: warning: wvt.conf:17: sdr.01.ext_ref: wants on or off (got 'native'); the line is not used
+wvt: warning: wvt.conf:18: sdr.2.type: unknown type 'a b' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:19: sdr.1 has no sdr.1.type; the profile is not used
+wvt: warning: wvt.conf:21: recording.sample: wants native, cf32 (got 'I'); the line is not used
+wvt: warning: wvt.conf:22: unknown key 'sdr.1.typ' (did you mean 'sdr.1.type'?)
+wvt: warning: wvt.conf:23: a value without a key: '= 3'
+wvt: warning: wvt.conf:24: fft.size: wants a whole number from 64 to 65536 (got '-10.5'); the line is not used
+
+=====> the text
+# config folder: . (--config-dir)
+# configuration file: ./wvt.conf
+recording.folder      = ~/wvt-recordings/               default
+recording.name        = wvt                             default
+snapshot.folder       = ~/wvt-recordings/               default
+siggen.folder         = ~/wvt-recordings/               default
+siggen.name           = siggen                          default
+audio.folder          = ~/wvt-recordings/               default
+recording.format      = sigmf                           default
+recording.sample      = native                          default
+recording.max_seconds = 0                               default
+siggen.format         = sigmf                           default
+siggen.sample         = cf32                            default
+blue.type             = 1000                            default
+blue.frame_size       = 1024                            default
+export.band_sample    = cf32                            default
+fft.size              = 1024                            default
+fft.window            = blackman-harris                 default
+fft.overlap_pct       = 50                              default
+display.colormap      = viridis                         default
+display.db_min        = (auto)                          default
+display.db_max        = (auto)                          default
+live.fft_size         = 2048                            default
+live.window           = blackman-harris                 default
+live.avg              = auto                            default
+live.rows_per_sec     = 30                              default
+live.max_columns      = 2048                            default
+live.history_rows     = 600                             default
+live.density          = off                             default
+live.density_decay    = 2                               default
+gpu                   = auto                            default
+gpu.device            = (the best GPU)                  default
+ui.scale              = 1                               default
+ui.geometry           = 1600x950                        default
+log.folder            = ($WVT_LOG_DIR, then $TMPDIR, then /tmp)  default
+zmq.address           = (this computer's address, port 5600 (else 127.0.0.1:5600); the publisher listens on *:5600)  default
+zmq.ttl               = 1                               default
+zmq.format            = (wvt, the built-in format)      default
+publish.format        = b205                            wvt.conf:3
+tx.max_gain_db        = 20                              wvt.conf:15
+tx.allow              = (any frequency)                 default
+sdr.default           = (the first device found)        default
+sdr.1.args            = 915 MHz                         default
+sdr.3.ref_level_dbm   = 1.5                             wvt.conf:13
+
+=====> --write-config -
+exit code Some(0)
+wvt: warning: wvt.conf:2: tx.max_gain_db: 'raw' is not a number; the line is not used
+wvt: warning: wvt.conf:4: live.rows_per_sec: 'gnuradio_sub_cf32' is not a number; the line is not used
+wvt: warning: wvt.conf:5: display.db_max: 'a/b' is not a number or auto; the line is not used
+wvt: warning: wvt.conf:6: blue.type: wants 1000, 2000 (got 'hann'); the line is not used
+wvt: warning: wvt.conf:7: zmq.address: wants a stream address: '800': 800 is not an IPv4 address; the line is not used
+wvt: warning: wvt.conf:8: live.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got 'q'); the line is not used
+wvt: warning: wvt.conf:9: recording.format: wants sigmf, raw, blue (got '902e6:928e6, 2.4e9:2.5e9'); the line is not used
+wvt: warning: wvt.conf:10: live.window: wants rect, hann, hamming, blackman, blackman-harris, flat-top (got 'b205'); the line is not used
+wvt: warning: wvt.conf:11: the quote is not closed: 'sdr.0.ref_level_dbm   = "open'
+wvt: warning: wvt.conf:12: fft.size: wants a whole number from 64 to 65536 (got 'q"r'); the line is not used
+wvt: warning: wvt.conf:13: sdr.3 has no sdr.3.type; the profile is not used
+wvt: warning: wvt.conf:14: zmq.address: wants a stream address: '902e6:928e6, 2.4e9:2.5e9': put an IPv6 address in [], for example [::1]:5600; the line is not used
+wvt: warning: wvt.conf:16: a value without a key: '= 3'
+wvt: warning: wvt.conf:17: sdr.01.ext_ref: wants on or off (got 'native'); the line is not used
+wvt: warning: wvt.conf:18: sdr.2.type: unknown type 'a b' (types: b200, b205, b210, x310, n310, x410, usrp, bb60, mpcie, m2, m2-2280, z3u, x2, x4, nv100, sidekiq, rtlsdr, sim); the line is not used
+wvt: warning: wvt.conf:19: sdr.1 has no sdr.1.type; the profile is not used
+wvt: warning: wvt.conf:21: recording.sample: wants native, cf32 (got 'I'); the line is not used
+wvt: warning: wvt.conf:22: unknown key 'sdr.1.typ' (did you mean 'sdr.1.type'?)
+wvt: warning: wvt.conf:23: a value without a key: '= 3'
+wvt: warning: wvt.conf:24: fft.size: wants a whole number from 64 to 65536 (got '-10.5'); the line is not used
+
+=====> the text
+# wvt configuration file (issue #88)
+# One "key = value" per line. "#" starts a comment (at the line start or after a space).
+# Numbers are in base units (Hz, S/s, s, dB), in scientific notation: 61.44e6 = 61.44 MS/s.
+# "~" is the home folder.
+# Order: built-in default < this file < environment variable < command-line option.
+
+# ---- folders ----------------------------------------------------------------
+recording.folder    = ~/wvt-recordings/
+recording.name      = wvt                # file names: <name>_<date>_<time>_<fc>_<rate>
+snapshot.folder     = ~/wvt-recordings/
+siggen.folder       = ~/wvt-recordings/
+siggen.name         = siggen
+audio.folder        = ~/wvt-recordings/
+
+# ---- file formats -----------------------------------------------------------
+recording.format    = sigmf              # sigmf | raw | blue
+recording.sample    = native             # native (cu8 RTL-SDR, ci16 USRP/BB60/Sidekiq) | cf32
+recording.max_seconds = 0                # 0 = no limit
+siggen.format       = sigmf              # sigmf | raw | blue
+siggen.sample       = cf32               # cf32 | ci16 | ci8 | cu8
+blue.type           = 1000               # BLUE files: 1000 (one stream) | 2000 (frames of blue.frame_size)
+blue.frame_size     = 1024               # samples per frame of a type 2000 BLUE file
+export.band_sample  = cf32               # region export with a band filter: cf32 | ci16
+
+# ---- file waterfall FFT -----------------------------------------------------
+fft.size            = 1024               # power of two, 64 to 65536
+fft.window          = blackman-harris    # rect | hann | hamming | blackman | blackman-harris | flat-top
+fft.overlap_pct     = 50                 # 0 to 95
+display.colormap    = viridis            # an ImPlot colormap: viridis | plasma | hot | cool | jet | twilight | greys ...
+# display.db_min    = auto
+# display.db_max    = auto
+
+# ---- live spectrum ----------------------------------------------------------
+live.fft_size       = 2048               # power of two, 64 to 65536
+live.window         = blackman-harris
+live.avg            = auto               # auto (all new samples) | 1 to 64
+live.rows_per_sec   = 30                 # 1 to 100
+live.max_columns    = 2048               # 64 to 8192; more bins are max-pooled
+live.history_rows   = 600                # 64 to 4096
+live.density        = off                # on | off
+live.density_decay  = 2                  # s; 0 = no decay
+
+# ---- general ----------------------------------------------------------------
+gpu                 = auto               # auto | on | off   (env WVT_GPU)
+# gpu.device        = 0
+ui.scale            = 1                  # 0.5 to 4         (env WVT_SCALE)
+ui.geometry         = 1600x950           # window size WxH
+# log.folder        = ~/wvt/logs/        # (env WVT_LOG_DIR)
+
+# ---- network stream (--publish, Publish, the ZMQ stream device) -------------
+# zmq.address       = 192.168.1.20:5600  # host[:port] of the publisher (TCP), or udp://a.b.c.d[:port] | [iface;]group[:port]
+zmq.ttl             = 1                  # multicast hops: 1 = the local network
+# zmq.format        = gnuradio_sub_cf32  # the ZMQ stream device's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+publish.format      = b205               # the publisher's message format: wvt | NAME of <config folder>/zmq_NAME.ini
+
+# ---- transmit limits (only stricter than the environment and the options) ---
+tx.max_gain_db      = 20
+# tx.allow          = 902e6:928e6, 2.4e9:2.5e9
+
+# ---- SDRs -------------------------------------------------------------------
+# sdr.default: a type (the first profile and the first device of that type)
+# or a profile index. Not set: the first device that the scan finds.
+# sdr.default       = b205
+
+# Profiles: sdr.N.<field>, N from 0 to 99. A device uses the first profile whose type
+# fits it and whose serial and args, where set, match it.
+# Types: b200 b205 b210 x310 n310 x410 usrp bb60 mpcie m2 m2-2280 z3u x2 x4 nv100 sidekiq rtlsdr sim.
+
+# Profile 1
+sdr.1.args          = 915 MHz
+
+# Profile 3
+sdr.3.ref_level_dbm = 1.5
+
+=====> --show-config --tx-allow 910M:3G --tx-max-gain=30 --blue-frame 77 --record-format=raw --scale 1.3 --geometry 900x700 --publish-ttl 9 --log-dir logs
+exit code Some(2)
+wvt: unknown option --tx-max-gain=30 (try --help)
+
+=====> the text
+
+=====> --write-config
+exit code Some(2)
+wvt: ./wvt.conf exists; add --force to replace it
+
+=====> the text
+
+=====> --write-config new/sub/a.conf
+exit code Some(0)
+wvt: wrote new/sub/a.conf
+
+=====> the text
+
+=====> --write-config --force
+exit code Some(0)
+wvt: wrote ./wvt.conf
+
+=====> the text
+
+=====> files wvt.conf
+wvt.conf
+4568 bytes: 22475.90 21586.70 22789.06 19715.04 22929.74 21756.98 17411.54 20735.97 20166.72 17735.30 20804.74 21593.62 16091.81 21592.42 20568.94 24288.33 17380.43 19183.33 19949.25 19098.99 18515.68 13355.56 17424.86 19341.03 20824.53 21340.05 20778.27 22493.65 22758.01 22815.18 16331.75 25173.30 22373.03 21722.45 20875.78 16585.75 18643.39 21516.58 19139.29 22468.22
+
+=====> --config missing.conf --show-config
+exit code Some(2)
+wvt: cannot read the configuration file missing.conf
+
+=====> the text

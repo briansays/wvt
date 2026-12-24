@@ -114,7 +114,9 @@ fn stream() {
     let start = std::time::Instant::now();
     let r = receive(&*d, |r| r.bytes.len() >= 4 * 1_250_000);
     let s = start.elapsed().as_secs_f64();
-    assert!((0.45..1.0).contains(&s) && r.gaps.is_empty(), "half a second of samples in {s:.2} s");
+    // With a sanitizer, the simulated device is slower than real time.
+    let most = if std::env::var_os("WVT_SANITIZER").is_some() { 10.0 } else { 1.0 };
+    assert!((0.45..most).contains(&s) && r.gaps.is_empty(), "half a second of samples in {s:.2} s");
     let x = ci16(&r.bytes);
     let off = peak_offset(&x[x.len() - 8192..], 2.5e6);
     assert!((off - (TONE - 100e6)).abs() < 1e3, "{off}");

@@ -1,8 +1,11 @@
 //! wvt-rs against the C++ wvt: the same options and files give the same texts, exit codes
 //! and files, and each program receives the stream of the other.
 //!
-//! `WVT` names the C++ program; without it the tests say so and pass. CTest sets it
-//! (rust/cmake/WvtRust.cmake).
+//! `WVT` names the C++ program; CTest sets it (rust/cmake/WvtRust.cmake). Without it, the tests
+//! compare with what it answered when it was there: the files in tests/recorded/. To record them
+//! again, set `WVT_RECORD=1` too, with a C++ program that has no Rust in it and all the simulated
+//! radios, and give the features `window,rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim`.
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
@@ -14,11 +17,41 @@ use std::time::{Duration, Instant};
 const RUST: &str = env!("CARGO_BIN_EXE_wvt-rs");
 
 fn cpp() -> Option<PathBuf> {
-    let p = std::env::var_os("WVT");
-    if p.is_none() {
-        eprintln!("skipped: WVT does not name the C++ program");
+    std::env::var_os("WVT").map(PathBuf::from)
+}
+
+/// The answers of the C++ program in one test, in their order.
+struct Recorded {
+    file: PathBuf,
+    old: Mutex<VecDeque<(String, String)>>,
+    new: Mutex<String>,
+}
+impl Recorded {
+    fn new(test: &str) -> Recorded {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/recorded/{test}.txt"));
+        let text = if cpp().is_some() { String::new() } else { fs::read_to_string(&file).unwrap() };
+        let parts = text.split("\n=====> ").skip(1);
+        let old = parts.map(|p| p.split_once('\n').map(|(what, a)| (what.into(), a.into())).unwrap()).collect();
+        Recorded { file, old: Mutex::new(old), new: Mutex::default() }
     }
-    p.map(PathBuf::from)
+    #[track_caller]
+    fn next(&self, what: &str) -> String {
+        let (was, answer) = self.old.lock().unwrap().pop_front().unwrap_or_default();
+        assert_eq!(was, what, "the next answer in {}", self.file.display());
+        answer
+    }
+    fn add(&self, what: &str, answer: &str) {
+        assert!(!answer.contains("\n=====> ") && !what.contains('\n'));
+        *self.new.lock().unwrap() += &format!("\n=====> {what}\n{answer}");
+    }
+}
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        if !std::thread::panicking() && cpp().is_some() && std::env::var_os("WVT_RECORD").is_some() {
+            fs::create_dir_all(self.file.parent().unwrap()).unwrap();
+            fs::write(&self.file, self.new.get_mut().unwrap()).unwrap();
+        }
+    }
 }
 
 fn command(program: &Path, dir: &Path, args: &[&str]) -> Command {
@@ -73,45 +106,85 @@ fn run(program: &Path, dir: &Path, args: &[&str]) -> Output {
     Output { status, stdout: text(&mut out), stderr: text(&mut err) }
 }
 
+/// Of the C++ program, if it is there, and of the Rust one.
+struct Both<T> {
+    cpp: Option<T>,
+    rust: T,
+}
+impl<T> Both<T> {
+    fn map<U>(self, f: impl Fn(T) -> U) -> Both<U> {
+        Both { cpp: self.cpp.map(&f), rust: f(self.rust) }
+    }
+}
+
 /// Both programs in folders of their own, which `prepare` fills.
 struct Pair {
     dirs: [tempfile::TempDir; 2],
-    cpp: PathBuf,
+    cpp: Option<PathBuf>,
+    recorded: Recorded,
 }
+type Files = Vec<(String, Vec<u8>)>;
 impl Pair {
-    fn new(cpp: PathBuf) -> Pair {
-        Pair { dirs: [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()], cpp }
+    /// `None` on Windows without the C++ program: the recorded messages are those of Unix.
+    fn new(test: &str) -> Option<Pair> {
+        let cpp = cpp();
+        if cfg!(windows) && cpp.is_none() {
+            eprintln!("skipped: the recorded messages are not those of Windows");
+            return None;
+        }
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        Some(Pair { dirs, cpp, recorded: Recorded::new(test) })
     }
     fn write(&self, name: &str, data: impl AsRef<[u8]>) {
         self.dirs.iter().for_each(|d| fs::write(d.path().join(name), &data).unwrap());
     }
-    fn run(&self, args: &[&str]) -> [Output; 2] {
+    /// The same of each program.
+    fn both<T>(&self, f: impl Fn(&Path, &Path) -> T) -> Both<T> {
         let [c, r] = &self.dirs;
-        [run(&self.cpp, c.path(), args), run(Path::new(RUST), r.path(), args)]
+        Both { cpp: self.cpp.as_ref().map(|p| f(p, c.path())), rust: f(Path::new(RUST), r.path()) }
+    }
+    fn run(&self, args: &[&str]) -> Both<Output> {
+        self.both(|program, dir| run(program, dir, args))
+    }
+    /// What C++ said, now or when it was recorded.
+    #[track_caller]
+    fn of_cpp(&self, what: &str, now: Option<String>) -> String {
+        match now {
+            Some(text) => {
+                self.recorded.add(what, &text);
+                text
+            }
+            None => self.recorded.next(what),
+        }
+    }
+    #[track_caller]
+    fn agree(&self, what: &str, text: Both<String>) {
+        assert_eq!(self.of_cpp(what, text.cpp), text.rust, "{what} (C++, Rust)");
     }
     /// The same exit code and messages; gives the outputs.
     #[track_caller]
-    fn same_run(&self, args: &[&str]) -> [Output; 2] {
-        let [c, r] = self.run(args);
-        let text = |o: &Output| mask(&String::from_utf8_lossy(&o.stderr), " ms");
-        assert_eq!(text(&c), text(&r), "messages (C++, Rust) of {args:?}");
-        assert_eq!(c.status.code(), r.status.code(), "exit codes of {args:?}: {}", text(&r));
-        [c, r]
+    fn same_run(&self, args: &[&str]) -> Both<Output> {
+        let out = self.run(args);
+        let text = |o: &Output| {
+            format!("exit code {:?}\n{}", o.status.code(), mask(&String::from_utf8_lossy(&o.stderr), " ms"))
+        };
+        self.agree(&args.join(" "), Both { cpp: out.cpp.as_ref().map(text), rust: text(&out.rust) });
+        out
     }
     #[track_caller]
     fn same(&self, args: &[&str]) -> i32 {
-        let [c, r] = self.same_run(args);
-        let text = |o: &Output| String::from_utf8_lossy(&o.stdout).into_owned();
-        assert_eq!(text(&c), text(&r), "texts of {args:?}");
-        r.status.code().unwrap()
+        let out = self.same_run(args);
+        let code = out.rust.status.code().unwrap();
+        self.agree("the text", out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()));
+        code
     }
     /// The files that start with `prefix`, by name without the date.
-    fn files(&self, prefix: &str) -> [Vec<(String, Vec<u8>)>; 2] {
-        self.dirs.each_ref().map(|d| {
-            let names = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+    fn files(&self, prefix: &str) -> Both<Files> {
+        self.both(|_, dir| {
+            let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
             let mut all: Vec<_> = names
                 .filter(|n| n.starts_with(prefix))
-                .map(|n| (mask(&n, ""), fs::read(d.path().join(&n)).unwrap()))
+                .map(|n| (mask(&n, ""), fs::read(dir.join(&n)).unwrap()))
                 .collect();
             all.sort();
             all
@@ -120,18 +193,48 @@ impl Pair {
     /// The same files; those with a time in them (metadata, BLUE) without their digits runs.
     #[track_caller]
     fn same_files(&self, prefix: &str) {
-        let [c, r] = self.files(prefix);
-        let names = |f: &[(String, Vec<u8>)]| f.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
-        assert_eq!(names(&c), names(&r));
-        assert!(!c.is_empty(), "no file {prefix}*");
-        for ((name, c), (_, r)) in c.iter().zip(&r) {
-            if name.ends_with(".sigmf-meta") {
-                assert_eq!(without_times(c), without_times(r), "{name}");
-            } else {
+        let files = self.files(prefix);
+        assert!(!files.rust.is_empty(), "no file {prefix}*");
+        for ((name, c), (_, r)) in files.cpp.iter().flatten().zip(&files.rust) {
+            if !name.ends_with(".sigmf-meta") {
                 assert!(c == r, "{name} differs ({} and {} bytes)", c.len(), r.len());
             }
         }
+        self.near_files(prefix, files);
     }
+    /// Files of the same size, with the same metadata and the same level all the way.
+    #[track_caller]
+    fn near_files(&self, prefix: &str, files: Both<Files>) {
+        let show = |(name, data): (String, Vec<u8>)| match name.ends_with(".sigmf-meta") {
+            true => format!("{name}\n{}", same_starts_sorted(&without_times(&data))),
+            false => format!("{name}\n{}", levels(&name, &data)),
+        };
+        let text = files.map(|f| f.into_iter().map(show).collect::<String>());
+        let what = format!("files {prefix}");
+        near_text(&self.of_cpp(&what, text.cpp), &text.rust, &what);
+    }
+}
+/// The annotations that start at the same sample in the order of their text: that of C++ depends on
+/// the `std::sort` of the system.
+fn same_starts_sorted(meta: &str) -> String {
+    let start =
+        |l: &str| l.trim_start().strip_prefix("{\"core:sample_start\": ")?.split(',').next()?.parse::<u64>().ok();
+    let mut lines: Vec<&str> = meta.lines().collect();
+    for same in lines.chunk_by_mut(|a, b| start(a).is_some() && start(a) == start(b)) {
+        same.sort_by_key(|l| l.trim_end_matches(','));
+    }
+    lines.iter().map(|l| format!("{}\n", if start(l).is_some() { l.trim_end_matches(',') } else { l })).collect()
+}
+/// The number of bytes, and the level of the samples in 40 parts of the file.
+fn levels(name: &str, data: &[u8]) -> String {
+    let start = [(".tmp", 512), (".wav", 44)].iter().find(|(end, _)| name.ends_with(end)).map_or(0, |e| e.1);
+    let values: Vec<f64> = match name.rsplit('.').next() {
+        Some("cs8" | "cu8") => data[start..].iter().map(|&b| f64::from(b as i8)).collect(),
+        _ => data[start..].chunks_exact(2).map(|b| f64::from(i16::from_le_bytes([b[0], b[1]]))).collect(),
+    };
+    let level = |v: &[f64]| (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt();
+    let parts = values.chunks(values.len().div_ceil(40).max(1)).map(|v| format!("{:.2}", level(v)));
+    format!("{} bytes: {}\n", data.len(), parts.collect::<Vec<_>>().join(" "))
 }
 /// The metadata without the lines that hold the time of the run.
 fn without_times(meta: &[u8]) -> String {
@@ -319,10 +422,10 @@ fn random_config(r: &mut Random) -> String {
 
 #[test]
 fn configuration() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("configuration") else { return };
     let mut r = Random(1);
-    for i in 0..60 {
+    // Not all of them are in the recording.
+    for i in 0..if p.cpp.is_some() && std::env::var_os("WVT_RECORD").is_none() { 60 } else { 12 } {
         let text = random_config(&mut r);
         p.write("wvt.conf", &text);
         println!("file {i}:\n{text}");
@@ -358,8 +461,7 @@ fn configuration() {
 /// The mistakes and the lists: the same words and exit codes.
 #[test]
 fn messages() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("messages") else { return };
     p.write("a.cs16", vec![1; 4000]);
     p.write("short.cs16", []);
     p.write("zmq_bad.ini", "[format]\nnonsense\n");
@@ -405,8 +507,7 @@ fn messages() {
 /// The generator writes the same files, and the runs that read them agree.
 #[test]
 fn files() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("files") else { return };
     for (name, line) in [
         ("g1", "--gen cw -r 1M -c 915M --gen-duration 0.01 --gen-sample ci16"),
         ("g2", "--gen pulsed -r 10M -c 1G --pri 100u --pw 10u --gen-pulses 100 --gen-annotate --gen-sample ci16"),
@@ -422,16 +523,17 @@ fn files() {
         p.same_files(name);
     }
     // One input for both from here on.
-    let [c, r] = &p.dirs;
     let gen =
         "--gen pulsed -r 1M -c 100M --pri 1m --pw 200u --snr 30 --gen-duration 0.2 --gen-sample ci16 --gen-out in";
-    assert!(run(&p.cpp, c.path(), &gen.split(' ').collect::<Vec<_>>()).status.success());
-    for e in fs::read_dir(c.path()).unwrap().map(|e| e.unwrap().path()) {
+    p.same(&gen.split(' ').collect::<Vec<_>>());
+    p.same_files("in");
+    let [c, r] = &p.dirs;
+    for e in fs::read_dir(r.path()).unwrap().map(|e| e.unwrap().path()) {
         let name = e.file_name().unwrap().to_str().unwrap().to_string();
         if let Some(end) = name.strip_prefix("in_").and_then(|n| n.rsplit_once('.')) {
             let to = format!("in.{}", end.1);
-            fs::copy(&e, r.path().join(&to)).unwrap();
-            fs::rename(&e, c.path().join(&to)).unwrap();
+            fs::copy(&e, c.path().join(&to)).unwrap();
+            fs::rename(&e, r.path().join(&to)).unwrap();
         }
     }
     const IN: &str = "in.sigmf-meta";
@@ -445,8 +547,11 @@ fn files() {
         assert_eq!(p.same(&args), 0);
         if out == "x3" {
             // The time code of the recording is in the header.
-            let [c, r] = p.files(out);
-            assert_eq!((c[0].1.len(), &c[0].1[512..]), (r[0].1.len(), &r[0].1[512..]));
+            let files = p.files(out);
+            if let Some(c) = &files.cpp {
+                assert_eq!((c[0].1.len(), &c[0].1[512..]), (files.rust[0].1.len(), &files.rust[0].1[512..]));
+            }
+            p.near_files(out, files);
         } else {
             p.same_files(out);
         }
@@ -454,17 +559,13 @@ fn files() {
     }
     p.write("rules.json", "{\"detect\": {\"threshold_db\": 12}, \"rules\": {}, \"attenuation_db\": 30}\n");
     assert_eq!(p.same(&["--extract-out", "sup", "--suppress", "rules.json", IN]), 0);
-    let [c, r] = p.files("sup");
-    assert_near_samples(&c[0].1, &r[0].1, 1);
+    near_samples(&p, "sup", 0, 1);
     assert_eq!(p.same(&["--extract-out", "band", "--extract-band", "99.9M:100.2M", "--extract-format", "ci16", IN]), 0);
-    let [c, r] = p.files("band");
-    assert_near_samples(&c[0].1, &r[0].1, 1);
+    near_samples(&p, "band", 0, 1);
     assert_eq!(p.same(&["--audio", "am", "--audio-out", "a.wav", "--chan", "100k:20k", IN]), 0);
-    let [c, r] = p.files("a.wav");
     // While AM starts, the level that it divides by is almost 0, and C++ itself gives other
     // samples after a change in the last bit of its input.
-    assert_near_samples(&c[0].1[44..], &r[0].1[44..], 8);
-    assert_eq!(&c[0].1[..44], &r[0].1[..44]);
+    near_samples(&p, "a.wav", 44, 8);
 
     for kind in [
         "measure",
@@ -483,24 +584,45 @@ fn files() {
         for more in [&[][..], &["--analyze-format", "json"], &["--chan", "100k:300k", "--view", "0.01:0.1"]] {
             let mut args = vec!["--analyze", kind, "--analyze-out", "-", IN];
             args.extend(more);
-            let [c, r] = p.same_run(&args);
-            let text = |o: Output| String::from_utf8(o.stdout).unwrap();
-            near_text(&text(c), &text(r), &format!("{args:?}"));
+            let text = p.same_run(&args).map(|o| String::from_utf8(o.stdout).unwrap());
+            let what = format!("{args:?}");
+            if let Some(c) = &text.cpp {
+                near_text(c, &text.rust, &what);
+            }
+            // Of a long list, the recording has only some lines, and of a long line its start.
+            let start = |l: &str| {
+                let n = l.split(',').count();
+                l.split(',').take(100).collect::<Vec<_>>().join(",") + &format!(" ({n} fields)\n")
+            };
+            let part = |t: String| {
+                let (n, each) = (t.lines().count(), t.lines().count().div_ceil(60));
+                let some = t.lines().enumerate().filter(|(k, _)| *k < 30 || k % each == 0);
+                format!("{n} lines\n") + &some.map(|(_, l)| start(l)).collect::<String>()
+            };
+            let text = text.map(part);
+            near_text(&p.of_cpp(&what, text.cpp), &text.rust, &what);
         }
     }
     assert_eq!(
-        p.same_run(&["--analyze", "detect", "--analyze-out", "d.json", "--analyze-annotate", IN])[1].status.code(),
+        p.same_run(&["--analyze", "detect", "--analyze-out", "d.json", "--analyze-annotate", IN]).rust.status.code(),
         Some(0)
     );
 }
 
-/// 16-bit samples within `most` steps.
+/// The files with 16-bit samples after `header` bytes, within `most` steps.
 #[track_caller]
-fn assert_near_samples(a: &[u8], b: &[u8], most: i32) {
-    assert_eq!(a.len(), b.len());
-    let v = |s: &[u8]| s.chunks_exact(2).map(|c| i32::from(i16::from_le_bytes([c[0], c[1]]))).collect::<Vec<_>>();
-    let worst = v(a).iter().zip(v(b)).map(|(a, b)| (a - b).abs()).max().unwrap_or(0);
-    assert!(worst <= most, "samples differ by up to {worst}");
+fn near_samples(p: &Pair, prefix: &str, header: usize, most: i32) {
+    let files = p.files(prefix);
+    if let Some(c) = &files.cpp {
+        let (a, b) = (&c[0].1, &files.rust[0].1);
+        assert_eq!((a.len(), &a[..header]), (b.len(), &b[..header]));
+        let v = |s: &[u8]| -> Vec<_> {
+            s[header..].chunks_exact(2).map(|c| i32::from(i16::from_le_bytes([c[0], c[1]]))).collect()
+        };
+        let worst = v(a).iter().zip(v(b)).map(|(a, b)| (a - b).abs()).max().unwrap_or(0);
+        assert!(worst <= most, "samples differ by up to {worst}");
+    }
+    p.near_files(prefix, files);
 }
 
 /// The same words; numbers may differ in their last digits, as the FFT libraries do. What the
@@ -621,11 +743,14 @@ static STREAMS: [Mutex<()>; 2] = [Mutex::new(()), Mutex::new(())];
 static NEXT_STREAM: AtomicUsize = AtomicUsize::new(0);
 
 fn both_ways(scheme: &str, format: Option<Format>) {
-    let Some(cpp) = cpp() else { return };
     let turn = &STREAMS[NEXT_STREAM.fetch_add(1, Ordering::Relaxed) % STREAMS.len()];
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     let rust = Path::new(RUST);
-    for (from, to) in [(cpp.as_path(), rust), (rust, cpp.as_path())] {
+    let pairs = match &cpp() {
+        Some(cpp) => vec![(cpp.clone(), rust.into()), (rust.into(), cpp.clone())],
+        None => vec![(PathBuf::from(rust), PathBuf::from(rust))],
+    };
+    for (from, to) in &pairs {
         // UDP sends nothing twice: a busy computer can lose some.
         let whole = (0..4).any(|_| stream(from, to, &format!("{scheme}127.0.0.1:{}", port()), format));
         assert!(whole, "UDP lost samples four times");
@@ -665,39 +790,37 @@ fn radio(p: &Pair, driver: &str, good: &[&[&str]], bad: &[&[&str]]) {
         let text = String::from_utf8(o.stdout).unwrap();
         text.lines().filter(|l| l.starts_with(driver)).map(String::from).collect::<Vec<_>>()
     };
-    let [c, r] = p.run(&["--list-devices"]).map(radios);
-    assert_eq!(c, r);
-    assert!(r.iter().any(|l| l.contains("[config sdr.0]")), "{r:?}");
+    let list = p.run(&["--list-devices"]).map(radios).map(|l| l.join("\n"));
+    assert!(list.rust.contains("[config sdr.0]"), "{}", list.rust);
+    p.agree("the radios", list);
     for (k, options) in good.iter().chain(bad).enumerate() {
         let prefix = format!("r{k}_");
         let mut args = vec!["-v", "--no-gui", "--record", &prefix, "--record-duration", "0.2"];
         args.extend(*options);
-        let [c, r] = p.run(&args);
+        let out = p.run(&args);
         let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
-        assert_eq!(c.status.code(), r.status.code(), "{args:?}\n{}\n{}", text(&c), text(&r));
-        assert_eq!(r.status.success(), k < good.len(), "{args:?}: {}", text(&r));
+        assert_eq!(out.rust.status.success(), k < good.len(), "{args:?}: {}", text(&out.rust));
         // What the driver and the device layer say, without the times
         let masked = |l: &str| match l.strip_suffix(" ms").and_then(|l| l.rsplit_once(' ')) {
             Some((start, _)) => format!("{start} # ms"),
             None => l.to_string(),
         };
-        let device = |o: &Output| {
+        let device = |o: Output| {
             let part = |l: &str| ["device:", "main:", &format!("{driver}:")].iter().find_map(|p| l.find(p));
-            let lines = text(o);
+            let lines = text(&o);
             let lines = lines.lines().filter(|l| !l.contains("arguments")).filter_map(|l| part(l).map(|at| &l[at..]));
-            lines.filter(|l| l.contains("device:") || l.contains(driver)).map(masked).collect::<Vec<_>>()
+            let lines = lines.filter(|l| l.contains("device:") || l.contains(driver)).map(masked);
+            format!("exit code {:?}\n{}", o.status.code(), lines.collect::<Vec<_>>().join("\n"))
         };
-        assert_eq!(device(&c), device(&r), "{args:?}");
+        p.agree(&args.join(" "), out.map(device));
         // The samples begin at another moment of the stream, so only their number is the same.
-        let files = p.files(&prefix).map(|f| {
-            let show = |(name, data): (String, Vec<u8>)| match name.ends_with("-meta") {
-                true => (name, without_times(&data)),
-                false => (name, data.len().to_string()),
-            };
-            f.into_iter().map(show).collect::<Vec<_>>()
-        });
-        assert_eq!(files[0], files[1], "{args:?}");
-        assert_eq!(files[0].len(), if k < good.len() { 2 } else { 0 }, "{args:?}");
+        let files = p.files(&prefix);
+        assert_eq!(files.rust.len(), if k < good.len() { 2 } else { 0 }, "{args:?}");
+        let show = |(name, data): (String, Vec<u8>)| match name.ends_with("-meta") {
+            true => format!("{name}\n{}", without_times(&data)),
+            false => format!("{name} {}\n", data.len()),
+        };
+        p.agree("its files", files.map(|f| f.into_iter().map(show).collect()));
     }
 }
 
@@ -705,11 +828,10 @@ fn radio(p: &Pair, driver: &str, good: &[&[&str]], bad: &[&[&str]]) {
 #[test]
 #[cfg(feature = "rtlsdr-sim")]
 fn rtlsdr() {
-    let Some(cpp) = cpp() else { return };
     let calls = "calls.txt"; // in the folder of each program
     std::env::set_var("WVT_RTLSDR_SIM", "A1,B2,-");
     std::env::set_var("WVT_RTLSDR_SIM_LOG", calls);
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("rtlsdr") else { return };
     p.write(
         "wvt.conf",
         "sdr.0.type = rtlsdr\nsdr.0.serial = B2\nsdr.0.fc = 433.92e6\nsdr.0.rate = 1.024e6\nsdr.0.gain_db = 20\n\
@@ -724,16 +846,15 @@ fn rtlsdr() {
     let bad: &[&[&str]] =
         &[&["--device", "rtlsdr:x"], &["--device", "rtlsdr", "-r", "5M"], &["--device", "rtlsdr", "-c", "3G"]];
     radio(&p, "rtlsdr", good, bad);
-    let [c, r] = p.files(calls);
-    assert_eq!(String::from_utf8_lossy(&c[0].1), String::from_utf8_lossy(&r[0].1), "the calls");
-    assert!(r[0].1.windows(20).any(|w| w == b"set_freq_correction("), "{}", String::from_utf8_lossy(&r[0].1));
+    let text = p.files(calls).map(|f| String::from_utf8_lossy(&f[0].1).into_owned());
+    assert!(text.rust.contains("set_freq_correction("), "{}", text.rust);
+    p.agree("the calls", text);
 }
 
 #[test]
 #[cfg(feature = "bb60-sim")]
 fn bb60() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("bb60") else { return };
     p.write(
         "wvt.conf",
         "sdr.0.type = bb60\nsdr.0.fc = 100.1e6\nsdr.0.rate = 2.5e6\nsdr.0.ref_level_dbm = -10\nsdr.0.atten = 20\n\
@@ -755,8 +876,7 @@ fn bb60() {
 #[test]
 #[cfg(feature = "skiq-sim")]
 fn sidekiq() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("sidekiq") else { return };
     p.write(
         "wvt.conf",
         "sdr.0.type = m2\nsdr.0.fc = 100.1e6\nsdr.0.rate = 2e6\nsdr.0.gain_db = 20\nsdr.0.port = J1 (RX A1)\n\
@@ -779,19 +899,18 @@ fn sidekiq() {
 #[test]
 #[cfg(feature = "skiq-sim")]
 fn transmit() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("transmit") else { return };
     let recording = ["--gen", "cw", "-r", "1M", "-c", "100M", "--gen-duration", "0.1", "--gen-out", "rec"];
     p.same(&recording);
-    for d in &p.dirs {
+    p.both(|_, d| {
         let find = |end: &str| {
-            let all = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().path());
+            let all = fs::read_dir(d).unwrap().map(|e| e.unwrap().path());
             all.into_iter().find(|f| f.to_str().unwrap().ends_with(end)).unwrap()
         };
         for end in [".sigmf-data", ".sigmf-meta"] {
-            fs::rename(find(end), d.path().join(format!("rec{end}"))).unwrap();
+            fs::rename(find(end), d.join(format!("rec{end}"))).unwrap();
         }
-    }
+    });
     let base = ["-v", "--tx", "--tx-device", "skiq", "-c", "100M", "-r", "1M", "--gen-duration", "0.5"];
     let chain = ["--chain-add", "rec.sigmf-data", "--chain-loops", "2"];
     let runs: [(i32, &[&str]); 12] = [
@@ -810,33 +929,27 @@ fn transmit() {
     ];
     for (code, more) in runs {
         let args = [&base[..], more].concat();
-        let [c, r] = p.run(&args);
+        let out = p.run(&args);
         let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
-        let said = |o: &Output| {
+        assert_eq!(out.rust.status.code(), Some(code), "{args:?}\n{}", text(&out.rust));
+        println!("{args:?}\n{}", text(&out.rust));
+        let said = |o: Output| {
             // From the component on, and up to the counts
             let part = |l: &str| ["tx: ", "skiq: ", "wvt: ", "main: "].iter().filter_map(|c| l.find(c)).min();
             let line = |l: &str| part(l).map(|at| l[at..].split(" (sent").next().unwrap().to_string());
-            let all = text(o).lines().filter_map(line).collect::<Vec<_>>();
-            all.into_iter().filter(|l| !l.contains("arguments") && !l.contains("samples sent")).collect::<Vec<_>>()
+            let all = text(&o).lines().filter_map(line).collect::<Vec<_>>();
+            let all = all.into_iter().filter(|l| !l.contains("arguments") && !l.contains("samples sent"));
+            let all = all.collect::<Vec<_>>().join("\n");
+            format!("exit code {:?}\n{all}\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout))
         };
-        assert_eq!(
-            (c.status.code(), r.status.code()),
-            (Some(code), Some(code)),
-            "{args:?}\n{}\n{}",
-            text(&c),
-            text(&r)
-        );
-        assert_eq!(String::from_utf8_lossy(&c.stdout), String::from_utf8_lossy(&r.stdout), "{args:?}");
-        assert_eq!(said(&c), said(&r), "{args:?}");
-        println!("{args:?}\n{}", text(&r));
+        p.agree(&args.join(" "), out.map(said));
     }
 }
 
 #[test]
 #[cfg(feature = "uhd-sim")]
 fn usrp() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("usrp") else { return };
     p.write(
         "wvt.conf",
         "sdr.0.type = b205\nsdr.0.fc = 100.1e6\nsdr.0.rate = 2e6\nsdr.0.gain_db = 20\nsdr.0.port = RX2\n\
@@ -869,13 +982,14 @@ fn usrp() {
         (1, &["-c", "7G"]),
     ] {
         let args = [&tx[..], more].concat();
-        let said = |o: &Output| {
+        let said = |o: Output| {
             let all = String::from_utf8_lossy(&o.stderr).into_owned();
-            all.lines().map(|l| l.split(" (sent").next().unwrap().to_string()).collect::<Vec<_>>()
+            let all = all.lines().map(|l| l.split(" (sent").next().unwrap()).collect::<Vec<_>>().join("\n");
+            format!("exit code {:?}\n{all}\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout))
         };
-        let [c, r] = p.run(&args);
-        assert_eq!((c.status.code(), said(&c)), (Some(code), said(&r)), "{args:?}");
-        assert_eq!((r.status.code(), &c.stdout), (Some(code), &r.stdout), "{args:?}");
+        let out = p.run(&args);
+        assert_eq!(out.rust.status.code(), Some(code), "{args:?}");
+        p.agree(&args.join(" "), out.map(said));
     }
 }
 
@@ -883,16 +997,19 @@ fn usrp() {
 #[cfg(feature = "window")]
 #[test]
 fn viewer_sessions() {
-    let Some(cpp) = cpp() else { return };
-    let p = Pair::new(cpp);
+    let Some(p) = Pair::new("viewer_sessions") else { return };
     let mut r = Random(5);
     let noise: Vec<u8> = (0..400_000).map(|_| r.below(256) as u8).collect();
     p.write("noise.cs8", noise);
-    let read = |k: usize, name: &str| {
-        let dir = p.dirs[k].path().file_name().unwrap().to_str().unwrap();
-        fs::read_to_string(p.dirs[k].path().join(name)).unwrap().replace(dir, "DIR")
+    let read = |name: &str| {
+        p.both(|_, dir| {
+            // The whole path: the folder for temporary files is not the same on every computer.
+            let text = fs::read_to_string(dir.join(name)).unwrap();
+            let whole = dir.canonicalize().unwrap();
+            text.replace(whole.to_str().unwrap(), "DIR").replace(dir.to_str().unwrap(), "DIR")
+        })
     };
-    let same_view = |name: &str| assert_eq!(read(0, name), read(1, name), "{name}");
+    let same_view = |name: &str| p.agree(name, read(name));
     let file = ["-f", "ci8", "-r", "1M", "-c", "433.92M", "noise.cs8"];
     let rules = r#"{"detect": {"nfft": 512, "gap_s": 0.002}, "rules": {"bw_hz": {"lo": 1000, "hi": 2e5}, "sk": {"lo": -1, "hi": 0.5}},
         "attenuation_db": "full", "nfft": 2048, "method": "cancel", "shaped": false}"#;
@@ -929,7 +1046,7 @@ fn viewer_sessions() {
     }
 
     // Each program opens the session of the other, with all its settings changed.
-    let mut s = read(0, "s1.json");
+    let mut s = read("s1.json").rust;
     for (from, to) in [
         ("\"nfft\": 1024", "\"nfft\": 256"),
         ("\"overlap_pct\": 50", "\"overlap_pct\": 75"),
@@ -963,7 +1080,7 @@ fn viewer_sessions() {
     }
     p.write("changed.json", s);
     assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 0);
-    assert_eq!(read(0, "again.json"), read(1, "again.json"));
+    same_view("again.json");
 
     assert_eq!(p.same(&["--headless", "--session-out", "again.json", "changed.json"]), 1, "it is not replaced");
     assert_eq!(p.same(&["--headless", "--session-out", "none.json", "missing.cs8"]), 1);
@@ -973,12 +1090,10 @@ fn viewer_sessions() {
 /// libc++: with the library of GCC, the C++ iqgen makes others.
 #[test]
 fn iqgen() {
-    let Some(cpp) = cpp().map(|p| p.with_file_name("iqgen")).filter(|p| p.exists()) else {
-        return eprintln!("skipped: no C++ iqgen next to WVT");
-    };
+    let Some(p) = Pair::new("iqgen") else { return };
+    let cpp = p.cpp.as_ref().map(|p| p.with_file_name("iqgen"));
     // It takes all of a processor: not next to a stream.
     let _turns = STREAMS.each_ref().map(|turn| turn.lock().unwrap_or_else(PoisonError::into_inner));
-    let dir = tempfile::tempdir().unwrap();
     let rust = Path::new(env!("CARGO_BIN_EXE_iqgen"));
     let more = ["--rate", "1.9e6", "--dur", "1.3", "--fc", "433.92e6"];
     for (name, args) in [
@@ -988,17 +1103,19 @@ fn iqgen() {
         ("d.cu8", &[]),
         ("e.sigmf-data", &["--fmt", "ci8"]),
     ] {
-        let [a, b] = [&cpp, rust].map(|program| {
-            let out = Command::new(program).current_dir(dir.path()).arg(name).args(args).args(more).output().unwrap();
+        let run = |program: &Path| {
+            let dir = p.dirs[0].path();
+            let out = Command::new(program).current_dir(dir).arg(name).args(args).args(more).output().unwrap();
             assert!(out.status.success());
-            let meta = fs::read_to_string(dir.path().join(name.replace("-data", "-meta"))).unwrap_or_default();
-            (
-                out.stdout,
-                if name.contains("sigmf") { meta } else { String::new() },
-                fs::read(dir.path().join(name)).unwrap(),
-            )
-        });
-        assert_eq!((&a.0, &a.1, a.2.len()), (&b.0, &b.1, b.2.len()), "{name}");
+            let meta = fs::read_to_string(dir.join(name.replace("-data", "-meta"))).unwrap_or_default();
+            (out.stdout, if name.contains("sigmf") { meta } else { String::new() }, fs::read(dir.join(name)).unwrap())
+        };
+        let out = Both { cpp: cpp.as_deref().map(run), rust: run(rust) };
+        let show = |(said, meta, data): &(Vec<u8>, String, Vec<u8>)| {
+            format!("{}{meta}{} bytes", String::from_utf8_lossy(said), data.len())
+        };
+        p.agree(name, Both { cpp: out.cpp.as_ref().map(show), rust: show(&out.rust) });
+        let (Some(a), b) = (out.cpp, out.rust) else { continue };
         if cfg!(target_os = "macos") {
             let word = |v: &[u8]| -> f64 {
                 match *v {

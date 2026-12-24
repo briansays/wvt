@@ -57,17 +57,22 @@ program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `thir
 The tests `gpu_check` and `gpu` passed on an NVIDIA GPU (the user's test, Ubuntu 24.04, 2026-12-23).
 
 Before the C++ code goes: the test with a real BB60, to transmit with a real USRP and a real Sidekiq
-(#172), and what "Not ported yet" lists. Then, in one change:
+(#172). Then, in one change:
 
 - delete `src/`, `CMakeLists.txt`, `CMakePresets.json`, `vcpkg.json`, `.clang-tidy`, `cmake/`, `scripts/`,
   `third_party/` (not the folders of the SDKs, which are not in git), and `tools/` without `manual/` and `icon/`;
-- delete `crates/wvt-ffi`, `cmake/`, the tests against C++ (`wvt-cli/tests/against_cpp.rs`), and of `cpp/` all
-  but `gpu/`, `gpu_shim.cpp` and `skiq_shim.cpp`;
+- delete `crates/wvt-ffi`, `cmake/`, and of `cpp/` all but `gpu/`, `gpu_shim.cpp` and `skiq_shim.cpp`;
+- `wvt-cli/tests/against_cpp.rs` stays, without the parts for `WVT`: it compares with the recorded answers;
 - in `check.sh` and `rust.yml`, take out the C++ builds; the paths in `rust.yml`;
 - `THIRD_PARTY_NOTICES.md` without the libraries that only C++ uses.
 
-Two kinds of checks go with it, and have no replacement yet: the sanitizers (ASan, TSan) over all the
-self-tests, and the runs of `wvt-rs` in `tools/*.cmake`.
+The checks that go with it have a replacement: `rust/check.sh rust_asan rust_tsan` for the sanitizers, and
+`wvt-cli/tests/program.rs` for the runs in `tools/*.cmake`.
+
+`wvt-cli/tests/recorded/` has what the C++ program answered to the runs of `against_cpp.rs`. With `WVT` the
+tests compare with the program itself, without it with these files (on Windows they are skipped: the messages
+are those of Unix). To record them again, for a wanted change, see the top of `against_cpp.rs`; after the C++
+code is gone, change the file by hand.
 
 A change to one of these C++ files after the commit in the table must be made in Rust too:
 `git log <commit>..main -- <file>` lists them.
@@ -319,6 +324,4 @@ web page is the last stage, so the service `wvt` also gets it, and does not use 
 
 ## Not ported yet
 
-- Tests of the whole program that do not need the C++ one: `wvt-cli/tests/against_cpp.rs` and the scripts
-  `tools/*.cmake` go with it.
-- The sanitizers (ASan, TSan) for the Rust code, and the fuzz target `config`.
+Nothing that is known.

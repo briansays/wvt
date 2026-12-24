@@ -150,7 +150,8 @@ mod tests {
 
     #[test]
     fn limits_come_before_the_device() {
-        let bus: &'static Bus = Box::leak(Box::default());
+        static BUS: std::sync::LazyLock<Bus> = std::sync::LazyLock::new(Bus::default);
+        let bus: &'static Bus = &BUS;
         let limits = TxLimits { max_gain: Some(30.0), allow: vec![(902e6, 928e6)], none: false };
         let start = |c: TxConfig| TxEngine::start(bus, &c, &limits).err().unwrap();
         let ok = TxConfig { driver: "no such".into(), ..Default::default() };

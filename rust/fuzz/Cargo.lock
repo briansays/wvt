@@ -48,6 +48,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
 dependencies = [
  "memchr",
+ "regex-automata",
  "serde_core",
 ]
 
@@ -646,6 +647,7 @@ version = "0.1.0"
 dependencies = [
  "bstr",
  "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -657,6 +659,7 @@ dependencies = [
  "regex",
  "rustfft",
  "wvt-common",
+ "wvt-gpu",
  "wvt-io",
 ]
 
@@ -664,12 +667,24 @@ dependencies = [
 name = "wvt-fuzz"
 version = "0.0.0"
 dependencies = [
+ "bstr",
  "libfuzzer-sys",
  "tempfile",
  "wvt-common",
+ "wvt-dsp",
+ "wvt-gpu",
  "wvt-io",
+ "wvt-live",
  "wvt-net",
  "wvt-siggen",
+]
+
+[[package]]
+name = "wvt-gpu"
+version = "0.1.0"
+dependencies = [
+ "wvt-common",
+ "wvt-io",
 ]
 
 [[package]]
@@ -681,7 +696,23 @@ dependencies = [
  "memmap2",
  "png",
  "regex",
+ "windows-sys 0.61.2",
  "wvt-common",
+]
+
+[[package]]
+name = "wvt-live"
+version = "0.1.0"
+dependencies = [
+ "bstr",
+ "libc",
+ "windows-sys 0.61.2",
+ "wvt-common",
+ "wvt-dsp",
+ "wvt-gpu",
+ "wvt-io",
+ "wvt-net",
+ "wvt-siggen",
 ]
 
 [[package]]

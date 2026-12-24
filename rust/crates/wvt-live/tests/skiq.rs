@@ -382,7 +382,8 @@ fn both() {
 #[test]
 fn engine() {
     let _env = env(&[]);
-    let bus: &'static Bus = Box::leak(Box::default());
+    static BUS: std::sync::LazyLock<Bus> = std::sync::LazyLock::new(Bus::default);
+    let bus: &'static Bus = &BUS;
     let cw = |offset| WaveformParams { mode: GenMode::Cw, offset, amp_db: -6.0, fc: 100e6, ..Default::default() };
     bus.publish(&cw(100e3));
     let limits = TxLimits { max_gain: Some(30.1), allow: vec![(98e6, 103e6)], none: false };

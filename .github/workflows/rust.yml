@@ -79,6 +79,8 @@ jobs:
       - name: The Sidekiq, with a simulated library (its SDK is not for Windows)
         if: runner.os != 'Windows'
         run: cargo test -p wvt-live --features skiq-sim --locked --lib --test skiq
+      - name: The whole program, with simulated radios
+        run: cargo test -p wvt-cli --features window,rtlsdr-sim,bb60-sim,uhd-sim${{ runner.os != 'Windows' && ',skiq-sim' || '' }} --locked --no-fail-fast --test against_cpp --test program
 
   windows-zip:
     name: Windows package (ZIP)

@@ -126,7 +126,7 @@ jobs:
       - name: Fuzz
         run: |
           cargo +nightly fuzz build
-          for f in json chain meta parse_si zmq_wire zmq_format stream_tcp; do
+          for f in json chain meta parse_si config zmq_wire zmq_format stream_tcp; do
             echo "::group::$f"
             mkdir -p fuzz/corpus/$f
             cp fuzz/seeds/$f/* fuzz/corpus/$f/ # new inputs go to the copy

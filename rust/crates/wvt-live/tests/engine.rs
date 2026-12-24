@@ -187,7 +187,9 @@ fn devices() {
     let open = |driver: &str, rate| device::open(&StreamConfig { driver: driver.into(), rate, ..sim() }).err().unwrap();
     assert_eq!(open("sim", 21e6), "simulator sample rate is limited to 20 MS/s");
     assert_eq!(open("sim", f64::NAN), "sample rate must be positive");
-    assert!(open("uhd", 1e6).contains("built without uhd support"));
+    if !device::drivers().contains(&"uhd") {
+        assert!(open("uhd", 1e6).contains("built without uhd support"));
+    }
     assert!(open("x", 1e6).contains("unknown device driver 'x'"));
     // Not published without a device
     let cfg: PublishConfig = config("127.0.0.1:0");

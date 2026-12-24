@@ -1,0 +1,135 @@
+
+=====> --gen cw -r 1M -c 100M --gen-duration 0.1 --gen-out rec
+exit code Some(0)
+wvt: wrote rec_#_#_100.000MHz_1MSps.sigmf-data (# ms, 800 kB)
+wvt: metadata rec_#_#_100.000MHz_1MSps.sigmf-meta
+
+=====> the text
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --tx-gain 12.3
+exit code Some(0)
+skiq: at 1 MS/s, 100 MHz
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       12.30 dB above the most attenuation
+  device     the first Sidekiq found, port default
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen pulsed --tx-confirm --tx-antenna j1 (trx a1) --offset 100k
+exit code Some(0)
+skiq: at 1 MS/s, 100 MHz
+wvt is about to TRANSMIT:
+  signal     pulsed, PRI 1 ms, PW 10 us, duty 1%, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     the first Sidekiq found, port j1 (trx a1)
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --tx-confirm --tx-args WVT01 --tx-allow 99M:101M --tx-max-gain 10
+exit code Some(0)
+
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     Sidekiq WVT01, port default
+  duration   500 ms
+  limits     max gain 10.00 dB; 99 MHz to 101 MHz
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --chain-add rec.sigmf-data --chain-loops 2 --tx-confirm
+exit code Some(0)
+skiq: at 1 MS/s, 100 MHz
+wvt is about to TRANSMIT:
+  signal     chain of 1 recording, 2 passes
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     the first Sidekiq found, port default
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw
+exit code Some(2)
+
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     the first Sidekiq found, port default
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --tx-allow 200M:300M
+exit code Some(2)
+
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --tx-gain 20 --tx-max-gain 10
+exit code Some(2)
+
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --tx-gain 12.2 --tx-max-gain 12.2
+exit code Some(1)
+skiq: at 1 MS/s, 100 MHz
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       12.20 dB above the most attenuation
+  device     the first Sidekiq found, port default
+  duration   500 ms
+  limits     max gain 12.20 dB
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --tx-antenna J9
+exit code Some(1)
+skiq: at 1 MS/s, 100 MHz
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     the first Sidekiq found, port J9
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --tx-args NOPE1
+exit code Some(1)
+
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     Sidekiq NOPE1, port default
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm --ext-ref
+exit code Some(1)
+skiq: at 1 MS/s, 100 MHz
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  100.1 MHz (center 100 MHz, band 99.5 MHz to 100.5 MHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     the first Sidekiq found, port default
+  duration   500 ms
+  limits     none
+
+=====> -v --tx --tx-device skiq -c 100M -r 1M --gen-duration 0.5 --gen cw --tx-confirm -c 7G
+exit code Some(1)
+skiq: at 1 MS/s, 7 GHz
+wvt is about to TRANSMIT:
+  signal     CW, offset 100 kHz, -6.0 dBFS
+  frequency  7.0001 GHz (center 7 GHz, band 6.9995 GHz to 7.0005 GHz)
+  rate       1 MS/s
+  gain       0.00 dB above the most attenuation
+  device     the first Sidekiq found, port default
+  duration   500 ms
+  limits     none

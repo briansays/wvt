@@ -10,10 +10,14 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
+bstr = "1"
 libfuzzer-sys = "0.4"
 tempfile = "3"
 wvt-common = { path = "../crates/wvt-common" }
+wvt-dsp = { path = "../crates/wvt-dsp" }
+wvt-gpu = { path = "../crates/wvt-gpu" }
 wvt-io = { path = "../crates/wvt-io" }
+wvt-live = { path = "../crates/wvt-live", default-features = false }
 wvt-net = { path = "../crates/wvt-net" }
 wvt-siggen = { path = "../crates/wvt-siggen" }
 
@@ -62,6 +66,13 @@ bench = false
 [[bin]]
 name = "stream_tcp"
 path = "fuzz_targets/stream_tcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
 test = false
 doc = false
 bench = false

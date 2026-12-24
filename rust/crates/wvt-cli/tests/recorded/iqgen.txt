@@ -1,0 +1,31 @@
+
+=====> a.sigmf-data
+wrote 2470000 samples (ci16, 1.9e+06 Sps, 1.3 s) to a.sigmf-data
+{
+  "global": {"core:datatype": "ci16_le", "core:sample_rate": 1900000, "core:version": "1.0.0"},
+  "captures": [{"core:sample_start": 0, "core:frequency": 433920000}],
+  "annotations": []
+}
+9880000 bytes
+=====> b.sigmf-data
+wrote 2470000 samples (cf32, 1.9e+06 Sps, 1.3 s) to b.sigmf-data
+{
+  "global": {"core:datatype": "cf32_le", "core:sample_rate": 1900000, "core:version": "1.0.0"},
+  "captures": [{"core:sample_start": 0, "core:frequency": 433920000}],
+  "annotations": []
+}
+19760000 bytes
+=====> c.cs8
+wrote 2470000 samples (ci8, 1.9e+06 Sps, 1.3 s) to c.cs8
+4940000 bytes
+=====> d.cu8
+wrote 2470000 samples (cu8, 1.9e+06 Sps, 1.3 s) to d.cu8
+4940000 bytes
+=====> e.sigmf-data
+wrote 2470000 samples (ci8, 1.9e+06 Sps, 1.3 s) to e.sigmf-data
+{
+  "global": {"core:datatype": "ci8", "core:sample_rate": 1900000, "core:version": "1.0.0"},
+  "captures": [{"core:sample_start": 0, "core:frequency": 433920000}],
+  "annotations": []
+}
+4940000 bytes

@@ -23,6 +23,8 @@ windows  in Docker: compiles and links for Windows with MinGW, without libzmq: C
 tidy     in Docker: clang-tidy of the C++ code
 asan     in Docker: the C++ self-tests with the address sanitizer
 tsan     in Docker: the C++ self-tests with the thread sanitizer
+rust_asan in Docker: the Rust tests with the address sanitizer
+rust_tsan in Docker: the Rust tests with the thread sanitizer
 cuda     in Docker: compiles and links wvt-rs with CUDA (the image is a download of 3 GB); no GPU is used
 package  wvt.app and its .dmg: the signature, and a start without the libraries of Homebrew
 image    in Docker: the image of the Rust program, a recording and a picture
@@ -47,6 +49,8 @@ RADIO="-p wvt-live -p wvt-cli --all-targets --locked --features rtlsdr-sim,bb60-
 RADIO_TESTS="-p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim --locked --lib --test rtlsdr --test bb60 --test uhd --test skiq"
 # The GPU against the CPU; without a GPU they only check the rules.
 GPU_TESTS="--release -p wvt-gpu -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --locked --lib --test gpu_check --test gpu"
+# The whole program, against the recorded answers of the C++ one and by itself.
+PROGRAM_TESTS="-p wvt-cli --features window,rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim --locked --test against_cpp --test program"
 # The transmitter of the generator window.
 TX_TESTS="-p wvt-gui --features uhd-sim --locked generator::"
 
@@ -68,6 +72,7 @@ check_rust() (
     WVT_NEED_GPU=1 cargo test --workspace --locked
     cargo test $RADIO_TESTS
     cargo test $TX_TESTS
+    WVT_NEED_GPU=1 cargo test $PROGRAM_TESTS
 )
 check_mac() (
     set -ex
@@ -87,6 +92,7 @@ check_linux() {
         cargo \"+\$RUST_MIN\" check --workspace --exclude wvt-gui --all-targets --locked
         cargo test --workspace --locked
         cargo test $RADIO_TESTS
+        cargo test $PROGRAM_TESTS
         cmake -G Ninja -S /src -B /build/linux -DWVT_WERROR=ON -DWVT_WITH_RUST=ON $NO_RADIO $SIM -DWVT_RTLSDR_SIM=ON -DWVT_UHD_SIM=ON
         cmake --build /build/linux -j \$JOBS -- -k 0
         xvfb-run -a ctest --test-dir /build/linux --output-on-failure"
@@ -156,6 +162,25 @@ sanitize() {
 }
 check_asan() { sanitize address; }
 check_tsan() { sanitize thread; }
+# The Rust code, with the C++ that stays: libzmq, the shims and the simulated radios. The standard
+# library is built with the sanitizer too, else TSan reports what it cannot see. Optimized, because
+# some tests have time limits.
+sanitize_rust() {
+    in_docker "rustup toolchain install nightly --no-self-update --profile minimal --component rust-src
+        export CARGO_TARGET_DIR=/build/target-$1 WVT_SANITIZER=$1 CC=clang CXX=clang++ CFLAGS=-fsanitize=$1 CXXFLAGS=-fsanitize=$1
+        trap 'rm -rf /build/target-$1' EXIT # some GB
+        export RUSTFLAGS=-Zsanitizer=$1 ASAN_OPTIONS=detect_leaks=1
+        # The tests tell a simulated radio by the environment what fails, also while it streams.
+        echo race:simEnv > /tmp/tsan.supp
+        export TSAN_OPTIONS=suppressions=/tmp/tsan.supp
+        # On ARM, a program with TSan crashes in its start with the functions that choose the atomics.
+        [ \$(uname -m) = x86_64 ] || RUSTFLAGS+=' -Ctarget-feature=-outline-atomics'
+        setarch -R cargo +nightly test --release -Zbuild-std --target \$(uname -m)-unknown-linux-gnu --locked --no-fail-fast \
+            -p wvt-common -p wvt-io -p wvt-net -p wvt-dsp -p wvt-siggen -p wvt-audio -p wvt-gpu -p wvt-live \
+            --features wvt-live/rtlsdr-sim,wvt-live/bb60-sim,wvt-live/uhd-sim,wvt-live/skiq-sim --lib --tests"
+}
+check_rust_asan() { sanitize_rust address; }
+check_rust_tsan() { sanitize_rust thread; }
 check_fuzz() {
     in_docker "all='json chain meta parse_si config zmq_wire zmq_format stream_tcp'
         cmake -G Ninja -S /src -B /build/fuzz -DWVT_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
