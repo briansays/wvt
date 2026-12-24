@@ -54,9 +54,10 @@ no longer in the manual: refer to the manual on `main`. `docker/` and `build.yml
 program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `third_party/`. On this branch, only
 `ctest` (`rust/check.sh`, and the job `bridge` of `rust.yml`) still checks the C++ program.
 
+The tests `gpu_check` and `gpu` passed on an NVIDIA GPU (the user's test, Ubuntu 24.04, 2026-12-23).
+
 Before the C++ code goes: the test with a real BB60, to transmit with a real USRP and a real Sidekiq
-(#172), and the tests `gpu_check` and `gpu` on an NVIDIA GPU, where the build works (2026-12-23). Then, in
-one change:
+(#172), and what "Not ported yet" lists. Then, in one change:
 
 - delete `src/`, `CMakeLists.txt`, `CMakePresets.json`, `vcpkg.json`, `.clang-tidy`, `cmake/`, `scripts/`,
   `third_party/` (not the folders of the SDKs, which are not in git), and `tools/` without `manual/` and `icon/`;
@@ -317,4 +318,6 @@ web page is the last stage, so the service `wvt` also gets it, and does not use 
 
 - Windows: the guard for a mapped file whose drive goes away
   (`EXCEPTION_IN_PAGE_ERROR`). With `WVT_WITH_RUST=ON` on Windows, such a read stops wvt.
-- `common/ui_util`: the ImGui and ImPlot parts (the UI phase).
+- Tests of the whole program that do not need the C++ one: `wvt-cli/tests/against_cpp.rs` and the scripts
+  `tools/*.cmake` go with it.
+- The sanitizers (ASan, TSan) for the Rust code, and the fuzz target `config`.
