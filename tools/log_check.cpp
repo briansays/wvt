@@ -115,6 +115,7 @@ void testFile(const std::string& dir) {
 
     LOG_DEBUG("test", "debug line %d", 1);
     LOG_INFO("test", "info line");
+    check(count(slurp(path), "[INFO ] [test] info line\n") == 1, "each line is in the file at once");
     LOG_WARN("test", "warn line\n");
     LOG_ERROR("test", "error line");
     check(!logEnabled(LogLevel::Off), "Off is never enabled");
