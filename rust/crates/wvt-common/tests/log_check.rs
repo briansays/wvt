@@ -96,6 +96,7 @@ fn log_file(dir: &[u8]) {
     assert!(name.len() == "wvt_log_YYYYMMDD_HHMMSS.log".len() && name.ends_with(b".log"));
     log_debug!("test", "debug line {}", 1);
     log_info!("test", "info line");
+    assert!(slurp(&path).ends_with("[INFO ] [test] info line\n"), "each line is in the file at once");
     log_warn!("test", "warn line\n");
     log_error!("test", "error line");
     assert_eq!(con.text(), "wvt: warning: warn line\nwvt: error line\n");

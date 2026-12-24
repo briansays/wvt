@@ -130,7 +130,9 @@ impl State {
     }
     fn print_file(&mut self, text: Arguments) {
         if let Some(f) = &mut self.file {
-            let _ = f.write_fmt(text); // a full disk must not stop wvt
+            // Each line goes to the file at once: a crash loses what is in the buffer.
+            // A full disk must not stop wvt.
+            let _ = f.write_fmt(text).and_then(|()| f.flush());
         }
     }
     fn close_file(&mut self) {
@@ -245,7 +247,7 @@ fn header(cfg: &Config) -> Vec<u8> {
 /// Applies `cfg` and opens `wvt_log_<YYYYMMDD>_<HHMMSS>.log`. It can be called
 /// again; the previous file is closed. A file that cannot be opened is one
 /// warning, and logging goes on without it. Call [`shutdown`] before the
-/// program ends: Rust runs no destructor for the last buffered lines.
+/// program ends.
 pub fn init(cfg: Config) {
     let mut opened = None;
     {
@@ -314,11 +316,6 @@ fn emit(l: Level, force: bool, component: &str, args: Arguments) {
         }
     }
     s.print_file(format_args!("{ts} [{name:<5}] [{component}] {msg}\n"));
-    if l >= Level::Warn {
-        if let Some(f) = &mut s.file {
-            let _ = f.flush();
-        }
-    }
 }
 
 pub fn write(l: Level, component: &str, args: Arguments) {
