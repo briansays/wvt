@@ -54,8 +54,9 @@ no longer in the manual: refer to the manual on `main`. `docker/` and `build.yml
 program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `third_party/`. On this branch, only
 `ctest` (`rust/check.sh`, and the job `bridge` of `rust.yml`) still checks the C++ program.
 
-Before the C++ code goes: the tests with a real BB60 and a real Sidekiq, to transmit with a real USRP,
-#172, and a run on an NVIDIA GPU. Then, in one change:
+Before the C++ code goes: the test with a real BB60, to transmit with a real USRP and a real Sidekiq
+(#172), and the tests `gpu_check` and `gpu` on an NVIDIA GPU, where the build works (2026-12-23). Then, in
+one change:
 
 - delete `src/`, `CMakeLists.txt`, `CMakePresets.json`, `vcpkg.json`, `.clang-tidy`, `cmake/`, `scripts/`,
   `third_party/` (not the folders of the SDKs, which are not in git), and `tools/` without `manual/` and `icon/`;
@@ -103,7 +104,7 @@ A change to one of these C++ files after the commit in the table must be made in
 | `device/live`, `device/live_signals` | `wvt_live::{live, signals}` | ea96b97 | no |
 | `device/sdr_rtlsdr` | `wvt_live::rtlsdr` | 958bab2 | yes, with librtlsdr 0.6.0 or newer; works with a real RTL-SDR (the user's test, 2026-12-23) |
 | `device/sdr_bb60` | `wvt_live::bb60` | 958bab2 | yes, with the Signal Hound SDK or `WVT_BB_SIM`; not tested with a real device yet |
-| `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; not tested with a real card yet |
+| `device/sdr_skiq`, `device/sdr_tx` | `wvt_live::{skiq, transmit}`, `rust/cpp/skiq_shim.cpp` | 958bab2 | yes, with the Sidekiq SDK or `WVT_SKIQ_SIM`; receives with a real card (the user's test, 2026-12-23); not yet tested: to transmit (#172) |
 | `device/sdr_uhd` | `wvt_live::uhd` | 958bab2 | yes, with UHD or `WVT_UHD_SIM`; receives with a real B205mini (the user's test, 2026-12-23); not yet tested: to transmit |
 | `siggen/siggen_out`: `TxEngine` | `wvt_live::tx_engine` | 958bab2 | no |
 | `app/cli`, `app/config`, `app/main` (without the window) | `wvt_cli` | ea96b97 | no |
