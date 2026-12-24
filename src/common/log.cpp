@@ -258,7 +258,7 @@ void emit(LogLevel l, bool forceConsole, const char* component, const std::strin
     }
     if (g_file && (int)l >= g_fileMin) {
         fprintf(g_file, "%s [%-5s] [%s] %s\n", ts, name, component, msg.c_str());
-        if (l >= LogLevel::Warn) fflush(g_file);
+        fflush(g_file);  // each line: a crash loses what is in the buffer
     }
 }
 
@@ -303,7 +303,10 @@ void logProgress(const char* component, const char* fmt, ...) {
         char ts[40];
         stamp(ts, sizeof ts, true);
         std::lock_guard<std::mutex> lk(g_mutex);
-        if (g_file) fprintf(g_file, "%s [DEBUG] [%s] %s\n", ts, component, msg.c_str());
+        if (g_file) {
+            fprintf(g_file, "%s [DEBUG] [%s] %s\n", ts, component, msg.c_str());
+            fflush(g_file);
+        }
     }
 }
 

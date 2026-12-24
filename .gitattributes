@@ -1,0 +1,2 @@
+# vcpkg applies the patches as they are: no CRLF on Windows.
+vcpkg-ports/** -text

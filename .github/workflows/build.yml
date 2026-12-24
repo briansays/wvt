@@ -212,7 +212,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**') }}
       - name: Build, self-tests and ZIP package
         shell: pwsh
         # build.ps1 finds vcpkg through VCPKG_INSTALLATION_ROOT (set on the runner).
@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**') }}
       - name: Command line
         shell: pwsh
         run: |
