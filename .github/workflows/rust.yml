@@ -1,0 +1,172 @@
+# The tests and lints of wvt, its package for Windows, and the C++ program with the Rust modules
+# (rust/PORTING.md). build.yml makes the other packages. It runs only when these files change.
+name: rust
+
+on:
+  push:
+    branches: [main, rust-port]
+    paths: ["rust/**", "assets/github-avatar.png", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "docker/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "cmake/**", "config/**", "tools/*.cmake", "CMakeLists.txt", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["rust/**", "assets/github-avatar.png", "src/common/**", "src/io/**", "src/dsp/**", "src/gpu/**", "docker/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "src/siggen/**", "src/audio/**", "src/net/**", "src/device/**", "src/app/cli*", "src/app/config*", "src/app/main.cpp", "cmake/**", "config/**", "tools/*.cmake", "CMakeLists.txt", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  lint:
+    name: Format, clippy, minimum Rust version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install # that of rust-toolchain.toml
+      - &alsa
+        name: Install the headers of the sound card library
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libasound2-dev pkg-config
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked --features wvt-cli/window -- -D warnings
+      - name: The rust-version of Cargo.toml still builds
+        run: |
+          v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$v" --profile minimal
+          cargo "+$v" check --workspace --exclude wvt-gui --all-targets --locked
+
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # A macOS runner can take half an hour to start: a push to the port has it only in its
+        # pull request. rust/check.sh runs the same on a Mac.
+        os: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["ubuntu-24.04", "windows-2022"]' || '["ubuntu-24.04", "macos-15", "windows-2022"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install # that of rust-toolchain.toml
+      - *alsa
+      - name: A graphics driver in software, for the pictures of the window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get $APT_OPTS install -y --no-install-recommends mesa-vulkan-drivers
+          echo WVT_NEED_GPU=1 >> "$GITHUB_ENV"
+      - run: cargo test --workspace --locked --no-fail-fast
+      - name: A disk that goes away while a recording on it is open
+        if: runner.os == 'Windows'
+        run: cargo test -p wvt-io --locked --test lost_drive -- --ignored --nocapture
+      - name: The radios, with simulated libraries
+        run: cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim --locked --test rtlsdr --test bb60 --test uhd
+      - name: The transmitter of the generator window, with a simulated USRP
+        run: "cargo test -p wvt-gui --features uhd-sim --locked generator::"
+      - name: The GPU (Metal), if the runner has one
+        if: runner.os == 'macOS'
+        run: cargo test --release -p wvt-gpu -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --locked --lib --test gpu_check --test gpu
+      - name: The Sidekiq, with a simulated library (its SDK is not for Windows)
+        if: runner.os != 'Windows'
+        run: cargo test -p wvt-live --features skiq-sim --locked --lib --test skiq
+      - name: The whole program, with simulated radios
+        run: cargo test -p wvt-cli --features window,rtlsdr-sim,bb60-sim,uhd-sim${{ runner.os != 'Windows' && ',skiq-sim' || '' }} --locked --no-fail-fast --test against_cpp --test program
+
+  windows-zip:
+    name: Windows package (ZIP)
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the version comes from the tags
+      - run: rustup toolchain install
+        working-directory: rust
+      - name: Restore the vcpkg packages
+        id: vcpkg
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-rust-${{ hashFiles('rust/package/vcpkg/**') }}
+      - name: Build the package
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          rust/package/windows.ps1
+      - name: Save the vcpkg packages
+        if: always() && steps.vcpkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-rust-${{ hashFiles('rust/package/vcpkg/**') }}
+      - name: The package starts by itself
+        run: rust/package/windows-check.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wvt-rust-windows-x64
+          path: build-package/wvt-*-windows-x64.zip
+          if-no-files-found: error
+
+  cuda:
+    # The runners have no GPU: this checks that the GPU code compiles, links, and gives way to the CPU.
+    name: CUDA (compile only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: nvidia/cuda:12.0.1-devel-ubuntu22.04 # the minimum
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - name: Install packages
+        working-directory: /
+        run: |
+          apt-get $APT_OPTS update
+          DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y --no-install-recommends ca-certificates curl g++ git libasound2-dev pkg-config
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install # that of rust-toolchain.toml
+      - name: The rules without a GPU
+        run: cargo test --release -p wvt-gpu -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --locked --lib --test gpu_check --test gpu
+      - name: wvt-rs
+        run: |
+          cargo build --release -p wvt-cli --features gpu --locked
+          "${CARGO_TARGET_DIR:-target}/release/wvt-rs" --list-devices
+
+  bridge:
+    name: The C++ program with the Rust modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install # that of rust-toolchain.toml
+      - name: Install packages
+        timeout-minutes: 20
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends build-essential cmake libx11-dev libgl1-mesa-dev \
+            libgl1-mesa-dri libprotobuf-dev libprotoc-dev xvfb xauth
+      - name: Build
+        working-directory: .
+        run: |
+          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_RUST=ON -DWVT_WITH_CUDA=OFF -DWVT_WITH_RTLSDR=OFF -DWVT_RTLSDR_SIM=ON -DWVT_WITH_UHD=OFF -DWVT_UHD_SIM=ON -DWVT_BB_SIM=ON -DWVT_SKIQ_SIM=ON
+          cmake --build build -j "$(nproc)"
+      - name: Self-tests and the comparison with C++
+        working-directory: .
+        run: xvfb-run -a ctest --test-dir build --output-on-failure

@@ -1,0 +1,30 @@
+# The packages that the Rust wvt needs on Debian and Ubuntu, for rust/package/offline.sh:
+# GROUP  PACKAGE  MIN_VERSION  PURPOSE
+
+build     build-essential          -       libzmq and the shims are C++
+build     pkg-config               -       finds ALSA, librtlsdr and UHD
+build     python3                  -       the licenses of the crates (notices.py)
+build     xz-utils                 -       the Rust compiler is in a .tar.xz
+build     libasound2-dev           -       audio (ALSA)
+build     mesa-vulkan-drivers      -       the window and the screenshots
+build     libvulkan1               -       the same
+build     libegl1                  -       the same, with OpenGL
+build     libx11-xcb1              -       the window on X11
+build     libxcursor1              -       the same
+build     libxi6                   -       the same
+build     libxkbcommon-x11-0       -       the same
+
+rtlsdr    librtlsdr-dev            0.6.0   RTL-SDR
+
+uhd       libuhd-dev               -       USRP
+uhd       uhd-host                 -       uhd_find_devices, uhd_images_downloader
+uhd       libboost-dev             -       for the pkg-config module of UHD
+uhd       libboost-system-dev      -       the same
+
+skiq      libusb-1.0-0-dev         -       for the Sidekiq SDK, which is not in the bundle
+skiq      libglib2.0-dev           -       the same
+skiq      libtirpc-dev             -       the same
+
+dialogs   zenity                   -       the file dialogs without a desktop portal
+
+cuda      nvidia-cuda-toolkit      12.0    nvcc and cuFFT

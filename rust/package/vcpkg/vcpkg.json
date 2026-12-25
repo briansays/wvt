@@ -1,0 +1,7 @@
+{
+  "$comment": "The library that the Rust wvt needs from vcpkg on Windows (rust/package/windows.ps1).",
+  "name": "wvt-rust",
+  "version-string": "1.0.0",
+  "supports": "windows & x64",
+  "dependencies": ["rtlsdr"]
+}

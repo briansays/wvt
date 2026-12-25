@@ -1,0 +1,122 @@
+
+=====> the radios
+skiq     WVT01                        Sidekiq M.2 serial WVT01 (PCIe)   [config sdr.0]
+=====> -v --no-gui --record r0_ --record-duration 0.2
+exit code Some(0)
+skiq:WVT01: 2 MS/s at 100.1 MHz, gain 20 dB, antenna J1 (RX A1), bandwidth 1 MHz
+=====> its files
+r0__#_#_100.100MHz_2MSps.sigmf-data 1600000
+r0__#_#_100.100MHz_2MSps.sigmf-meta
+{
+  "global": {
+    "core:datatype": "ci16_le",
+    "core:sample_rate": 2000000,
+    "core:version": "1.0.0",
+    "core:recorder": "wvt",
+    "core:hw": "Sidekiq M.2 serial WVT01 (PCIe)",
+    "core:num_channels": 1
+  },
+  "captures": [
+  ],
+  "annotations": []
+}
+
+=====> -v --no-gui --record r1_ --record-duration 0.2 --device skiq
+exit code Some(0)
+skiq: 2 MS/s at 100.1 MHz, gain 20 dB, antenna J1 (RX A1), bandwidth 1 MHz
+=====> its files
+r1__#_#_100.100MHz_2MSps.sigmf-data 1600000
+r1__#_#_100.100MHz_2MSps.sigmf-meta
+{
+  "global": {
+    "core:datatype": "ci16_le",
+    "core:sample_rate": 2000000,
+    "core:version": "1.0.0",
+    "core:recorder": "wvt",
+    "core:hw": "Sidekiq M.2 serial WVT01 (PCIe)",
+    "core:num_channels": 1
+  },
+  "captures": [
+  ],
+  "annotations": []
+}
+
+=====> -v --no-gui --record r2_ --record-duration 0.2 --device skiq:WVT01 --antenna j1 (trx a1) --gain auto -c 433.92M
+exit code Some(0)
+skiq:WVT01: 2 MS/s at 433.92 MHz, gain auto, antenna j1 (trx a1), bandwidth 1 MHz
+=====> its files
+r2__#_#_433.920MHz_2MSps.sigmf-data 1600000
+r2__#_#_433.920MHz_2MSps.sigmf-meta
+{
+  "global": {
+    "core:datatype": "ci16_le",
+    "core:sample_rate": 2000000,
+    "core:version": "1.0.0",
+    "core:recorder": "wvt",
+    "core:hw": "Sidekiq M.2 serial WVT01 (PCIe)",
+    "core:num_channels": 1
+  },
+  "captures": [
+  ],
+  "annotations": []
+}
+
+=====> -v --no-gui --record r3_ --record-duration 0.2 --device skiq:#0 --no-config -r 1M --gain 10.4
+exit code Some(0)
+skiq:#0: 1 MS/s at 100 MHz, gain 10.4 dB, antenna default, bandwidth auto
+=====> its files
+r3__#_#_100.000MHz_1MSps.sigmf-data 800000
+r3__#_#_100.000MHz_1MSps.sigmf-meta
+{
+  "global": {
+    "core:datatype": "ci16_le",
+    "core:sample_rate": 1000000,
+    "core:version": "1.0.0",
+    "core:recorder": "wvt",
+    "core:hw": "Sidekiq M.2 serial WVT01 (PCIe)",
+    "core:num_channels": 1
+  },
+  "captures": [
+  ],
+  "annotations": []
+}
+
+=====> -v --no-gui --record r4_ --record-duration 0.2 --device skiq --no-config
+exit code Some(0)
+skiq: 10 MS/s at 100 MHz, gain 30 dB, antenna default, bandwidth auto
+=====> its files
+r4__#_#_100.000MHz_10MSps.sigmf-data 8000000
+r4__#_#_100.000MHz_10MSps.sigmf-meta
+{
+  "global": {
+    "core:datatype": "ci16_le",
+    "core:sample_rate": 10000000,
+    "core:version": "1.0.0",
+    "core:recorder": "wvt",
+    "core:hw": "Sidekiq M.2 serial WVT01 (PCIe)",
+    "core:num_channels": 1
+  },
+  "captures": [
+  ],
+  "annotations": []
+}
+
+=====> -v --no-gui --record r5_ --record-duration 0.2 --device skiq --antenna J9
+exit code Some(1)
+skiq: 2 MS/s at 100.1 MHz, gain 20 dB, antenna J9, bandwidth 1 MHz
+=====> its files
+
+=====> -v --no-gui --record r6_ --record-duration 0.2 --device skiq -c 7G
+exit code Some(1)
+skiq: 2 MS/s at 7 GHz, gain 20 dB, antenna J1 (RX A1), bandwidth 1 MHz
+=====> its files
+
+=====> -v --no-gui --record r7_ --record-duration 0.2 --device skiq --ext-ref
+exit code Some(1)
+skiq: 2 MS/s at 100.1 MHz, gain 20 dB, antenna J1 (RX A1), bandwidth 1 MHz
+=====> its files
+
+=====> -v --no-gui --record r8_ --record-duration 0.2 --device skiq:#7
+exit code Some(1)
+skiq:#7: 10 MS/s at 100 MHz, gain 30 dB, antenna default, bandwidth auto
+=====> its files

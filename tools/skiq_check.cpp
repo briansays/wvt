@@ -2,7 +2,7 @@
 // SDK: the gain in dB to a gain index, the lost-sample count from the RF
 // timestamps, the sample conversion (I/Q order and 12-bit scaling), the
 // sample rate rule and the RF port names. With -DWVT_SKIQ_SIM=ON it also checks the backend against
-// the simulated card in tools/skiq_sim: the device list, open and its errors,
+// the simulated card in rust/sim/skiq_sim: the device list, open and its errors,
 // streaming in real time, the tone at the right frequency and level on a
 // 12-bit and a 16-bit card, a retune while streaming (no false gap from the
 // timestamp slip), the overload note, the USB (polled) transport, an overrun

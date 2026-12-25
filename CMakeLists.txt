@@ -121,13 +121,15 @@ endif()
 # Every platform: the backend selection and the headless backend (--headless).
 list(APPEND WVT_WINDOW_SRC src/app/platform_window.cpp src/app/platform_headless.cpp)
 find_package(Threads REQUIRED)
+# gpu/gpu.h and the GPU kernels, which the Rust program has too.
+include_directories(rust/kernels)
 if(APPLE)
   # dsp.cpp uses Accelerate (vDSP) for the FFT; every target that builds it needs it.
   link_libraries("-framework Accelerate")
 endif()
 
 # Embed a TTF font so the binary is self-contained.
-set(FONT_TTF ${IMGUI_DIR}/misc/fonts/Roboto-Medium.ttf)
+set(FONT_TTF ${CMAKE_SOURCE_DIR}/rust/crates/wvt-gui/assets/Roboto-Medium.ttf)
 set(FONT_CPP ${CMAKE_BINARY_DIR}/embedded_font.cpp)
 add_custom_command(
   OUTPUT ${FONT_CPP}
@@ -254,7 +256,7 @@ target_compile_options(wvt PRIVATE ${WVT_WARNINGS})
 if(WIN32)
   # The manifest (UTF-8 code page, DPI awareness, long paths) and the version
   # information. MSVC: no second manifest from the linker.
-  target_sources(wvt PRIVATE src/app/wvt.rc)
+  target_sources(wvt PRIVATE rust/package/windows/wvt.rc)
   if(MSVC)
     target_link_options(wvt PRIVATE /MANIFEST:NO)
   endif()
@@ -446,7 +448,7 @@ endif()
 # third_party/signal_hound_sdk and ~/signal_hound_sdk (the last two only when
 # they hold device_apis/bb_series/include/bb_api.h). The library is copied into the build folder under its runtime name, and wvt
 # finds it there through its rpath. WVT_BB_SIM builds the backend against a
-# simulated device instead (tools/bb_sim), for CI and tests.
+# simulated device instead (rust/sim/bb_sim), for CI and tests.
 # ---------------------------------------------------------------------------
 set(WVT_WITH_BB AUTO CACHE STRING "Build the Signal Hound BB60 backend (AUTO, ON, OFF)")
 set_property(CACHE WVT_WITH_BB PROPERTY STRINGS AUTO ON OFF)
@@ -455,12 +457,12 @@ option(WVT_BB_SIM "Build the BB60 backend against a simulated device (no SDK, no
 set(WVT_BB_OK FALSE)
 set(WVT_BB_WHY "")
 if(WVT_BB_SIM)
-  add_library(bb_api_sim STATIC tools/bb_sim/bb_api_sim.cpp)
-  target_include_directories(bb_api_sim PUBLIC tools/bb_sim)
+  add_library(bb_api_sim STATIC rust/sim/bb_sim/bb_api_sim.cpp)
+  target_include_directories(bb_api_sim PUBLIC rust/sim/bb_sim)
   target_compile_options(bb_api_sim PRIVATE ${WVT_WARNINGS})
   set(WVT_BB_TARGET bb_api_sim)
   set(WVT_BB_OK TRUE)
-  set(WVT_BB_WHAT "simulated device, tools/bb_sim")
+  set(WVT_BB_WHAT "simulated device, rust/sim/bb_sim")
 elseif(WVT_WITH_BB STREQUAL "OFF")
   set(WVT_BB_WHY "WVT_WITH_BB=OFF")
 else()
@@ -609,7 +611,7 @@ endif()
 # first of SIDEKIQ_SDK_DIR, $SIDEKIQ_SDK_DIR, ~/sidekiq_sdk_current and the
 # newest third_party/sidekiq_sdk/sidekiq_sdk_v* folder. An SDK without
 # sidekiq-config is linked from its lib/ folder. WVT_SKIQ_SIM builds the
-# backend against a simulated card instead (tools/skiq_sim), for CI and tests.
+# backend against a simulated card instead (rust/sim/skiq_sim), for CI and tests.
 # ---------------------------------------------------------------------------
 set(WVT_WITH_SKIQ AUTO CACHE STRING "Build the Epiq Sidekiq backend (AUTO, ON, OFF)")
 set_property(CACHE WVT_WITH_SKIQ PROPERTY STRINGS AUTO ON OFF)
@@ -622,12 +624,12 @@ if(WVT_SKIQ_SIM AND WIN32)
   # The simulator copies the Linux SDK header (syslog.h, packed GCC structs).
   set(WVT_SKIQ_WHY "WVT_SKIQ_SIM is for Linux and macOS; the Sidekiq SDK is for Linux only")
 elseif(WVT_SKIQ_SIM)
-  add_library(skiq_api_sim STATIC tools/skiq_sim/skiq_api_sim.cpp)
-  target_include_directories(skiq_api_sim PUBLIC tools/skiq_sim)
+  add_library(skiq_api_sim STATIC rust/sim/skiq_sim/skiq_api_sim.cpp)
+  target_include_directories(skiq_api_sim PUBLIC rust/sim/skiq_sim)
   target_compile_options(skiq_api_sim PRIVATE ${WVT_WARNINGS})
   set(WVT_SKIQ_TARGET skiq_api_sim)
   set(WVT_SKIQ_OK TRUE)
-  set(WVT_SKIQ_WHAT "simulated card, tools/skiq_sim")
+  set(WVT_SKIQ_WHAT "simulated card, rust/sim/skiq_sim")
 elseif(WVT_WITH_SKIQ STREQUAL "OFF")
   set(WVT_SKIQ_WHY "WVT_WITH_SKIQ=OFF")
 elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -1032,7 +1034,7 @@ add_library(wvt_gpu STATIC src/gpu/gpu_common.cpp)
 target_include_directories(wvt_gpu PUBLIC src)
 target_compile_options(wvt_gpu PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${WVT_WARNINGS}>")
 if(WVT_CUDA_OK)
-  target_sources(wvt_gpu PRIVATE src/gpu/gpu_cuda.cu)
+  target_sources(wvt_gpu PRIVATE rust/kernels/gpu/gpu_cuda.cu)
   if(NOT WVT_CUDA_ARCHS_GIVEN)
     # Desktop RTX 20xx to 40xx and data-center A100 / H100, plus PTX for newer GPUs.
     set(WVT_ARCHS 75-real 80-real 86-real 89-real 90)
@@ -1059,7 +1061,7 @@ if(WVT_CUDA_OK)
   endif()
   message(STATUS "wvt: CUDA support enabled (CUDA ${CMAKE_CUDA_COMPILER_VERSION}, archs ${WVT_ARCHS_USED}, ${WVT_CUDA_LINK} cuFFT)")
 elseif(WVT_METAL_OK)
-  target_sources(wvt_gpu PRIVATE src/gpu/gpu_metal.mm)
+  target_sources(wvt_gpu PRIVATE rust/kernels/gpu/gpu_metal.mm)
   set_target_properties(wvt_gpu PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
   target_compile_options(wvt_gpu PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;${WVT_WARNINGS}>")
   target_link_libraries(wvt_gpu PUBLIC "-framework Foundation" "-framework Metal" "-framework MetalPerformanceShaders"
@@ -1124,7 +1126,7 @@ add_executable(iqgen tools/iqgen.cpp)
 target_compile_options(iqgen PRIVATE ${WVT_WARNINGS})
 # The Windows manifest for iqgen too: UTF-8 paths in its arguments.
 if(WIN32)
-  target_sources(iqgen PRIVATE src/app/wvt.rc)
+  target_sources(iqgen PRIVATE rust/package/windows/wvt.rc)
   if(MSVC)
     target_link_options(iqgen PRIVATE /MANIFEST:NO)
   endif()
@@ -1376,7 +1378,7 @@ endif()
 # ---------------------------------------------------------------------------
 # libFuzzer targets for the parsers of user-supplied text (issue #53), clang
 # only. Each target is built with ASan and UBSan. CTest runs each one over its
-# seed inputs in tools/fuzz/corpus; to fuzz, refer to WVT_FUZZ in docs/MANUAL.md.
+# seed inputs in rust/fuzz/seeds; to fuzz, refer to WVT_FUZZ in docs/MANUAL.md.
 # ---------------------------------------------------------------------------
 option(WVT_FUZZ "Build the libFuzzer targets (clang only)" OFF)
 if(WVT_FUZZ)
@@ -1404,7 +1406,7 @@ if(WVT_FUZZ)
     if(_f STREQUAL "chain" OR _f STREQUAL "parse_si")
       target_link_libraries(fuzz_${_f} PRIVATE imgui_implot)
     endif()
-    file(GLOB _seeds "${CMAKE_SOURCE_DIR}/tools/fuzz/corpus/${_f}/*")
+    file(GLOB _seeds "${CMAKE_SOURCE_DIR}/rust/fuzz/seeds/${_f}/*")
     add_test(NAME fuzz_${_f}_seeds COMMAND fuzz_${_f} ${_seeds})
   endforeach()
   message(STATUS "wvt: libFuzzer targets enabled (fuzz_json, fuzz_chain, fuzz_meta, fuzz_parse_si, fuzz_config, fuzz_zmq_wire, fuzz_zmq_format, fuzz_stream_tcp)")
@@ -1490,12 +1492,12 @@ if(WVT_COCOA)
   set(WVT_BUNDLE_ID "io.github.briansays.wvt" CACHE STRING "The CFBundleIdentifier of wvt.app")
   set(WVT_MACOS_MIN 13.0)
   set(WVT_PLIST_VERSION ${_wvt_version})
-  configure_file(cmake/Info.plist.in ${CMAKE_BINARY_DIR}/Info.plist @ONLY)
+  configure_file(rust/package/macos/Info.plist.in ${CMAKE_BINARY_DIR}/Info.plist @ONLY)
   add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/wvt.icns
     COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/assets/wvt-icon.png -DOUT=${CMAKE_BINARY_DIR}/wvt.icns
-            -DTMP=${CMAKE_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/make_icns.cmake
-    DEPENDS ${CMAKE_SOURCE_DIR}/assets/wvt-icon.png ${CMAKE_SOURCE_DIR}/cmake/make_icns.cmake)
+            -DTMP=${CMAKE_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/rust/package/macos/make_icns.cmake
+    DEPENDS ${CMAKE_SOURCE_DIR}/assets/wvt-icon.png ${CMAKE_SOURCE_DIR}/rust/package/macos/make_icns.cmake)
   add_custom_target(wvt_icns ALL DEPENDS ${CMAKE_BINARY_DIR}/wvt.icns)
   install(FILES ${CMAKE_BINARY_DIR}/Info.plist DESTINATION wvt.app/Contents)
   install(FILES ${CMAKE_BINARY_DIR}/wvt.icns DESTINATION wvt.app/Contents/Resources)
@@ -1511,7 +1513,7 @@ if(WVT_COCOA)
     set(EXES \"$<TARGET_FILE:wvt>;$<TARGET_FILE:iqgen>\")
     set(DIRS \"${_bundle_dirs}\")
     set(IDENTITY \"${WVT_CODESIGN_IDENTITY}\")
-    include(\"${CMAKE_SOURCE_DIR}/cmake/macos_bundle.cmake\")")
+    include(\"${CMAKE_SOURCE_DIR}/rust/package/macos/macos_bundle.cmake\")")
 
   set(CPACK_GENERATOR DragNDrop)
   set(CPACK_PACKAGE_NAME wvt)
@@ -1556,4 +1558,13 @@ if(WIN32)
   set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
   set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
   include(CPack)
+endif()
+
+# ---------------------------------------------------------------------------
+# The Rust port (rust/PORTING.md): finished Rust modules in place of their C++
+# sources. Off by default. Last, because it changes the targets above.
+# ---------------------------------------------------------------------------
+option(WVT_WITH_RUST "Use the finished modules of the Rust port (needs cargo)" OFF)
+if(WVT_WITH_RUST)
+  include(rust/cmake/WvtRust.cmake)
 endif()

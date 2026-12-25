@@ -776,7 +776,7 @@ float displayScale() {
 #ifdef _WIN32
     // GetDpiForSystem (Windows 10 1607) through GetProcAddress, so that wvt
     // still starts on older systems. It gives 96 unless the program is DPI
-    // aware (the manifest, src/app/wvt.manifest).
+    // aware (the manifest, rust/package/windows/wvt.manifest).
     using Fn = UINT(WINAPI*)();
     if (HMODULE u = GetModuleHandleW(L"user32.dll"))
         if (auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(u, "GetDpiForSystem"))))

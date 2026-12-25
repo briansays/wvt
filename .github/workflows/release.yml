@@ -1,10 +1,10 @@
-# Makes the macOS package of a release (issue #135). A version tag (v1.2) builds
-# wvt-1.2-macos-arm64.dmg and puts it in a draft release: a person reads the draft
-# and publishes it. "Run workflow" does the same without a release, as a test: the
-# package is in the artifacts of the run.
+# Makes the packages of a release (issue #135), from the Rust program. A version tag (v1.2)
+# builds wvt-1.2-macos-arm64.dmg and wvt-1.2-windows-x64.zip and puts them in a draft
+# release: a person reads the draft and publishes it. "Run workflow" does the same without
+# a release, as a test: the packages are in the artifacts of the run.
 #
-# With these repository secrets, the app is signed with a Developer ID and notarized.
-# Without any of them, it is signed ad hoc, as in build.yml, and the notes say so.
+# With these repository secrets, the macOS app is signed with a Developer ID and notarized.
+# Without any of them, it is signed ad hoc, and the notes say so.
 #   MACOS_CERTIFICATE           the Developer ID Application certificate and its key (.p12), base64
 #   MACOS_CERTIFICATE_PASSWORD  the password of the .p12 file
 #   NOTARY_KEY                  the App Store Connect API key (.p8), base64
@@ -50,7 +50,9 @@ jobs:
           esac
       - name: Install packages
         timeout-minutes: 10
-        run: brew install pkgconf librtlsdr uhd protobuf
+        run: brew install pkgconf librtlsdr uhd
+      - run: rustup toolchain install
+        working-directory: rust
       - name: Import the certificate
         if: steps.secrets.outputs.sign == 'true'
         env:
@@ -71,20 +73,13 @@ jobs:
           identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
           if [ -z "$identity" ]; then echo "::error::MACOS_CERTIFICATE has no valid Developer ID Application identity"; exit 1; fi
           echo "IDENTITY=$identity" >> "$GITHUB_ENV"
-      - name: Configure
-        # No simulated devices (WVT_BB_SIM, WVT_SKIQ_SIM): this package is for users.
-        run: |
-          case $GITHUB_REF in refs/tags/v*) version=${GITHUB_REF_NAME#v} ;; *) version= ;; esac
-          cmake -S . -B build -DWVT_WERROR=ON -DWVT_WITH_METAL=ON -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON \
-            -DWVT_WITH_ZMQ=ON -DWVT_WITH_PROTOBUF=ON -DWVT_VERSION="$version" -DWVT_CODESIGN_IDENTITY="${IDENTITY:--}"
-      - name: Build
-        run: cmake --build build -j "$(sysctl -n hw.ncpu)"
       - name: Self-tests
-        run: ctest --test-dir build --output-on-failure
+        working-directory: rust
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Make the package
         run: |
-          cd build && cpack --config CPackConfig.cmake
-          ls wvt-*-macos-*.dmg
+          case $GITHUB_REF in refs/tags/v*) version=${GITHUB_REF_NAME#v} ;; *) version= ;; esac
+          VERSION=$version IDENTITY=${IDENTITY:--} rust/package/macos.sh
       - name: Notarize
         if: steps.secrets.outputs.sign == 'true'
         env:
@@ -94,16 +89,16 @@ jobs:
         run: |
           export NOTARY_KEY_FILE=$RUNNER_TEMP/notary.p8
           printf %s "$NOTARY_KEY" | base64 -D > "$NOTARY_KEY_FILE"
-          scripts/macos-notarize.sh "$IDENTITY" build/wvt-*-macos-*.dmg
+          rust/package/macos/notarize.sh "$IDENTITY" build-package/wvt-*-macos-*.dmg
       - name: Remove the keys
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
           security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2> /dev/null || true
       - name: The app starts without Homebrew
-        # As in build.yml. A signed app also has the hardened runtime here.
+        # A signed app also has the hardened runtime here.
         run: |
-          hdiutil attach -nobrowse -readonly -mountpoint /tmp/wvt-dmg build/wvt-*-macos-*.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/wvt-dmg build-package/wvt-*-macos-*.dmg
           mkdir /tmp/empty && cp -R /tmp/wvt-dmg/wvt.app /tmp/empty/
           hdiutil detach /tmp/wvt-dmg
           codesign --verify --deep --strict /tmp/empty/wvt.app
@@ -116,13 +111,38 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: wvt-macos-arm64
-          path: build/wvt-*-macos-*.dmg
+          path: build-package/wvt-*-macos-*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows package
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the version comes from the tags
+      - run: rustup toolchain install
+        working-directory: rust
+      - name: Self-tests
+        working-directory: rust
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: Make the package
+        run: |
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME -replace '^v', '' } else { '' }
+          rust/package/windows.ps1 -Version $version
+      - name: The package starts by itself
+        run: rust/package/windows-check.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wvt-windows-x64
+          path: build-package/wvt-*-windows-x64.zip
           if-no-files-found: error
 
   draft:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: macos
+    needs: [macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -130,28 +150,30 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: wvt-macos-arm64
+          pattern: wvt-*
+          merge-multiple: true
       - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NOTARIZED: ${{ needs.macos.outputs.notarized }}
         run: |
-          shasum -a 256 wvt-*.dmg > SHA256SUMS
+          shasum -a 256 wvt-*.dmg wvt-*.zip > SHA256SUMS
           if [ "$NOTARIZED" = true ]; then
             note="The macOS package is signed and notarized."
           else
             note="The macOS package is signed ad hoc, not notarized. The manual (Install the app) tells how to start it the first time."
           fi
+          note="$note The programs in the Windows package have no signature: Windows can show a warning at the first start."
           # A second run for the same tag replaces the files of the draft, but not those
           # of a release that is published.
           draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2> /dev/null || true)
           if [ "$draft" = true ]; then
-            gh release upload "$GITHUB_REF_NAME" wvt-*.dmg SHA256SUMS --clobber
+            gh release upload "$GITHUB_REF_NAME" wvt-*.dmg wvt-*.zip SHA256SUMS --clobber
           elif [ "$draft" = false ]; then
             echo "::error::$GITHUB_REF_NAME is published already: its files stay as they are"
             exit 1
           else
-            gh release create "$GITHUB_REF_NAME" wvt-*.dmg SHA256SUMS --draft --verify-tag --generate-notes \
+            gh release create "$GITHUB_REF_NAME" wvt-*.dmg wvt-*.zip SHA256SUMS --draft --verify-tag --generate-notes \
               --title "wvt ${GITHUB_REF_NAME#v}" --notes "$note"
           fi

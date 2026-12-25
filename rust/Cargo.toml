@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+bstr = { version = "1.12", default-features = false, features = ["std"] }
+cpal = "0.18"
+libc = "0.2"
+memmap2 = "0.9"
+num-complex = { version = "0.4", default-features = false, features = ["std"] }
+png = "0.18"
+regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode-perl"] }
+rustfft = "6"
+tempfile = "3"
+wvt-audio = { path = "crates/wvt-audio", default-features = false }
+wvt-common = { path = "crates/wvt-common" }
+wvt-dsp = { path = "crates/wvt-dsp" }
+wvt-gpu = { path = "crates/wvt-gpu" }
+wvt-gui = { path = "crates/wvt-gui" }
+wvt-io = { path = "crates/wvt-io" }
+wvt-live = { path = "crates/wvt-live", default-features = false }
+wvt-net = { path = "crates/wvt-net" }
+wvt-siggen = { path = "crates/wvt-siggen" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+# `!(rate > 0.0)` is how the checks also catch NaN.
+neg_cmp_op_on_partial_ord = "allow"
+
+[profile.release]
+debug = "line-tables-only"
+
+[profile.dev]
+opt-level = 1

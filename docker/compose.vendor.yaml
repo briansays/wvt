@@ -32,7 +32,3 @@ services:
   wvt-cuda:
     image: ${WVT_IMAGE:-wvt:cuda-vendor}
     build: *vendor-build
-
-  test:
-    image: wvt:build-vendor
-    build: *vendor-build
