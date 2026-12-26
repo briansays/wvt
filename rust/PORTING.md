@@ -1,8 +1,9 @@
 # The Rust port of wvt
 
-wvt moves from C++ to Rust one module at a time, on the branch `rust-port`.
-The C++ code in `src/` stays the program that ships, and the reference for the
-port, until the cutover. The manual tells how to build and package the Rust program.
+wvt moved from C++ to Rust one module at a time, on the branch `rust-port`, which was merged into
+`main` on 2026-12-24 (#180). The Rust program is now the one that ships. The C++ code in `src/` is
+only the reference for the port, until it is deleted (see [State](#state)). The manual tells how to
+build and package the Rust program.
 
 ## Layout
 
@@ -18,7 +19,7 @@ port, until the cutover. The manual tells how to build and package the Rust prog
 | `crates/wvt-live` | `src/device` and `net/zmq_pub`: devices, the radios (RTL-SDR and BB60 so far), the simulator, ZMQ, publisher and receiver, the live engine, recording on a signal |
 | `crates/wvt-gui` | `src/app/app*`: the window, so far the viewer of recordings and the live streams |
 | `crates/wvt-cli` | `src/app/{cli,config,main}`: the program `wvt-rs`, the functions of wvt that need no window, and the start of the window |
-| `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the cutover |
+| `crates/wvt-ffi` | the C ABI (`libwvt_rust`), only until the C++ code is deleted |
 | `cpp/` | `gpu_shim.cpp`, the C functions around the GPU kernels; and the C++ side of the C ABI: files that put Rust modules behind the headers in `src/`, `parity_check`, `parity_dsp` and `parity_siggen` for the signal processing, `parity_net` for the messages, and `parity_radio` for the radios |
 | `kernels/` | the GPU kernels for Metal and CUDA, and their interface. The C++ program uses them too |
 | `sim/` | simulated radio libraries, for tests without hardware |
@@ -50,8 +51,9 @@ Of phase 6, the cutover, these are done:
 `iqgen`, the macOS app with its `.dmg` (also files from Finder, and an orderly Quit), the Linux
 folder, the build without network, the Docker image, the ZIP for Windows,
 `release.yml` (a version tag makes the Rust packages), and the manual with its pictures. The C++ build is
-no longer in the manual: refer to the manual on `main`. `docker/` and `build.yml` are for the Rust
-program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `third_party/`. On this branch, only
+no longer in the manual: refer to `docs/MANUAL.md` in commit dcbe812, the last one on `main` before the
+merge. `docker/` and `build.yml` are for the Rust
+program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `third_party/`. Only
 `ctest` (`rust/check.sh`, and the job `bridge` of `rust.yml`) still checks the C++ program.
 
 The tests `gpu_check` and `gpu` passed on an NVIDIA GPU (the user's test, Ubuntu 24.04, 2026-12-23).
@@ -168,9 +170,9 @@ in C++ is thus also one in Rust; a change to `gpu_common.cpp` or `gpu_backend.h`
   detection, range and Doppler, and the export; `tests/gpu.rs` of `wvt-live` has the live rows.
 - On an Apple M5, the waterfall of 60 M samples (ci16) takes 88 ms on the GPU and 84 ms on the CPU,
   against 117 and 103 ms in C++.
-- The program with Metal is tested on an Apple M5. That with CUDA only compiles, links and says
-  that there is no GPU (`rust/check.sh cuda`): it has not run on an NVIDIA GPU. On Windows it has
-  not been compiled.
+- The program with Metal is tested on an Apple M5. With CUDA, the tests `gpu_check` and
+  `gpu` passed on an NVIDIA GPU (Ubuntu 24.04, 2026-12-23); `rust/check.sh cuda` only compiles and links
+  the program, and checks that it says that there is no GPU. On Windows it has not been compiled.
 
 ## Commands
 
