@@ -195,13 +195,12 @@ To pan, drag a plot. To zoom, turn the mouse wheel. For all the controls, refer 
 wvt draws its window with Metal on macOS, with Direct3D 12, Vulkan or OpenGL on Windows, and with Vulkan
 or OpenGL on Linux. A computer without a GPU needs a driver in software: Windows has one, and on Linux
 Mesa has one (`mesa-vulkan-drivers` on Debian and Ubuntu). Thus wvt also works in Xvfb and in VNC
-sessions. The status bar shows the renderer: `Metal`, `Dx12`, `Vulkan` or `Gl`, or `headless`. The
-option `--software` of earlier versions has no function now.
+sessions. The status bar shows the renderer: `Metal`, `Dx12`, `Vulkan` or `Gl`, or `headless`.
 
 #### No display (`--headless`)
 
 With `--headless`, wvt opens no window and needs no X server and no Xvfb. It draws the window in memory.
-Use it on a server, in a container or in CI, with `--screenshot` or `--session-out`. wvt then writes
+Use it on a server or in a container, with `--screenshot` or `--session-out`. wvt then writes
 the file and stops. `--screenshot` needs a graphics driver; on Linux, Mesa in software is sufficient.
 `--session-out` needs no driver. Without one of these two options, wvt refuses `--headless`, because
 nobody can close a window that is not on a display.
@@ -235,8 +234,7 @@ source. `docker/compose.vendor.yaml` adds the SDKs from `third_party/` to the bu
 ### Windows
 
 :::{warning}
-The Windows version of wvt is new. CI compiles it and runs the tests on Windows, and the package is
-tested on Windows 11, but it has had little use with real devices. Report each problem with the log
+wvt on Windows is tested on Windows 11, but it has had little use with real devices. Report each problem with the log
 file of the run (refer to [The log file](#the-log-file)).
 :::
 
@@ -316,8 +314,7 @@ Do these steps in PowerShell:
 | `-Cuda` | GPU processing with CUDA. Not tested yet |
 
 The script makes a program for x64 processors. It also runs on Windows on ARM, which starts x64
-programs. `rust\package\windows-check.ps1` unpacks the ZIP in an empty folder and tests the programs.
-It opens a window, so run it on the desktop and not through SSH.
+programs.
 
 #### Device libraries on Windows
 
@@ -383,7 +380,7 @@ to `wvt.exe`. wvt then uses this folder and not `%APPDATA%\wvt\`.
 
 ### macOS
 
-wvt on macOS is a usual Mac app, `wvt.app`, with a native window. It does not need XQuartz.
+wvt on macOS is a usual Mac app, `wvt.app`.
 
 #### Install the app
 
@@ -396,9 +393,8 @@ By default, the app has the libraries for the RTL-SDR, the USRP, the network str
 It does not need Homebrew to run. For the BB60, get the vendor SDK and add `bb60` to `FEATURES`. The app
 needs macOS 13 or later.
 
-The CI and the local builds sign the app ad hoc: they do not have an Apple Developer ID. An app that
-you build starts on your Mac with no other steps. The first time that you start a downloaded copy,
-for example on a different Mac, macOS says that it cannot check the developer. To start it:
+An app that you build starts on your Mac with no other steps. It is not signed with an Apple Developer
+ID. Thus, the first time that you start a copy on a different Mac, macOS can say that it cannot check the developer. To start it:
 
 1. Try to open `wvt.app`, then close the message.
 2. Open **System Settings > Privacy & Security** and click **Open Anyway**.
@@ -463,43 +459,7 @@ the programs to find them there, and signs the app. These variables change the p
 | Variable | Function |
 |---|---|
 | `VERSION` | The version (default: the last version tag). Set it when you build from the source of a release, which has no git tags |
-| `IDENTITY` | The certificate that signs the app, `"Developer ID Application: NAME (TEAM)"`. The default `-` signs it ad hoc |
-| `BUNDLE_ID` | The identifier of the app (default `io.github.briansays.wvt`) |
 | `FEATURES` | The [features](#features) (default `window,gpu,rtlsdr,uhd`) |
-
-#### Make a release
-
-A release has only the source, because one package cannot have each radio: the SDKs of the BB60 and
-the Sidekiq are not open source. A version tag starts the `release` workflow
-(`.github/workflows/release.yml`):
-
-```sh
-git tag v1.3 && git push origin v1.3
-```
-
-The workflow makes a **draft** release, and GitHub adds the source as a `.zip` and a `.tar.gz`. The
-workflow does not run the tests for a tag: make sure that the checks of the commit passed. Read the draft
-on GitHub, then publish it.
-
-To make and test the packages for macOS and Windows, use **Run workflow** on the **Actions** page. The
-packages are then in the artifacts of the run, not in a release.
-
-To sign the macOS app with a Developer ID and to notarize it, the workflow needs these secrets (**Settings
-> Secrets and variables > Actions**). They need a membership of the Apple Developer Program.
-
-| Secret | Value |
-|---|---|
-| `MACOS_CERTIFICATE` | The *Developer ID Application* certificate with its private key, exported from Keychain Access as a `.p12` file, in base64 (`base64 -i cert.p12`) |
-| `MACOS_CERTIFICATE_PASSWORD` | The password of the `.p12` file |
-| `NOTARY_KEY` | An App Store Connect API key (`.p8` file) with the *Developer* role, in base64 |
-| `NOTARY_KEY_ID` | The ID of the key |
-| `NOTARY_ISSUER` | The issuer ID, from the same page |
-
-Without the secrets, the workflow signs the app ad hoc. If only
-some of the secrets are set, the workflow stops.
-
-To notarize a package that you make on your Mac, set `IDENTITY`, make the package, then
-use `rust/package/macos/notarize.sh`. Start it without arguments to see how.
 
 ### Build reference
 
@@ -549,24 +509,6 @@ and the licenses.
 The Linux folder has the RTL-SDR and USRP backends. With `nvcc` on the computer, it also has CUDA.
 With `SIGNALHOUND_SDK_DIR` and `SIDEKIQ_SDK_DIR`, it also has the BB60 and the Sidekiq.
 
-#### Test the build
-
-The tests need no hardware:
-
-```sh
-cd rust
-cargo test --workspace
-cargo test -p wvt-live --features rtlsdr-sim,bb60-sim,uhd-sim,skiq-sim     # simulated devices; no skiq-sim on Windows
-```
-
-`rust/check.sh --list` shows the larger checks, for example those in a container.
-
-#### Simulated devices
-
-The features `rtlsdr-sim`, `bb60-sim`, `uhd-sim` and `skiq-sim` build a backend with a simulated
-library, without the SDK or a device. Use them only for tests: such a build cannot use the real
-device of that type.
-
 #### Version information
 
 Each build reads two values from git:
@@ -574,32 +516,10 @@ Each build reads two values from git:
 - **Build:** the short commit hash, for example `523ac6c`. If tracked files have changes that are
   not committed, the build adds `-dirty`. Outside a git checkout (for example, a source archive), the
   value is `unknown`.
-- **Version:** the version tag on that commit, for example `v1.1`. If the commit has no tag, the
+- **Version:** the version tag on that commit, for example `v1.2`. If the commit has no tag, the
   value is blank.
 
 **Help → About wvt** shows the two values. wvt also writes them to the start of each log file.
-
-#### Build the documentation
-
-This manual uses Sphinx with the MyST Markdown parser. To make the HTML pages:
-
-```sh
-pip install -r docs/requirements.txt
-sphinx-build -W -b html docs build/docs
-```
-
-Open `build/docs/index.html` in a browser. The `-W` option makes each warning an error. CI uses
-the same command.
-
-The pictures of this manual are in `assets/manual/`. A script makes them with the headless window.
-Run it again when the window changes:
-
-```sh
-pip install numpy pillow
-python3 tools/manual/make_screenshots.py --wvt rust/target/release/wvt-rs --iqgen rust/target/release/iqgen
-```
-
-To make only some of the pictures, add their names, for example `layout walk-live`.
 
 ## Part 2: Walkthroughs
 
@@ -2610,8 +2530,7 @@ different master clock, add `master_clock_rate=` to the device arguments, for ex
 This applies to the BB60D, BB60C and BB60A.
 
 1. Download the Signal Hound SDK from the Signal Hound web site. Extract it to
-   `third_party/signal_hound_sdk` in the repository, so that this folder has `device_apis/` in it. Git
-   ignores the folder.
+   `third_party/signal_hound_sdk` in the repository, so that this folder has `device_apis/` in it.
 2. Build wvt with the feature `bb60`:
 
    ```sh
@@ -2649,8 +2568,7 @@ their own Linux, and wvt does not run on them.
 
 1. Get the Sidekiq SDK from the Epiq Solutions support portal. Extract it to `third_party/sidekiq_sdk/`
    in the repository, for example `third_party/sidekiq_sdk/sidekiq_sdk_v4.26.0`. The SDK must be
-   version 4.14.0 or later. wvt is tested with 4.26.0. The SDK is not open source. Do not commit it:
-   Git ignores the folder.
+   version 4.14.0 or later. wvt is tested with 4.26.0. The SDK is not open source.
 2. Install the kernel modules and the udev rules of the SDK, as the SDK manual tells you
    (*Installation procedure*). Make sure that the SDK program `sidekiq_probe` finds the card.
 3. Install the libraries that the SDK needs, and build wvt with the feature `skiq`:
@@ -3233,13 +3151,10 @@ frequency, rate, gain and bandwidth of the channel. The window uses these values
 tooltips. The receiver and the transmitter share one open device. The search for devices runs on a
 background thread, because a network search takes approximately half a second.
 
-The BB60 backend (`rust/crates/wvt-live/src/bb60.rs`) uses `bb_api` from the Signal Hound SDK in I/Q
-streaming mode with 16-bit samples. Its thread reads blocks of approximately 20 ms. For tests
-without the SDK or a device, the feature [`bb60-sim`](#simulated-devices) builds the backend against a simulated
-BB60D. The simulator makes a tone at 100.2 MHz and noise. It reports an overload when the tone is
-above the reference level.
+The BB60 backend uses `bb_api` from the Signal Hound SDK in I/Q
+streaming mode with 16-bit samples. Its thread reads blocks of approximately 20 ms.
 
-The Sidekiq backend (`rust/crates/wvt-live/src/skiq/`) uses `libsidekiq` from the Sidekiq SDK.
+The Sidekiq backend uses `libsidekiq` from the Sidekiq SDK.
 
 - It receives on handle A1 with 16-bit samples in I/Q order. It shifts the samples of a 12-bit
   card by 4 bits, so that full scale is 0 dBFS.
@@ -3249,10 +3164,6 @@ The Sidekiq backend (`rust/crates/wvt-live/src/skiq/`) uses `libsidekiq` from th
   retunes. Thus the gap check pauses for 0.5 s after a retune.
 - The SDK messages go to the wvt log (component `skiq`).
 - `skiq_exit` stops the library for the whole process. Thus wvt opens one Sidekiq at a time.
-
-For tests without the SDK or a card, the feature [`skiq-sim`](#simulated-devices) builds the backend against a
-simulated card: an M.2, or an X4 with `WVT_SKIQ_SIM_PART=x4`. The simulated card keeps up with
-245.76 MS/s. It reports an overrun when the host falls more than 64 MiB behind.
 
 ### Signal generator
 
@@ -3678,7 +3589,7 @@ Each line has the date and time (to the millisecond), the level, the component a
 ```text
 # wvt log, started 2026-10-20 19:51:53.739, pid 91526
 # build: git 0e5ae9d, RTL-SDR on, UHD on, audio on
-# os: Darwin 25.6.0 x86_64
+# os: Darwin 25.6.0 arm64
 # command: wvt --list-devices
 2026-10-20 19:51:53.739 [INFO ] [log] log file /tmp/wvt_log_20261020_195153.log
 ```
@@ -3703,7 +3614,7 @@ wvt --device rtlsdr -v --log-dir ~/logs
 
 | Level | Use |
 |---|---|
-| DEBUG | Details for a developer, for example the time of each job |
+| DEBUG | Details, for example the time of each job |
 | INFO | The actions of wvt, for example a file opens, a device starts, or a recording stops |
 | WARN | A problem that wvt can continue after, for example a GPU fallback or dropped samples |
 | ERROR | An action that failed |
@@ -3784,8 +3695,7 @@ If you give the file with `--config` or `WVT_CONFIG` and the file does not exist
 there is no config folder, or the folder has no `wvt.conf`, wvt uses the built-in defaults. To read
 no file, use `--no-config`.
 
-wvt does not read `$XDG_CONFIG_HOME/wvt/wvt.conf`. If you keep the file there, move it to
-`~/.config/wvt/wvt.conf` or to a config folder.
+wvt does not use `$XDG_CONFIG_HOME`.
 
 #### Configuration file options
 
@@ -4055,7 +3965,6 @@ wvt [options] [file]
 |---|---|
 | `--chan OFF:BW` | Start with the channel filter on, for example `--chan 300k:150k`. Refer to [The channel filter and the time plots](#the-channel-filter-and-the-time-plots) |
 | `--view T0:T1` | Start with this time range, for example `--view 0.5:0.52` |
-| `--software` | No function. wvt accepts it because earlier versions had it |
 | `--headless` | Draw the window in memory, with no display. Only with `--screenshot` or `--session-out`. Refer to [No display](#no-display---headless) |
 | `--scale S` | The UI scale. Use it on a high-resolution display. On macOS, wvt multiplies it by the ratio of the scales when the window moves to another display |
 | `--geometry WxH` | The initial window size (default 1600x950), in points of the display when the UI scale is 1 |
@@ -4093,7 +4002,6 @@ The chapter of each function has the full table of its options:
 | `TMPDIR` | The folder for the log file, if `WVT_LOG_DIR` is not set |
 | `WVT_TX_MAX_GAIN` | The maximum TX gain, as `--tx-max-gain` |
 | `WVT_TX_ALLOW` | The bands where wvt can transmit, as `--tx-allow` |
-| `WVT_GPU_FORCE_FAIL` | Set to `1` to make each GPU call fail. For tests of the CPU fallback |
 | `DISPLAY`, `WAYLAND_DISPLAY` | The X server or the Wayland display (Linux) |
 | `UHD_IMAGES_DIR` | The UHD FPGA and firmware images. Refer to [USRP FPGA images](#usrp-fpga-images) for the macOS app |
 
@@ -4188,15 +4096,13 @@ setting change shows its effect immediately, and the UI does not stop.
 
 ### How the analysis works
 
-This chapter tells you how the tabs of the Analysis window calculate their results. The code is in
-`rust/crates/wvt-dsp/src/analysis/`. It has no UI code. Thus the window, `--analyze-out` and the tests
-use the same code.
+This chapter tells you how the tabs of the Analysis window calculate their results. The window and
+`--analyze-out` use the same calculations.
 
 #### The channel samples
 
-Each tool reads the samples through `ChannelReader` in `rust/crates/wvt-dsp/src/engine.rs`. It gives the output of
-the channel filter: the mixer, the FIR filter and the decimation, on the GPU or the CPU. When the
-filter is off, it gives the samples of the file. Output `j` is at input sample `j · D`. Thus the
+Each tool reads the output of the channel filter: the mixer, the FIR filter and the decimation, on the GPU or the CPU. When the
+filter is off, the tool reads the samples of the file. Output `j` is at input sample `j · D`. Thus the
 samples of a tool are at the same times as the time plots. A tool can also read each part of the
 region separately.
 
@@ -4376,21 +4282,6 @@ amplitude changes by more than 25 % RMS, or the phase error is more than 1 rad.
 
 The FFTs of the matched filter and of the Doppler can use the GPU.
 
-#### The analysis tests
-
-The tests `analysis_check` and `detect_check` of `cargo test -p wvt-dsp` have these signals:
-
-- They test each tool on signals with known values. Most of the signals come
-  from the signal generator. The signals are tones with DC offset and I/Q imbalance, pulse trains
-  with LFM and stagger, Barker codes, FSK, OOK and QPSK. For detection: a tone, a band of
-  tones, a short burst and a chirp that crosses the tone. It also tests each stage of detection
-  apart, on spectrograms that it makes: the noise floor with tones and bursts, a carrier and a chirp
-  that crosses it, a gap in a carrier, the measurements of a known signal, and the picture.
-- For the range-Doppler map: a coherent pulse train with echoes at known delays, Doppler frequencies
-  and levels, with each reference, with zero Doppler removed and with fewer pulses. It also checks
-  the messages for a stagger, a missing pulse, a pulse that is not at its place, a gap in the
-  recording and too few pulses.
-
 ### GPU processing
 
 wvt can calculate these items on the GPU:
@@ -4462,7 +4353,7 @@ enable **Tools → Use the GPU**.
 If the GPU has insufficient memory for a job, only that job uses the CPU.
 
 wvt also uses the CPU, without an error, for jobs that are too small. Refer to the work limits in
-[How the GPU code works](#how-the-gpu-code-works). On an M5, the CPU is as fast as the GPU for
+[How wvt uses the GPU](#how-wvt-uses-the-gpu). On an M5, the CPU is as fast as the GPU for
 these jobs. For example:
 
 - A live row with fewer than 131072 samples. This occurs at low sample rates, with a manual
@@ -4474,20 +4365,7 @@ these jobs. For example:
 With `-v`, the log shows each change of the live spectrum between the GPU and the CPU, and the
 reason.
 
-To test the fallback without an error, set `WVT_GPU_FORCE_FAIL=1`. Each GPU call then fails, and
-wvt uses the CPU.
-
-#### Check the GPU
-
-The tests compare the GPU results with the CPU results:
-
-```sh
-cd rust
-cargo test --release -p wvt-dsp -p wvt-live --features wvt-gpu/gpu --test gpu_check --test gpu
-```
-
-On a computer without a GPU, they pass and skip the comparisons. Set `WVT_REQUIRE_GPU=1` to make them
-fail there.
+#### If CUDA does not start
 
 If the log shows `CUDA cannot start: unknown error (cudaErrorUnknown 999)`, the NVIDIA driver did
 not start. wvt and all other CUDA programs then cannot use the GPU. Usually the cause is one of
@@ -4500,16 +4378,7 @@ these:
 - The driver was updated and the computer was not restarted. `dmesg` shows an `NVRM: API mismatch`.
 - You cannot open `/dev/nvidia*`.
 
-#### How the GPU code works
-
-`rust/crates/wvt-gpu/src/lib.rs` is the interface that the rest of wvt uses. It applies the `--gpu`
-rules and the fallback to the CPU. `backend.rs` in the same folder calls the kernels:
-
-| Backend | File | FFT |
-|---|---|---|
-| CUDA | `rust/kernels/gpu/gpu_cuda.cu` | cuFFT |
-| Metal | `rust/kernels/gpu/gpu_metal.mm` | FFTs up to 4096 points in one pass in the on-chip memory of the GPU. Larger FFTs use MPSGraph |
-| None | `rust/crates/wvt-gpu/src/stub.rs` | The CPU only |
+#### How wvt uses the GPU
 
 On a Mac, the GPU reads the memory-mapped file in place, because the CPU and the GPU share the
 memory. wvt sends a job to the GPU only when the job is sufficiently large. Each job type has its
@@ -4733,7 +4602,7 @@ The header is the bytes at the start of each message. The samples start after it
 | `fc` | The center frequency, in Hz |
 | `rate` | The sample rate, in S/s |
 | `gain` | The gain, in dB |
-| `time_ns` | The time of the first sample, in ns since 1970. wvt reads it, but does not use it now |
+| `time_ns` | The time of the first sample, in ns since 1970. wvt reads it, but does not use it |
 | `index` | The index of the first sample: a counter of samples since the start of the stream |
 | `seq` | A message counter: 1 more in each message |
 | `count` | The number of samples in the message. Without it, all the bytes after the header are samples |
@@ -5028,7 +4897,7 @@ The repository has these examples in `config/`:
 | `zmq_gnuradio_sub_cf32.ini` | A GNU Radio *ZMQ PUB Sink* with the type complex and *Pass Tags* off. The rate and the frequency come from `[stream]`: set them to the values of the flowgraph |
 | `zmq_raw_pull_ci16.ini` | Raw `ci16` samples from a ZMQ PUSH socket. The rate and the frequency come from `[stream]` |
 | `zmq_example_header.ini` | A template for a message with a binary header. Copy it and change it for your source |
-| `zmq_wvt_ci16.ini` | The built-in format as a file, for `ci16` data messages only. It is a template, and the tests use it |
+| `zmq_wvt_ci16.ini` | The built-in format as a file, for `ci16` data messages only. It is a template |
 
 A GNU Radio *ZMQ PUB Sink* with the address `tcp://*:5555` binds on port 5555. wvt connects to it on
 `127.0.0.1:5555`, or on the address of the computer that runs GNU Radio. With tags on, the sink adds

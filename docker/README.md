@@ -101,8 +101,8 @@ docker compose run --rm wvt /data/capture.sigmf-meta
 ```
 
 The config folder of the repository (`config/`) is mounted at `/opt/wvt/config`. This is `config/`
-in the folder above the program, so the container uses the same `wvt.conf` and `zmq_*.ini` files as
-`build/wvt`. Refer to
+in the folder above the program, so the container uses the `wvt.conf` and `zmq_*.ini` files of
+the repository. Refer to
 [The config folder](../docs/MANUAL.md#the-config-folder). Paths in `wvt.conf` are paths in the
 container, for example `/data/...`.
 
@@ -231,7 +231,7 @@ open source, so they are not in the repository and not in the default image. `co
 gives the SDK folders to the build as build contexts.
 
 1. Unpack the SDKs on the computer that builds the image. The defaults are the folders that
-   `build/wvt` also uses:
+   a build without Docker also uses:
 
    | SDK | Default folder | The folder must have |
    |---|---|---|
