@@ -50,7 +50,7 @@ simulated devices), the analysis, the suppression and the GPU.
 Of phase 6, the cutover, these are done:
 `iqgen`, the macOS app with its `.dmg` (also files from Finder, and an orderly Quit), the Linux
 folder, the build without network, the Docker image, the ZIP for Windows,
-`release.yml` (a version tag makes the Rust packages), and the manual with its pictures. The C++ build is
+`release.yml` (a version tag drafts a release with the source; run by hand, it makes the Rust packages), and the manual with its pictures. The C++ build is
 no longer in the manual: refer to `docs/MANUAL.md` in commit dcbe812, the last one on `main` before the
 merge. `docker/` and `build.yml` are for the Rust
 program, and what it uses is no longer in `src/`, `cmake/`, `scripts/` and `third_party/`. Only

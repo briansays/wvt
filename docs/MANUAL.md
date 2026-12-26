@@ -41,8 +41,9 @@ This manual has five parts:
 
 ### Install and build
 
-On macOS and Windows, you can use a package from the **Releases** page on GitHub. Refer to
-[macOS](#macos) and [Windows](#windows). On Linux, build wvt from the source, or use
+Build wvt from the source, with the [features](#features) for your radios and your GPU. The
+**Releases** page on GitHub has the source of each version, but no programs. For the steps of each
+system, refer also to [macOS](#macos) and [Windows](#windows). On Linux, you can also use
 [a container](#run-wvt-in-a-container).
 
 #### Requirements
@@ -307,7 +308,7 @@ Do these steps in PowerShell:
 | Option | Function |
 |---|---|
 | `-Out DIR` | The folder for the package (default `build-package`) |
-| `-Version V` | The version of the package (default: the last version tag) |
+| `-Version V` | The version of the package (default: the last version tag). Give it when you build from the source of a release, which has no git tags |
 | `-Vcpkg DIR` | The vcpkg folder, if `VCPKG_ROOT` is not set |
 | `-NoRtlsdr` | Build without the RTL-SDR backend, and without vcpkg |
 | `-UhdDir DIR` | The UHD folder, for the USRP backend (for example `C:\Program Files\UHD`) |
@@ -333,7 +334,7 @@ The package has the DLLs of the device libraries next to `wvt.exe`.
   3. Select **WinUSB**, then click **Install Driver** or **Replace Driver**.
   4. In wvt, click **Rescan**.
 
-- **USRP:** the package from GitHub does not have this backend: build wvt with `-UhdDir`. Install UHD
+- **USRP:** build wvt with `-UhdDir`. Install UHD
   with the Windows installer from Ettus Research. The installer also has the USB driver for the B200
   family. Then get the FPGA images one time:
 
@@ -341,7 +342,7 @@ The package has the DLLs of the device libraries next to `wvt.exe`.
   python "C:\Program Files\UHD\lib\uhd\utils\uhd_images_downloader.py"
   ```
 
-- **Signal Hound BB60:** the package from GitHub does not have this backend: build wvt with `-BbApiDir`.
+- **Signal Hound BB60:** build wvt with `-BbApiDir`.
   Install Spike or the Signal Hound SDK. Spike installs the USB driver.
 - **Epiq Sidekiq:** not available on Windows.
 - **NVIDIA GPU (CUDA):** build wvt with `-Cuda`, and install the NVIDIA driver. On a GPU that also drives
@@ -371,8 +372,7 @@ Other programs can add data to the file, and they can delete it.
 
 #### The Windows package
 
-Each release on GitHub has `wvt-<version>-windows-x64.zip`. To make it yourself, refer to
-[Build on Windows](#build-on-windows). The ZIP holds
+To make `wvt-<version>-windows-x64.zip`, refer to [Build on Windows](#build-on-windows). The ZIP holds
 `wvt.exe`, `iqgen.exe`, the DLLs that they need, the Microsoft C++ runtime, this manual and the
 example configuration files in `examples\`. To install wvt, extract the ZIP to a folder. To remove
 it, delete the folder. The programs have no signature. If Windows shows *Windows protected your PC* at
@@ -387,19 +387,18 @@ wvt on macOS is a usual Mac app, `wvt.app`, with a native window. It does not ne
 
 #### Install the app
 
-1. Open `wvt-<version>-macos-arm64.dmg`.
-2. Drag `wvt.app` to the **Applications** folder.
-3. Start wvt from **Applications**, Launchpad or Spotlight.
+1. Build the app. Refer to [Make the package](#make-the-package).
+2. Open `build-package/wvt-<version>-macos-arm64.dmg`.
+3. Drag `wvt.app` to the **Applications** folder.
+4. Start wvt from **Applications**, Launchpad or Spotlight.
 
-The app has the libraries for the RTL-SDR, the USRP, the network stream and Protobuf in it. It does
-not need Homebrew. It does not have the BB60 backend. To use it, build wvt from the source with the
-vendor SDK. It needs macOS 13 or later.
+By default, the app has the libraries for the RTL-SDR, the USRP, the network stream and Protobuf in it.
+It does not need Homebrew to run. For the BB60, get the vendor SDK and add `bb60` to `FEATURES`. The app
+needs macOS 13 or later.
 
-The notes of a release tell you if its package is notarized. A notarized app starts with no other
-steps.
-
-The CI and the local builds sign the app ad hoc: they do not have an Apple Developer ID. The first
-time that you start a downloaded copy, macOS says that it cannot check the developer. To start it:
+The CI and the local builds sign the app ad hoc: they do not have an Apple Developer ID. An app that
+you build starts on your Mac with no other steps. The first time that you start a downloaded copy,
+for example on a different Mac, macOS says that it cannot check the developer. To start it:
 
 1. Try to open `wvt.app`, then close the message.
 2. Open **System Settings > Privacy & Security** and click **Open Anyway**.
@@ -463,23 +462,27 @@ the programs to find them there, and signs the app. These variables change the p
 
 | Variable | Function |
 |---|---|
-| `VERSION` | The version (default: the last version tag) |
+| `VERSION` | The version (default: the last version tag). Set it when you build from the source of a release, which has no git tags |
 | `IDENTITY` | The certificate that signs the app, `"Developer ID Application: NAME (TEAM)"`. The default `-` signs it ad hoc |
 | `BUNDLE_ID` | The identifier of the app (default `io.github.briansays.wvt`) |
 | `FEATURES` | The [features](#features) (default `window,gpu,rtlsdr,uhd`) |
 
 #### Make a release
 
-A version tag starts the `release` workflow (`.github/workflows/release.yml`):
+A release has only the source, because one package cannot have each radio: the SDKs of the BB60 and
+the Sidekiq are not open source. A version tag starts the `release` workflow
+(`.github/workflows/release.yml`):
 
 ```sh
-git tag v1.2 && git push origin v1.2
+git tag v1.3 && git push origin v1.3
 ```
 
-The workflow runs the tests, makes `wvt-1.2-macos-arm64.dmg` and `wvt-1.2-windows-x64.zip`, starts the
-programs of each package, and puts the two in a **draft** release with their SHA-256 sums. Read the draft on GitHub, then publish it. To try the
-workflow without a release, use **Run workflow** on the **Actions** page: the packages are then in the
-artifacts of the run.
+The workflow makes a **draft** release, and GitHub adds the source as a `.zip` and a `.tar.gz`. The
+workflow does not run the tests for a tag: make sure that the checks of the commit passed. Read the draft
+on GitHub, then publish it.
+
+To make and test the packages for macOS and Windows, use **Run workflow** on the **Actions** page. The
+packages are then in the artifacts of the run, not in a release.
 
 To sign the macOS app with a Developer ID and to notarize it, the workflow needs these secrets (**Settings
 > Secrets and variables > Actions**). They need a membership of the Apple Developer Program.
@@ -492,7 +495,7 @@ To sign the macOS app with a Developer ID and to notarize it, the workflow needs
 | `NOTARY_KEY_ID` | The ID of the key |
 | `NOTARY_ISSUER` | The issuer ID, from the same page |
 
-Without the secrets, the workflow signs the app ad hoc, and the notes of the release say so. If only
+Without the secrets, the workflow signs the app ad hoc. If only
 some of the secrets are set, the workflow stops.
 
 To notarize a package that you make on your Mac, set `IDENTITY`, make the package, then
