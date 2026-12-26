@@ -19,11 +19,14 @@ Support for NVIDIA GPUs and Metal on Apple GPUs.
 
 ## Quick start
 
-Install a C++20 compiler, CMake 3.16 or later, and on Linux the X11 and OpenGL development packages.
+Install Rust from [rustup.rs](https://rustup.rs) and a C++ compiler, and on Linux also pkg-config and the ALSA headers.
 
 ```sh
-./scripts/build.sh
+cd rust
+cargo run --release -p wvt-cli --features window
 ```
+
+This build has the file viewer, the simulator, the network stream and the signal generator. Radios and GPU processing need more features and libraries.
 
 Refer to the [Getting Started](https://wvt.readthedocs.io/en/latest/MANUAL.html#part-1-getting-started) section for more details on build requirements. 
 
