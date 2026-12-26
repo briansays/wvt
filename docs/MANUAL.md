@@ -1,7 +1,7 @@
 # wvt User Manual
 
 wvt is a desktop tool for raw IQ recordings from software-defined radios (SDRs). It runs on Linux
-(X11 and Wayland), on macOS (refer to [macOS](#macos)) and on Windows (refer to
+(X11), on macOS as a native app (refer to [macOS](#macos)) and on Windows (refer to
 [Windows](#windows)).
 
 - The left side of the window shows a spectrum and a waterfall.
@@ -41,110 +41,150 @@ This manual has five parts:
 
 ### Install and build
 
-Build wvt from the source, with the [features](#features) for your radios and your GPU. The
-**Releases** page on GitHub has the source of each version, but no programs. For the steps of each
-system, refer also to [macOS](#macos) and [Windows](#windows). On Linux, you can also use
-[a container](#run-wvt-in-a-container).
-
 #### Requirements
 
-- Rust, from [rustup.rs](https://rustup.rs). `rust/rust-toolchain.toml` selects the version, and
-  rustup installs it at the first build.
-- A C++ compiler, because the build compiles libzmq from its source.
-- On Linux, pkg-config and the ALSA headers. To run, the window needs Vulkan or OpenGL. Mesa has
-  the two, also for a computer without a GPU.
-- The libraries of your devices. Refer to
-  [Install the device libraries](#install-the-device-libraries).
+- A C++20 compiler.
+- CMake 3.16 or later. A CUDA build needs CMake 3.18 or later.
+- On Linux, the X11 and OpenGL headers and libraries. macOS has the Cocoa and OpenGL frameworks.
+  On Windows, refer to [Build on Windows](#build-on-windows).
+- libprotobuf, with the headers of its `.proto` parser. Refer to
+  [WVT_WITH_PROTOBUF](#wvt_with_protobuf) to build without it.
 
-The first build downloads the Rust libraries (crates). To build on a computer without network
-access, refer to [Build without network access](#build-without-network-access).
+The repository contains Dear ImGui 1.91.9, ImPlot 0.16, miniaudio 0.11.25 and stb_image_write 1.16
+in `third_party/`. Thus the build does not need network access. The UI font is in the binary.
 
 #### Install the packages
 
+Install the compiler, CMake, the X11 and OpenGL packages and libprotobuf for your system:
+
 | System | Command |
 |---|---|
-| Debian / Ubuntu | `sudo apt install build-essential pkg-config libasound2-dev mesa-vulkan-drivers` |
-| Fedora | `sudo dnf install gcc-c++ pkgconf-pkg-config alsa-lib-devel mesa-vulkan-drivers` |
-| Arch | `sudo pacman -S base-devel alsa-lib vulkan-swrast` |
-| macOS | Install the Xcode Command Line Tools (`xcode-select --install`), then `brew install pkgconf` |
-| Windows | Refer to [Build on Windows](#build-on-windows) |
+| Debian / Ubuntu | `sudo apt install build-essential cmake libx11-dev libgl1-mesa-dev libprotobuf-dev libprotoc-dev` |
+| Fedora | `sudo dnf install gcc-c++ cmake libX11-devel mesa-libGL-devel protobuf-devel` |
+| Arch | `sudo pacman -S base-devel cmake libx11 mesa protobuf` |
+| macOS | Install the Xcode Command Line Tools, then `brew install protobuf` |
 
-On Linux, the file dialogs come from the desktop. On a computer without a desktop portal, install
-`zenity`. Without the two, you type the paths.
+On Linux, also install `zenity` (for example, `sudo apt install zenity`) to choose files in a
+dialog. Without it, you type the paths. Refer to [WVT_WITH_NFD](#wvt_with_nfd).
 
-On Apple silicon, use the ARM Homebrew (`/opt/homebrew`) for the libraries. The libraries of the
-Intel Homebrew (`/usr/local`) do not link with a native program.
+On macOS, wvt opens a native Cocoa window with OpenGL. It does not need XQuartz or an X server.
+To build the earlier X11 client of XQuartz, refer to [WVT_MACOS_WINDOW](#wvt_macos_window). On
+Apple silicon, use the ARM Homebrew (`/opt/homebrew`) for CMake and the
+optional libraries, so that the binary is native ARM. The Intel Homebrew (`/usr/local`) makes an
+x86-64 binary that runs under Rosetta. That binary cannot use the Signal Hound BB60 library.
 
 #### Install the device libraries
 
-Live streaming needs librtlsdr 0.6.0 or later (for an RTL-SDR), UHD (for a USRP), or both. Install
-them before you build.
+Live streaming needs librtlsdr (for an RTL-SDR), UHD (for a USRP), or both. Install them before
+you configure the build. CMake finds them automatically.
 
 | System | RTL-SDR | UHD (USRP) |
 |---|---|---|
-| Debian / Ubuntu | `sudo apt install librtlsdr-dev` | `sudo apt install libuhd-dev uhd-host libboost-dev libboost-system-dev` |
+| Debian / Ubuntu | `sudo apt install librtlsdr-dev` | `sudo apt install libuhd-dev uhd-host` |
 | Fedora | `sudo dnf install rtl-sdr-devel` | `sudo dnf install uhd-devel` |
 | Arch | `sudo pacman -S rtl-sdr` | `sudo pacman -S libuhd` |
 | macOS | `brew install librtlsdr` | `brew install uhd` |
 
 The Signal Hound BB60 needs the Signal Hound SDK. Refer to [Signal Hound BB60](#signal-hound-bb60).
-The Epiq Sidekiq needs the Sidekiq SDK, on Linux only. Refer to [Epiq Sidekiq](#epiq-sidekiq).
+The Epiq Sidekiq needs the Sidekiq SDK, on Linux only. Refer to [Epiq Sidekiq](#epiq-sidekiq). For
+an NVIDIA GPU, install the CUDA toolkit. Refer to [GPU processing](#gpu-processing).
 
-For an NVIDIA GPU, the driver is not sufficient: install the CUDA toolkit 12.0 or later too, from NVIDIA
-or, on Ubuntu 24.04, with `sudo apt install nvidia-cuda-toolkit`. The packages of Ubuntu 22.04 are too
-old. Refer to [GPU processing](#gpu-processing).
+Without these libraries, wvt still builds. It then has the file viewer, recording from the
+simulator, and the signal generator.
 
 #### Build wvt
 
-Go to the `rust` folder of the repository. Give the [features](#features) that you want:
+Do these steps in the top folder of the repository:
 
-```sh
-cd rust
-cargo build --release -p wvt-cli --features window,gpu,rtlsdr,uhd
-```
+1. Configure the build:
 
-On Linux without an NVIDIA GPU, leave out `gpu`. A build with only `window` needs no device
-library: it has the file viewer, the simulator, the network stream and the signal generator.
+   ```sh
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+   ```
 
-The build makes two programs in `rust/target/release/`: `wvt-rs` and `iqgen`. In a package, the
-name of `wvt-rs` is `wvt`, and this manual uses that name. To get a folder with this name, the
-manual and the examples, make [a package](#packages).
+2. Read the `wvt:` lines in the CMake output. Each line tells you which optional function the
+   build has, and why a function is not available.
+3. Compile:
+
+   ```sh
+   cmake --build build -j
+   ```
+
+The build puts the `wvt` program and the self-check programs in `build/`. To build for one CPU
+architecture with one command, use [the build script](#the-build-script).
 
 #### Build without network access
 
 On Debian and Ubuntu, you can build wvt on a computer that has no network access. First, on a
-computer that has network access, download the packages, the Rust compiler and the crates into a
-folder (a bundle):
+computer that has network access, download the packages into a folder (a bundle). Then copy the
+folder and the source tree to the other computer, and build there:
 
 1. On a computer with network access, of the **same release and architecture** (for example
-   Ubuntu 24.04 on x86-64), make the bundle. It needs root or `sudo`:
+   Ubuntu 24.04 on x86-64), make the bundle. It needs root or `sudo` for `apt-get update`:
 
    ```sh
-   rust/package/offline.sh bundle wvt-offline --no-cuda     # approximately 1.1 GB
+   scripts/offline-bundle.sh -o wvt-offline           # or: --no-cuda, --no-devices ...
    ```
 
    Or make it in a container of that release, on any computer with Docker:
 
    ```sh
-   docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 rust/package/offline.sh bundle wvt-offline --no-cuda
+   docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 scripts/offline-bundle.sh -o wvt-offline
    ```
 
 2. Copy the source tree and the `wvt-offline` folder to the computer without network access.
-3. On that computer, install the missing packages from the bundle and build into a folder:
+3. On that computer, install the missing packages from the bundle and build:
 
    ```sh
-   rust/package/offline.sh build wvt-offline /opt/wvt       # makes /opt/wvt/build/wvt
+   scripts/build.sh --offline-install wvt-offline --test
    ```
 
-`rust/package/deps.manifest` lists the packages in groups. To leave a group out of the bundle, give
-`--no-cuda` (several GB), `--no-skiq` or `--no-dialogs`. Always include `rtlsdr` and `uhd`: the build
-uses the two.
+The bundle has these items:
+
+- The packages of `scripts/deps.manifest`, with all the packages that they need, down to the base
+  system. Thus a computer with only the base system can build. Packages that are only
+  recommended are not in the bundle.
+- The libzmq source, which CMake otherwise downloads (`src/zeromq-4.3.5.tar.gz`).
+- `bundle.info` (the release, the architecture and the groups), `packages.txt` (each package and
+  its version) and a copy of the manifest.
+
+`scripts/deps.manifest` lists each package, the minimum version that wvt is tested with, and its
+group:
+
+| Group | Packages | Leave out |
+|---|---|---|
+| `build` | The compiler, CMake 3.16 or later, X11, OpenGL, pkg-config, ALSA | Always in |
+| `protobuf` | libprotobuf 3.12 or later, with its `.proto` parser | `--no-protobuf` |
+| `zmq` | The libzmq source | `--no-zmq` |
+| `rtlsdr` | librtlsdr | `--no-rtlsdr` |
+| `uhd` | UHD and boost | `--no-uhd` |
+| `skiq` | libusb, glib and libtirpc (for the Sidekiq SDK) | `--no-skiq` |
+| `dialogs` | zenity | `--no-dialogs` |
+| `cuda` | The CUDA toolkit 12.0 or later (several GB) | `--no-cuda` |
+| `test` | Xvfb, for the self-checks that open a window | Only with `--test` |
+
+`offline-bundle.sh` takes the same `--no-` options (and `--no-devices` for `rtlsdr`, `uhd` and
+`skiq`). `build.sh --offline-install` takes them too. It also leaves out the package groups of
+the features that `--minimal` turns off, and installs the `test` group only with `--test`.
+
+`build.sh --offline-install` does these steps:
+
+1. It stops if the bundle is for a different release or architecture.
+2. It finds the packages of the groups that are not installed, or that are older than the
+   manifest's version.
+3. It installs them from the bundle with `apt-get`, as root (through `sudo` when you are not
+   root). It uses only the bundle as a package source, and does not change the system's sources.
+4. It checks the packages again, then puts the libzmq source in the build folder and builds.
 
 Notes:
 
-- The Signal Hound and Sidekiq SDKs are not in the bundle. Copy them yourself, and name their folders
-  with `SIGNALHOUND_SDK_DIR` and `SIDEKIQ_SDK_DIR` when you build.
-- The scripts are tested on Ubuntu 24.04. Fedora, Arch and macOS are not supported.
+- The Signal Hound and Sidekiq SDKs are not in the bundle. Copy them into `third_party/` yourself.
+  Refer to [Signal Hound BB60](#signal-hound-bb60) and [Epiq Sidekiq](#epiq-sidekiq).
+- Ubuntu 22.04 has CUDA 11.5, which is too old: make its bundle with `--no-cuda`, and install
+  CUDA 12 from NVIDIA.
+- Fedora, Arch and macOS are not supported yet.
+- CI makes a bundle for Ubuntu 24.04 and 22.04 (without CUDA). Then it installs, builds and runs
+  the self-checks in a new container without network access (`docker run --network none`).
 
 ### First run
 
@@ -153,11 +193,10 @@ Notes:
 If you do not have a recording, make one with the `iqgen` tool:
 
 ```sh
-iqgen out.sigmf-data --fmt ci16
+./build/iqgen out.sigmf-data --fmt ci16
 ```
 
-If wvt is not installed, use the programs of your build: `rust/target/release/iqgen` for `iqgen`, and
-`rust/target/release/wvt-rs` for `wvt`. This command writes a 2 s recording at 2 MS/s. The recording has these signals:
+This command writes a 2 s recording at 2 MS/s. The recording has these signals:
 
 | Offset | Signal |
 |---|---|
@@ -173,7 +212,7 @@ To stream synthetic signals without hardware, use the `sim` device: `wvt --devic
 #### Open the recording
 
 ```sh
-wvt out.sigmf-meta
+./build/wvt out.sigmf-meta
 ```
 
 wvt reads the sample format, the sample rate and the center frequency from the SigMF metadata. For
@@ -182,7 +221,7 @@ the other ways that wvt finds these values, refer to [The file viewer](#the-file
 To examine the FM signal with the channel filter on and a short view, type:
 
 ```sh
-wvt out.sigmf-meta --chan 300k:150k --view 0.5:0.505
+./build/wvt out.sigmf-meta --chan 300k:150k --view 0.5:0.505
 ```
 
 For a guided tour of this recording, refer to [Walkthrough 1](#walkthrough-1-explore-a-recording).
@@ -192,18 +231,18 @@ To pan, drag a plot. To zoom, turn the mouse wheel. For all the controls, refer 
 
 #### Remote and virtual displays
 
-wvt draws its window with Metal on macOS, with Direct3D 12, Vulkan or OpenGL on Windows, and with Vulkan
-or OpenGL on Linux. A computer without a GPU needs a driver in software: Windows has one, and on Linux
-Mesa has one (`mesa-vulkan-drivers` on Debian and Ubuntu). Thus wvt also works in Xvfb and in VNC
-sessions. The status bar shows the renderer: `Metal`, `Dx12`, `Vulkan` or `Gl`, or `headless`.
+On Linux, wvt uses GLX and OpenGL when the X server supports them. If not, wvt uses its built-in
+software renderer. Thus wvt also works over `ssh -X`, in Xvfb, and in VNC sessions without GL. On
+macOS, wvt uses OpenGL in its Cocoa window, and the software renderer if OpenGL is not available.
+To use the software renderer always, start wvt with `--software`. The status bar shows the
+renderer: `GLX`, `NSOpenGL`, `WGL`, `software` or `headless`.
 
 #### No display (`--headless`)
 
-With `--headless`, wvt opens no window and needs no X server and no Xvfb. It draws the window in memory.
-Use it on a server or in a container, with `--screenshot` or `--session-out`. wvt then writes
-the file and stops. `--screenshot` needs a graphics driver; on Linux, Mesa in software is sufficient.
-`--session-out` needs no driver. Without one of these two options, wvt refuses `--headless`, because
-nobody can close a window that is not on a display.
+With `--headless`, wvt opens no window and needs no X server, no Xvfb and no OpenGL. It draws the
+window in memory with the software renderer. Use it on a server, in a container or in CI, with
+`--screenshot` or `--session-out`. wvt then writes the file and stops. Without one of these two
+options, wvt refuses `--headless`, because nobody can close a window that is not on a display.
 
 ```sh
 wvt rec.sigmf-meta --chan 300k:150k --headless --geometry 1600x950 --screenshot view.ppm
@@ -216,26 +255,47 @@ stream from a device without a window, use `--no-gui` (refer to the live view se
 #### Run wvt in a container
 
 The `docker/` folder of the repository has a Dockerfile and a Docker Compose file. They build wvt on
-Ubuntu 24.04 with the RTL-SDR, UHD, ZMQ and audio backends, and run it with the window on the X server
-of the computer, or in a web browser with no X server. For the services and the settings, refer to
-`docker/README.md`.
+Ubuntu 24.04 with the RTL-SDR, UHD, ZMQ and audio backends, and run it with the window on the X
+server of the computer, or in a web browser with no X server. Refer to `docker/README.md`:
 
 ```sh
-cd docker
-cp .env.example .env                  # then set your user ID and display in .env
-docker compose run --rm wvt           # the window, the files and the simulator
+cd docker && cp .env.example .env    # then set your user ID and display in .env
+docker compose run --rm wvt          # the window, the files and the simulator
 docker compose run --rm --service-ports wvt-web   # no X server: http://localhost:6080
 ```
 
 The default image does not have the BB60 or Sidekiq backends, because their SDKs are not open
 source. `docker/compose.vendor.yaml` adds the SDKs from `third_party/` to the build. Refer to
-"Vendor SDKs" in `docker/README.md`. The build of an image with the SDKs is not tested yet.
+"Vendor SDKs" in `docker/README.md`.
+
+:::{note}
+Compose uses `compose.vendor.yaml` only if you select it. Set this line in `docker/.env`, or give
+`-f compose.yaml -f compose.vendor.yaml` with each command:
+
+```sh
+COMPOSE_FILE=compose.yaml:compose.vendor.yaml
+```
+
+Without it, `docker compose build` makes the image `wvt:latest` with no BB60 or Sidekiq backend,
+even if the SDKs are in `third_party/`. The build does not show an error. With the override file,
+the image is `wvt:vendor`, and the build log shows `Signal Hound BB60 support enabled` and
+`Sidekiq support enabled`.
+:::
+
+:::{note}
+On an ARM64 computer (Apple silicon, or ARM64 Linux), the vendor build stops with
+`undefined reference to 'FT_Open'` and other `FT_*` functions. The ARM64 `libbb_api` needs the
+FTDI D2XX library (`libftd2xx.so`), and the Signal Hound SDK does not have it for ARM64. The
+x86-64 libraries of the SDK have it. For now, build the vendor image on an x86-64 computer, or set
+`WVT_SIGNALHOUND_SDK=./no-sdk` in `docker/.env` to build only the Sidekiq backend.
+:::
 
 ### Windows
 
 :::{warning}
-wvt on Windows is tested on Windows 11, but it has had little use with real devices. Report each problem with the log
-file of the run (refer to [The log file](#the-log-file)).
+The Windows version of wvt is new. CI compiles it and runs the self-checks on Windows, but it has
+had little use on real computers and with real devices. Report each problem with the log file of
+the run (refer to [The log file](#the-log-file)).
 :::
 
 You can use wvt on Windows 10 (version 1903 or later) and Windows 11 in two ways:
@@ -243,12 +303,12 @@ You can use wvt on Windows 10 (version 1903 or later) and Windows 11 in two ways
 | | WSL2 | Native Windows |
 |---|---|---|
 | What you get | The Linux version of wvt, in a window on the Windows desktop (WSLg) | `wvt.exe`, a usual Windows program |
-| Install | The Linux steps in this manual | [The Windows package](#the-windows-package), or [Build on Windows](#build-on-windows) |
+| Build | The Linux steps in this manual | Visual Studio 2022 and CMake (refer to [Build on Windows](#build-on-windows)) |
 | Files on Windows drives | Through `/mnt/c`. This is slow for large recordings | Full speed |
 | RTL-SDR, USRP | Through `usbipd-win`. This is not reliable for streams at high rates | Yes |
 | Signal Hound BB60 | Through `usbipd-win` | Yes |
 | Epiq Sidekiq | No | No (the Sidekiq SDK is for Linux only) |
-| NVIDIA GPU (CUDA) | Yes (the CUDA driver for WSL) | Only in your own build. Not tested yet |
+| NVIDIA GPU (CUDA) | Yes (the CUDA driver for WSL) | Yes |
 | Recommended for | Files, and a quick start | Live devices and large files |
 
 #### Run wvt in WSL2
@@ -260,7 +320,7 @@ You can use wvt on Windows 10 (version 1903 or later) and Windows 11 in two ways
    ```
 
 2. Start Ubuntu. Do the steps in [Install and build](#install-and-build) in the Ubuntu terminal.
-3. Start wvt. WSLg shows the window on the Windows desktop. You do not need an X server
+3. Start `build/wvt`. WSLg shows the window on the Windows desktop. You do not need an X server
    for Windows.
 
 Keep large recordings in the Linux file system (for example `~/data`), not in `/mnt/c`.
@@ -273,14 +333,14 @@ connect the device.
 
 Requirements:
 
-- Visual Studio 2022 or later (the free Community edition is sufficient) with the workload **Desktop
-  development with C++**.
-- Rust, from [rustup.rs](https://rustup.rs), and Git for Windows.
-- Python 3, for the license texts of the package.
-- vcpkg, for librtlsdr. Without it, give `-NoRtlsdr`.
-- For CUDA: the CUDA Toolkit 12 or later from NVIDIA.
+- Visual Studio 2022 (the free Community edition is sufficient) with the workload **Desktop
+  development with C++**. This workload has MSVC, the Windows SDK and CMake.
+- Git for Windows.
+- vcpkg, for librtlsdr, libprotobuf and libzmq. This is optional. Without vcpkg, the build does
+  not have these functions.
+- For CUDA: the CUDA Toolkit 12 or later from NVIDIA. Install it after Visual Studio.
 
-Do these steps in PowerShell:
+Do these steps in **Developer PowerShell for VS 2022**:
 
 1. Get vcpkg one time, and set `VCPKG_ROOT`:
 
@@ -292,59 +352,72 @@ Do these steps in PowerShell:
 
    Close PowerShell and start it again, so that it gets the new `VCPKG_ROOT`.
 
-2. Go to the top folder of the repository. Build wvt and its package:
+2. Go to the top folder of the repository. Build wvt:
 
    ```powershell
-   rust\package\windows.ps1
+   scripts\build.ps1
    ```
 
-   The first build takes longer, because vcpkg compiles librtlsdr. If PowerShell does not let you run
-   scripts, type `powershell -ExecutionPolicy Bypass -File rust\package\windows.ps1`.
+   The first build takes longer, because vcpkg compiles the libraries in `vcpkg.json`.
 
-3. Start `build-package\wvt-<version>-windows-x64\wvt.exe`.
+3. Read the `wvt:` lines in the output. Each line tells you which optional function the build has.
+4. Start wvt:
+
+   ```powershell
+   build.windows\Release\wvt.exe
+   ```
+
+`scripts\build.ps1 -?` shows the options. They are the same as the options of
+[the build script](#the-build-script), in PowerShell form: `-NoRtlsdr`, `-NoZmq`, `-Test`,
+`-Clean` and the others. These options are only for Windows:
 
 | Option | Function |
 |---|---|
-| `-Out DIR` | The folder for the package (default `build-package`) |
-| `-Version V` | The version of the package (default: the last version tag). Give it when you build from the source of a release, which has no git tags |
 | `-Vcpkg DIR` | The vcpkg folder, if `VCPKG_ROOT` is not set |
-| `-NoRtlsdr` | Build without the RTL-SDR backend, and without vcpkg |
+| `-NoVcpkg` | Do not use vcpkg |
 | `-UhdDir DIR` | The UHD folder, for the USRP backend (for example `C:\Program Files\UHD`) |
-| `-BbApiDir DIR` | The folder with `bb_api.lib` and `bb_api.dll`, for the BB60 backend |
-| `-Cuda` | GPU processing with CUDA. Not tested yet |
+| `-RtlsdrDir DIR` | A librtlsdr build without vcpkg (with `include\`, `lib\` and `bin\`) |
+| `-SignalHoundSdk DIR` | The Signal Hound SDK folder, for the BB60 backend |
+| `-Package` | Make the ZIP package after the build |
 
-The script makes a program for x64 processors. It also runs on Windows on ARM, which starts x64
-programs.
+To build without the script, use the CMake presets. Visual Studio and Visual Studio Code also show
+these presets:
+
+```powershell
+cmake --preset windows             # with vcpkg
+cmake --build --preset windows
+ctest --preset windows
+```
+
+Use the preset `windows-no-vcpkg` to build without vcpkg.
+
+:::{note}
+Visual Studio puts `wvt.exe` in `build.windows\Release\`. wvt looks for `config\` next to the
+program and in the folder above it. Thus a Visual Studio build does not find the `config\` folder
+of the repository. To use it, give `--config-dir config`.
+:::
 
 #### Device libraries on Windows
 
-The package has the DLLs of the device libraries next to `wvt.exe`.
+The build copies the DLLs of the device libraries next to `wvt.exe`.
 
-- **RTL-SDR:** the package has librtlsdr. Windows also needs the WinUSB driver for the dongle. If the
-  device list shows *RTL-SDR (connected, but it has no WinUSB driver)*, install the driver one time with
-  [Zadig](https://zadig.akeo.ie):
-
-  1. Start Zadig and select the dongle: **RTL2838UHIDIR**, or **Bulk-In, Interface (Interface 0)**. If
-     it is not in the list, select **Options → List All Devices**.
-  2. Make sure that the USB ID is that of the dongle, usually `0BDA 2838`. Do not change the driver of a
-     different device, for example the keyboard.
-  3. Select **WinUSB**, then click **Install Driver** or **Replace Driver**.
-  4. In wvt, click **Rescan**.
-
-- **USRP:** build wvt with `-UhdDir`. Install UHD
-  with the Windows installer from Ettus Research. The installer also has the USB driver for the B200
-  family. Then get the FPGA images one time:
+- **RTL-SDR:** vcpkg supplies librtlsdr. Windows also needs the WinUSB driver for the dongle.
+  Install it one time with Zadig: select the device **Bulk-In, Interface (Interface 0)**, select
+  **WinUSB**, then click **Replace Driver**.
+- **USRP:** install UHD with the Windows installer from Ettus Research. The installer also has the
+  USB driver for the B200 family. Give the UHD folder with `-UhdDir`. Then get the FPGA images one
+  time:
 
   ```powershell
   python "C:\Program Files\UHD\lib\uhd\utils\uhd_images_downloader.py"
   ```
 
-- **Signal Hound BB60:** build wvt with `-BbApiDir`.
-  Install Spike or the Signal Hound SDK. Spike installs the USB driver.
+- **Signal Hound BB60:** install Spike or the Signal Hound SDK. Spike installs the USB driver. Give
+  the SDK folder with `-SignalHoundSdk`.
 - **Epiq Sidekiq:** not available on Windows.
-- **NVIDIA GPU (CUDA):** build wvt with `-Cuda`, and install the NVIDIA driver. On a GPU that also drives
-  a display, Windows stops a GPU task that takes more than 2 seconds (the TDR limit). The wvt GPU tasks
-  are short.
+- **NVIDIA GPU (CUDA):** install the NVIDIA driver. On a GPU that also drives a display, Windows
+  stops a GPU task that takes more than 2 seconds (the TDR limit). The wvt GPU tasks are short. If
+  the log shows a CUDA error after a long run, update the NVIDIA driver.
 
 Run `wvt.exe --list-devices` to see the devices that wvt finds.
 
@@ -352,13 +425,13 @@ Run `wvt.exe --list-devices` to see the devices that wvt finds.
 
 | Item | Linux and macOS | Windows |
 |---|---|---|
-| Window | Linux: Vulkan or OpenGL. macOS: Metal | Direct3D 12, Vulkan or OpenGL |
+| Window | Linux: X11 with GLX. macOS: a Cocoa window with NSOpenGL. Or the software renderer | A Win32 window with WGL (OpenGL), or the software renderer |
 | Config folder (last item) | `~/.config/wvt/` | `%APPDATA%\wvt\` |
 | Log folder (last items) | `$TMPDIR`, then `/tmp` | `%TEMP%` |
 | Path separator | `/` | `\` or `/`. wvt accepts the two |
 | `~` in a path | The home folder | `%USERPROFILE%` |
 | Display scale | `--scale` | From the Windows display setting. `--scale` changes it |
-| File dialogs | Those of macOS; on Linux, those of the desktop or zenity | The Windows file dialogs |
+| File dialogs | Cocoa (macOS) or zenity (Linux) | The Windows file dialogs |
 | Stop a run on the console | Ctrl+C | Ctrl+C, or close the console window |
 
 When you start `wvt.exe` from File Explorer, wvt closes the console window that Windows opens for
@@ -369,32 +442,33 @@ Other programs can add data to the file, and they can delete it.
 
 #### The Windows package
 
-To make `wvt-<version>-windows-x64.zip`, refer to [Build on Windows](#build-on-windows). The ZIP holds
+`scripts\build.ps1 -Package` makes `build.windows\wvt-<version>-windows-x64.zip`. The ZIP holds
 `wvt.exe`, `iqgen.exe`, the DLLs that they need, the Microsoft C++ runtime, this manual and the
 example configuration files in `examples\`. To install wvt, extract the ZIP to a folder. To remove
-it, delete the folder. The programs have no signature. If Windows shows *Windows protected your PC* at
-the first start, click **More info**, then **Run anyway**.
+it, delete the folder.
 
 To keep the configuration with the program (a portable installation), make a `config\` folder next
 to `wvt.exe`. wvt then uses this folder and not `%APPDATA%\wvt\`.
 
 ### macOS
 
-wvt on macOS is a usual Mac app, `wvt.app`.
+wvt on macOS is a usual Mac app, `wvt.app`, with a native window. It does not need XQuartz.
 
 #### Install the app
 
-1. Build the app. Refer to [Make the package](#make-the-package).
-2. Open `build-package/wvt-<version>-macos-arm64.dmg`.
-3. Drag `wvt.app` to the **Applications** folder.
-4. Start wvt from **Applications**, Launchpad or Spotlight.
+1. Open `wvt-<version>-macos-arm64.dmg`.
+2. Drag `wvt.app` to the **Applications** folder.
+3. Start wvt from **Applications**, Launchpad or Spotlight.
 
-By default, the app has the libraries for the RTL-SDR, the USRP, the network stream and Protobuf in it.
-It does not need Homebrew to run. For the BB60, get the vendor SDK and add `bb60` to `FEATURES`. The app
-needs macOS 13 or later.
+The app has the libraries for the RTL-SDR, the USRP, the network stream and Protobuf in it. It does
+not need Homebrew. It does not have the BB60 or Sidekiq backends. To use them, build wvt from the
+source with the vendor SDK.
 
-An app that you build starts on your Mac with no other steps. It is not signed with an Apple Developer
-ID. Thus, the first time that you start a copy on a different Mac, macOS can say that it cannot check the developer. To start it:
+The notes of a release tell you if its package is notarized. A notarized app starts with no other
+steps.
+
+The CI and the local builds sign the app ad hoc: they do not have an Apple Developer ID. The first
+time that you start a downloaded copy, macOS says that it cannot check the developer. To start it:
 
 1. Try to open `wvt.app`, then close the message.
 2. Open **System Settings > Privacy & Security** and click **Open Anyway**.
@@ -448,78 +522,579 @@ uhd_images_downloader -t b2xx -i ~/Library/Application\ Support/wvt/uhd_images
 
 #### Make the package
 
+On macOS, the build makes `wvt.app` when you install it, and CPack makes the `.dmg` file:
+
 ```sh
-brew install cmake pkgconf librtlsdr uhd
-rust/package/macos.sh       # build-package/wvt.app and build-package/wvt-<version>-macos-arm64.dmg
+cmake --install build --prefix /Applications       # wvt.app in /Applications
+cd build && cpack --config CPackConfig.cmake       # build/wvt-<version>-macos-arm64.dmg
 ```
 
-The script copies the libraries that are not part of macOS into `wvt.app/Contents/Frameworks`, changes
-the programs to find them there, and signs the app. These variables change the package:
+The install step copies the libraries that are not part of macOS into
+`wvt.app/Contents/Frameworks`, changes the programs to find them there, and signs the app. Refer to
+[WVT_CODESIGN_IDENTITY](#wvt_codesign_identity) and [WVT_VERSION](#wvt_version).
 
-| Variable | Function |
+#### Make a macOS release
+
+A version tag starts the `release` workflow (`.github/workflows/release.yml`):
+
+```sh
+git tag v1.2 && git push origin v1.2
+```
+
+The workflow builds the app, runs the self-tests, makes `wvt-1.2-macos-arm64.dmg` and puts it in a
+**draft** release with its SHA-256 sum. Read the draft on GitHub, then publish it. To try the
+workflow without a release, use **Run workflow** on the **Actions** page: the package is then in the
+artifacts of the run.
+
+To sign the app with a Developer ID and to notarize it, the workflow needs these secrets (**Settings
+> Secrets and variables > Actions**). They need a membership of the Apple Developer Program.
+
+| Secret | Value |
 |---|---|
-| `VERSION` | The version (default: the last version tag). Set it when you build from the source of a release, which has no git tags |
-| `FEATURES` | The [features](#features) (default `window,gpu,rtlsdr,uhd`) |
+| `MACOS_CERTIFICATE` | The *Developer ID Application* certificate with its private key, exported from Keychain Access as a `.p12` file, in base64 (`base64 -i cert.p12`) |
+| `MACOS_CERTIFICATE_PASSWORD` | The password of the `.p12` file |
+| `NOTARY_KEY` | An App Store Connect API key (`.p8` file) with the *Developer* role, in base64 |
+| `NOTARY_KEY_ID` | The ID of the key |
+| `NOTARY_ISSUER` | The issuer ID, from the same page |
+
+Without the secrets, the workflow signs the app ad hoc, and the notes of the release say so. If only
+some of the secrets are set, the workflow stops.
+
+To notarize a package that you make on your Mac, set `WVT_CODESIGN_IDENTITY`, make the package, then
+use `scripts/macos-notarize.sh`. Start it without arguments to see how.
 
 ### Build reference
 
-This chapter gives the build settings. For the usual build, refer to
-[Install and build](#install-and-build).
+This chapter gives all the CMake settings of wvt, what each setting enables or disables, and the
+programs that the build makes.
 
-#### Features
+#### Configure and compile
 
-A function is in the build only when you give its feature to `cargo build --features`. When the library
-of a feature is missing, the build stops and tells you which one.
+```sh
+cmake -S . -B build [OPTIONS]
+cmake --build build -j
+```
 
-| Feature | Function | It needs |
-|---|---|---|
-| `window` | The window | On Linux at run time: Vulkan or OpenGL |
-| `gpu` | [GPU processing](#gpu-processing) | macOS: nothing. Linux and Windows: the CUDA toolkit 12.0 or later, from `CUDA_HOME` or with `nvcc` in the `PATH` |
-| `rtlsdr` | RTL-SDR | librtlsdr 0.6.0 or later, through pkg-config or in the folder `RTLSDR_DIR` |
-| `uhd` | USRP | UHD, through pkg-config or in the folder `UHD_DIR` |
-| `bb60` | Signal Hound BB60 | The Signal Hound SDK in `third_party/signal_hound_sdk`, in `~/signal_hound_sdk` or in the folder `SIGNALHOUND_SDK_DIR` |
-| `skiq` | Epiq Sidekiq (Linux) | The Sidekiq SDK in `third_party/sidekiq_sdk/sidekiq_sdk_v<version>`, in `~/sidekiq_sdk_current` or in the folder `SIDEKIQ_SDK_DIR`; also libusb, glib and libtirpc |
-| `sound` | Audio playback. It is on by default; `--no-default-features` turns it off | Linux: the ALSA headers |
+Give each option as `-DNAME=VALUE`. CMake keeps the values in `build/CMakeCache.txt`. Thus, when
+you configure the same build folder again, you do not have to give the options again. To go back
+to the default of an option, delete `build/CMakeCache.txt`, or give the default value.
 
-The network streams (ZMQ, TCP and UDP) and Protobuf are always in the build. They need no library.
+#### The build script
 
-Without `window`, wvt has all the functions that need no window, for example `--no-gui`,
-`--analyze-out` and `--extract-out`.
+`scripts/build.sh` does the two steps above for one CPU architecture. It builds in the folder
+`build.<arch>` at the top of the source tree, for example `build.arm64` or `build.x86_64`. A
+sanitizer build goes in `build.<arch>.<sanitizer>`, for example `build.arm64.thread`.
 
-#### Build variables
+```sh
+scripts/build.sh [options] [-- extra CMake arguments]
+```
 
-| Variable | Function |
+| Option | Function |
 |---|---|
-| `WVT_CUDA_ARCHS` | The GPU architectures for CUDA, with spaces between them, for example `"89 120"`. A smaller list makes the build faster |
-| `WVT_BUILD_HASH`, `WVT_BUILD_TAG` | The commit and the version tag, for a source tree without `.git` |
-| `CARGO_TARGET_DIR` | The build folder (default `rust/target`) |
+| `-a`, `--arch ARCH` | `x86_64` or `arm64` (`amd64` and `aarch64` are also accepted). The default is the architecture of the computer |
+| `-t`, `--type TYPE` | `Release` (default), `Debug`, `RelWithDebInfo` or `MinSizeRel` |
+| `-j`, `--jobs N` | The number of parallel compile jobs. The default is the number of CPUs |
+| `-B`, `--build-dir DIR` | Use `DIR`, not `build.<arch>` |
+| `--toolchain FILE` | A CMake toolchain file. On Linux, a build for a different architecture needs one |
+| `--clean` | Delete the build folder first |
+| `--test` | Run the self-checks (`ctest`) after the build. On Linux without a display, `xvfb-run` runs them when it is installed, so that the checks that open a window also run |
+| `--offline-install DIR` | On Debian or Ubuntu without network access, install the missing packages from an offline bundle, then build. Refer to [Build without network access](#build-without-network-access) |
+| `-n`, `--dry-run` | Show the commands, but do not run them |
+| `--no-rtlsdr`, `--no-uhd`, `--no-bb`, `--no-skiq`, `--no-audio`, `--no-cuda`, `--no-metal`, `--no-protobuf`, `--no-zmq` | Build without the feature (`WVT_WITH_...=OFF`) |
+| `--no-dialogs` | Build without the native file dialogs (`WVT_WITH_NFD=OFF`) |
+| `--auto-protobuf` | Use libprotobuf only if it is found (`WVT_WITH_PROTOBUF=AUTO`). Without the option, the build stops if libprotobuf is missing |
+| `--with-rtlsdr`, `--with-uhd`, `--with-bb`, `--with-skiq`, `--with-audio`, `--with-cuda`, `--with-metal` | The feature must be in the build. The configure step stops if its library is missing (`WVT_WITH_...=ON`) |
+| `--no-gpu` | The same as `--no-cuda --no-metal` |
+| `--minimal` | Build without all the features: the file viewer, the simulator and the signal generator only |
+| `--werror`, `--bb-sim`, `--fuzz` | `WVT_WERROR=ON`, `WVT_BB_SIM=ON`, `WVT_FUZZ=ON` |
+| `--sanitize KIND` | `address` or `thread` (`WVT_SANITIZE`) |
 
-#### Packages
+Without a `--no-` or `--with-` option, a feature is in the build if CMake finds its library. This
+is the same as a `cmake` build without options. libprotobuf is different: the build stops if it is
+missing, unless you give `--no-protobuf` or `--auto-protobuf`.
 
-Each script makes a package with the program, `iqgen`, this manual, the example configuration files
-and the licenses.
+To build for a different architecture:
 
-| System | Command | Result |
+- **macOS** compiles for it directly (`CMAKE_OSX_ARCHITECTURES`). An `x86_64` build runs on Apple
+  silicon with Rosetta. But the Homebrew libraries are for one architecture only. Thus build without
+  the features that use them (for example `--minimal`), or install the libraries for the other
+  architecture.
+- **Linux** needs a cross compiler and libraries for the other architecture. Give them with
+  `--toolchain FILE`.
+
+Examples:
+
+```sh
+scripts/build.sh                                   # this computer, all the features that are found
+scripts/build.sh --no-cuda --no-uhd --test         # two features off, then the self-checks
+scripts/build.sh --arch x86_64 --minimal           # macOS: an Intel build on Apple silicon
+scripts/build.sh --sanitize thread --type RelWithDebInfo
+scripts/build.sh -- -DCMAKE_CUDA_ARCHITECTURES=89  # extra CMake arguments
+```
+
+#### Build options
+
+| Option | Values | Default | Platform |
+|---|---|---|---|
+| [`CMAKE_BUILD_TYPE`](#cmake_build_type) | `Release`, `Debug`, `RelWithDebInfo`, `MinSizeRel` | `Release` | All |
+| [`WVT_MACOS_WINDOW`](#wvt_macos_window) | `cocoa`, `x11` | `cocoa` | macOS |
+| [`X11_ROOT`](#x11_root) | A folder | `/opt/X11` | macOS, `WVT_MACOS_WINDOW=x11` |
+| [`WVT_CODESIGN_IDENTITY`](#wvt_codesign_identity) | `-` or a codesign identity | `-` (ad hoc) | macOS |
+| [`WVT_VERSION`](#wvt_version) | A version | Empty (the last git tag) | All |
+| [`WVT_WITH_RTLSDR`](#wvt_with_rtlsdr) | `AUTO`, `ON`, `OFF` | `AUTO` | All |
+| [`WVT_WITH_UHD`](#wvt_with_uhd) | `AUTO`, `ON`, `OFF` | `AUTO` | All |
+| [`WVT_WITH_BB`](#wvt_with_bb) | `AUTO`, `ON`, `OFF` | `AUTO` | Linux, macOS ARM |
+| [`SIGNALHOUND_SDK_DIR`](#signalhound_sdk_dir) | A folder | Empty | Linux, macOS ARM |
+| [`WVT_BB_SIM`](#wvt_bb_sim) | `ON`, `OFF` | `OFF` | All |
+| [`WVT_WITH_SKIQ`](#wvt_with_skiq) | `AUTO`, `ON`, `OFF` | `AUTO` | Linux |
+| [`SIDEKIQ_SDK_DIR`](#sidekiq_sdk_dir) | A folder | Empty | Linux |
+| [`WVT_SKIQ_SIM`](#wvt_skiq_sim) | `ON`, `OFF` | `OFF` | All |
+| [`WVT_WITH_ZMQ`](#wvt_with_zmq) | `AUTO`, `ON`, `OFF` | `AUTO` | All |
+| [`WVT_ZMQ_SOURCE_DIR`](#wvt_zmq_source_dir) | A folder | Empty | All |
+| [`WVT_WITH_PROTOBUF`](#wvt_with_protobuf) | `AUTO`, `ON`, `OFF` | `ON` | All |
+| [`WVT_WITH_AUDIO`](#wvt_with_audio) | `AUTO`, `ON`, `OFF` | `AUTO` | All |
+| [`WVT_WITH_NFD`](#wvt_with_nfd) | `ON`, `OFF` | `ON` | All |
+| [`WVT_WITH_CUDA`](#wvt_with_cuda) | `AUTO`, `ON`, `OFF` | `AUTO` | Linux |
+| [`WVT_CUDA_STATIC`](#wvt_cuda_static) | `ON`, `OFF` | `ON` | Linux |
+| [`CMAKE_CUDA_ARCHITECTURES`](#cmake_cuda_architectures) | A list of GPU architectures | Refer to the section | Linux |
+| [`WVT_WITH_METAL`](#wvt_with_metal) | `AUTO`, `ON`, `OFF` | `AUTO` | macOS |
+| [`WVT_WERROR`](#wvt_werror) | `ON`, `OFF` | `OFF` | All |
+| [`WVT_SANITIZE`](#wvt_sanitize) | `address`, `thread` or empty | Empty | All |
+| [`WVT_FUZZ`](#wvt_fuzz) | `ON`, `OFF` | `OFF` | All (clang only) |
+
+The `AUTO`, `ON` and `OFF` values have the same meaning for all options:
+
+AUTO
+: CMake builds the function if it finds the necessary library or toolkit. If not, CMake builds
+  wvt without the function and tells you why.
+
+ON
+: CMake must build the function. If the library or toolkit is missing, the configure step stops
+  with an error.
+
+OFF
+: CMake does not build the function. CMake does not look for the library.
+
+Use `ON` in scripts and CI jobs, where a missing library must cause an error.
+
+##### CMAKE_BUILD_TYPE
+
+Sets the compiler optimization. If you do not give a value, wvt uses `Release`.
+
+- `Release` compiles with `-O3 -DNDEBUG` (the CMake default for GCC and clang). Use this value for
+  normal use. The waterfall and the demodulators are much slower without optimization.
+- `Debug` compiles with `-g` and no optimization. Use it with a debugger.
+- `RelWithDebInfo` compiles with optimization and debug symbols.
+
+##### WVT_MACOS_WINDOW
+
+macOS only. Selects the window of wvt:
+
+- `cocoa` (the default): a native Cocoa window with OpenGL (`src/app/platform_cocoa.mm`). wvt is a
+  normal Mac app, with a Dock icon. It needs no XQuartz. On a Retina display, wvt draws with all
+  the pixels of the display. When you move the window to a display with a different scale (for
+  example from the Retina display of a MacBook to an external display), wvt changes the UI scale
+  by the same ratio. The text, the controls and the open windows keep their size on the screen.
+- `x11`: an X11 client of XQuartz (`src/app/platform_x11.cpp`), as in the earlier versions. It
+  needs XQuartz at build time and at run time. This build stays for one release, for comparison.
+
+##### WVT_CODESIGN_IDENTITY
+
+macOS only. The `codesign` identity of `wvt.app`. The default, `-`, signs ad hoc. Apple silicon
+does not start a program that has no signature. A `Developer ID Application: ...` identity also
+turns on the hardened runtime, which notarization needs. Notarization is not part of the build:
+refer to [Make a macOS release](#make-a-macos-release).
+
+##### WVT_VERSION
+
+The version of the packages: the `.dmg` file name and the version in `wvt.app`. Empty (the
+default): the last git tag without the `v` (`v1.1` gives `1.1`), else `1.0.0`.
+
+##### X11_ROOT
+
+macOS with `WVT_MACOS_WINDOW=x11` only. Sets the folder of XQuartz. The default is `/opt/X11`. The build links
+`${X11_ROOT}/lib/libX11.dylib` and `${X11_ROOT}/lib/libGL.dylib`, and uses the headers in
+`${X11_ROOT}/include`. If `libX11.dylib` is not in this folder, the configure step stops.
+
+On Linux, CMake finds X11 and OpenGL with its standard `FindX11` and `FindOpenGL` modules. The
+build uses the legacy `libGL.so`, which has the GL and the GLX functions.
+
+##### WVT_WITH_RTLSDR
+
+Enables or disables the RTL-SDR device backend (`src/device/sdr_rtlsdr.cpp`).
+
+- CMake finds librtlsdr with `pkg-config` (the `librtlsdr` module).
+- CMake also checks for `rtlsdr_set_bias_tee()`. This function is in librtlsdr builds from 2018
+  and later. Without it, the **bias-tee** option is not available.
+- Without this backend, the device list does not show RTL-SDR devices.
+
+Output: `wvt: RTL-SDR support enabled (librtlsdr <version>)`.
+
+##### WVT_WITH_UHD
+
+Enables or disables the USRP backend (`src/device/sdr_uhd.cpp`). This backend receives and
+transmits with all USRPs that UHD supports: the USB B200 family and the network N3xx, X3xx and X4xx.
+
+- CMake finds UHD with `pkg-config` (the `uhd` module). If `pkg-config` does not find it, CMake
+  uses the `UHDConfig.cmake` file of UHD.
+- wvt uses the C API of UHD (`uhd.h`). But `uhd.h` includes `boost/config.hpp`, and the `uhd`
+  pkg-config module links `boost_system`. On Ubuntu 24.04, `libuhd-dev` gets them only through
+  its recommended package `gnuradio-dev`. With `--no-install-recommends`, install `libboost-dev`
+  and `libboost-system-dev`.
+- Without this backend, wvt cannot receive from a USRP, and the signal generator cannot transmit.
+
+Output: `wvt: UHD support enabled (UHD <version>)`.
+
+##### WVT_WITH_BB
+
+Enables or disables the Signal Hound BB60 backend (`src/device/sdr_bb60.cpp`). It needs `bb_api`
+from the Signal Hound SDK. Refer to [Signal Hound BB60](#signal-hound-bb60).
+
+- CMake uses the first SDK folder in this list: `SIGNALHOUND_SDK_DIR`, the environment variable
+  `SIGNALHOUND_SDK_DIR`, `third_party/signal_hound_sdk`, `~/signal_hound_sdk`. It uses the last two
+  only if they hold `device_apis/bb_series/include/bb_api.h`.
+- CMake looks for `bb_api.h` and the library in that folder. It uses the library for the
+  CPU of the build: Linux x86-64 (the newest version 5 library), Linux ARM64, or macOS ARM.
+- CMake copies the library into `build/bb_api/` under its run-time name. wvt finds it there
+  through a relative rpath (`$ORIGIN/bb_api` on Linux, `@loader_path/bb_api` on macOS), so you
+  can move or copy the build folder if `bb_api/` stays next to `wvt`. On Linux x86-64, CMake also
+  copies `libftd2xx.so`.
+- An x86-64 macOS build cannot use the ARM library. CMake then tells you to configure with
+  `-DCMAKE_OSX_ARCHITECTURES=arm64`.
+- Without this backend, the device list does not show BB60 devices.
+
+Output: `wvt: Signal Hound BB60 support enabled (bb_api 5.0.x, <library>)`.
+
+##### SIGNALHOUND_SDK_DIR
+
+The folder of the extracted Signal Hound SDK. You do not need it if the SDK is in
+`third_party/signal_hound_sdk` or `~/signal_hound_sdk`, or if the environment variable
+`SIGNALHOUND_SDK_DIR` is set. A prefix
+with `include/bb_api.h` and `lib/libbb_api.*` also works. If the library is installed in a system
+folder, such as `/usr/local/lib`, CMake finds it without this option.
+
+##### WVT_BB_SIM
+
+`ON` builds the BB60 backend against a simulated BB60D (`tools/bb_sim/`) instead of the SDK. Use
+it for CI and tests. The build then also makes `bb_check`, which tests the backend. Do not use it
+for normal use, because the device list then shows the simulated BB60.
+
+##### WVT_WITH_SKIQ
+
+Enables or disables the Epiq Sidekiq backend (`src/device/sdr_skiq.cpp`). It needs `libsidekiq`
+from the Sidekiq SDK, version 4.14.0 or later. Refer to [Epiq Sidekiq](#epiq-sidekiq).
+
+- CMake uses the first SDK folder in this list: `SIDEKIQ_SDK_DIR`, the environment variable
+  `SIDEKIQ_SDK_DIR`, `~/sidekiq_sdk_current`, the newest `third_party/sidekiq_sdk/sidekiq_sdk_v*`.
+- CMake runs `bin/sidekiq-config` of the SDK for the version, the include folder and the static
+  link flags. It keeps the link flags in their order. If an SDK has no `sidekiq-config`, CMake
+  links `lib/libsidekiq__<cpu>.a` and the support libraries in `lib/support/`.
+- If the system has libusb, glib and tirpc (`libusb-1.0-0-dev`, `libglib2.0-dev`,
+  `libtirpc-dev`), CMake links them instead of the SDK copies in `lib/support/`. The SDK has
+  libusb 1.0.20, and librtlsdr and UHD need 1.0.21 or later.
+- The SDK is for Linux only. On macOS, the backend is not built.
+- Without this backend, the device list does not show Sidekiq cards, and the signal generator
+  cannot transmit with a Sidekiq.
+
+Output: `wvt: Sidekiq support enabled (SDK 4.26.0, <folder>)`.
+
+##### SIDEKIQ_SDK_DIR
+
+The folder of the extracted Sidekiq SDK: the folder with `bin/sidekiq-config` and
+`sidekiq_core/inc/sidekiq_api.h`, for example `$HOME/sidekiq_sdk_v4.26.0`.
+
+##### WVT_SKIQ_SIM
+
+`ON` builds the Sidekiq backend against a simulated card (`tools/skiq_sim/`) instead of the SDK,
+also on macOS. Use it for CI and tests. `skiq_check` then also tests the backend. Do not use it
+for normal use, because the device list then shows the simulated card.
+
+##### WVT_WITH_ZMQ
+
+Enables or disables streaming over the network with ZMQ: the built-in stream on UDP, and the
+[ZMQ message formats](#zmq-message-formats). The built-in stream on TCP does not need ZMQ, and
+works in every build. The UDP stream uses the RADIO and DISH sockets. These sockets are in the draft API of libzmq. Most libzmq packages (Homebrew,
+Debian, Fedora) do not have the draft API. CMake gets libzmq in this order:
+
+1. A system libzmq (`pkg-config libzmq`), if it has the draft API.
+2. The libzmq source in [`WVT_ZMQ_SOURCE_DIR`](#wvt_zmq_source_dir).
+3. The libzmq 4.3.5 release from GitHub. CMake downloads it to `build/_deps/` and checks its
+   SHA-256 before it uses it. The configure step needs the network the first time only.
+
+For 2 and 3, CMake builds a static libzmq with the draft API, without CURVE, WebSocket or TLS.
+libzmq shows one CMake warning about its old `cmake_minimum_required`. You can ignore it.
+
+- With `AUTO`, if the download fails (for example, on a computer without a network), wvt builds
+  without ZMQ and CMake tells you why.
+- Without ZMQ, the self-check `zmq_check` tests the message format and the TCP publisher only.
+
+Output: `wvt: ZMQ streaming enabled (libzmq 4.3.5, static, draft API, built here)`.
+
+##### WVT_ZMQ_SOURCE_DIR
+
+An extracted libzmq 4.3.x release, for a build without a network. For example:
+
+```sh
+curl -LO https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz
+shasum -a 256 zeromq-4.3.5.tar.gz   # 6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43
+tar -xzf zeromq-4.3.5.tar.gz
+cmake -S . -B build -DWVT_ZMQ_SOURCE_DIR=$PWD/zeromq-4.3.5
+```
+
+CMake does not check this folder. Use a release that you checked.
+
+##### WVT_WITH_PROTOBUF
+
+Lets a [Protobuf message format](#protobuf-messages) name a `.proto` file and use its field names.
+Refer to [Field names from a .proto file](#field-names-from-a-proto-file). wvt receives and
+publishes Protobuf messages also without this option: then the format files give field numbers.
+
+The default is `ON`: the build needs libprotobuf (refer to
+[Install the packages](#install-the-packages)). Unlike the other options, the default is not
+`AUTO`, so that a build does not lose the function without a message. To build without
+libprotobuf, use `-DWVT_WITH_PROTOBUF=OFF` (or `AUTO`), or `scripts/build.sh --no-protobuf`.
+
+wvt uses libprotobuf only when it reads a format file, not for each message.
+
+On Debian and Ubuntu, `libprotoc-dev` has the headers of the `.proto` parser. Without it, CMake
+shows *libprotobuf ... has no google/protobuf/compiler/importer.h*.
+
+Output: `wvt: .proto field names for the ZMQ Protobuf formats enabled (libprotobuf 3.21.12)`.
+
+##### WVT_WITH_AUDIO
+
+Enables or disables audio playback through the bundled miniaudio library.
+
+- On macOS, the build links CoreAudio, AudioToolbox and CoreFoundation.
+- On Linux, the build does not need development packages. At run time, miniaudio loads
+  PipeWire, PulseAudio or ALSA, whichever is available.
+- `AUTO` and `ON` have the same result, because the library is in the repository.
+- With `OFF`, the audio window cannot play sound. The demodulator and the WAV export still work.
+
+Output: `wvt: audio playback enabled (miniaudio)`.
+
+##### WVT_WITH_NFD
+
+Enables or disables the file dialogs through the bundled Native File Dialog library
+(`third_party/nativefiledialog`). With the dialogs, each path box has a **Browse...** or
+**Folder...** button, and **File → Open file...** opens a dialog.
+
+- On macOS, the build links AppKit. The dialogs are the macOS open and save panels.
+- On Linux, the build does not need development packages. At run time, wvt runs the `zenity`
+  program for the dialogs (for example, `sudo apt install zenity`). If wvt does not find `zenity`,
+  the buttons are disabled and their tooltips tell you to install it.
+- With `OFF`, or without `zenity`, you type the paths in the boxes.
+
+A dialog stops the window until you close it. Streams, recordings, audio and transmissions
+continue.
+
+Output: `wvt: native file dialogs enabled (Cocoa)` or
+`wvt: native file dialogs enabled (zenity, found at run time)`.
+
+##### WVT_WITH_CUDA
+
+Enables or disables the CUDA GPU backend (`src/gpu/gpu_cuda.cu`) for NVIDIA GPUs. Refer to
+[GPU processing](#gpu-processing).
+
+The backend needs all of these conditions:
+
+- Linux. CUDA is not available on macOS.
+- CMake 3.18 or later.
+- The CUDA toolkit 12.0 or later, with `nvcc` and cuFFT. For RTX 50-series GPUs, use CUDA 12.8 or
+  later.
+
+If CMake does not find `nvcc` on the `PATH`, give its location with
+`-DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc`.
+
+A CUDA build also runs on a computer without an NVIDIA GPU or driver. wvt then uses the CPU, and
+the log tells you why.
+
+Output: `wvt: CUDA support enabled (CUDA 12.x, archs ..., static cuFFT)`.
+
+##### WVT_CUDA_STATIC
+
+Sets how the build links the CUDA runtime and cuFFT. Applies only when the CUDA backend builds.
+
+- `ON` (default) links the CUDA runtime and cuFFT into the binary. The binary is approximately
+  270 MB larger. It needs only the NVIDIA driver at run time.
+- `OFF` links the shared libraries. The binary is small, but the computer that runs it must have
+  the CUDA runtime and cuFFT libraries.
+
+##### CMAKE_CUDA_ARCHITECTURES
+
+Sets the GPU architectures that `nvcc` compiles the CUDA code for. Applies only when the CUDA backend
+builds. If you do not give a value, wvt uses:
+
+| CUDA version | Architectures | GPUs |
 |---|---|---|
-| macOS | `rust/package/macos.sh` | `wvt.app` and `wvt-<version>-macos-arm64.dmg` in `build-package/`. Refer to [Make the package](#make-the-package) |
-| Windows | `rust\package\windows.ps1` | `wvt-<version>-windows-x64.zip` in `build-package\`. Refer to [The Windows package](#the-windows-package) |
-| Linux | `rust/package/linux.sh /opt/wvt` | A folder with `build/wvt`, `build/iqgen` and `share/`. You can move it |
-| Docker | Refer to [Run wvt in a container](#run-wvt-in-a-container) | An image |
+| 12.0 to 12.7 | `75-real 80-real 86-real 89-real 90` | RTX 20xx to 40xx, A100, H100, plus PTX for newer GPUs |
+| 12.8 and later | `75-real 80-real 86-real 89-real 90-real 120` | The same, plus RTX 50xx |
 
-The Linux folder has the RTL-SDR and USRP backends. With `nvcc` on the computer, it also has CUDA.
-With `SIGNALHOUND_SDK_DIR` and `SIDEKIQ_SDK_DIR`, it also has the BB60 and the Sidekiq.
+A shorter list makes a smaller binary and a faster build. For example, for an RTX 4090 only, use
+`-DCMAKE_CUDA_ARCHITECTURES=89`. The GPU must have compute capability 7.5 or later.
+
+##### WVT_WITH_METAL
+
+macOS only. Enables or disables the Metal GPU backend (`src/gpu/gpu_metal.mm`) for Apple GPUs.
+Refer to [GPU processing](#gpu-processing).
+
+- The backend needs an Objective-C++ compiler and the Metal and MetalPerformanceShadersGraph
+  frameworks. The Command Line Tools have all of them. You do not need Xcode.
+- On Linux, `ON` causes an error, and `AUTO` disables the backend.
+
+Output: `wvt: Metal support enabled (MPSGraph FFT; the GPU path needs macOS 14 at run time)`.
+
+##### WVT_WERROR
+
+`ON` makes the compiler warnings in the wvt code errors (`-Werror`). The code in `third_party/` is
+not included. All CI build jobs use `ON`. Thus a change that adds a warning fails CI. All the wvt
+targets compile with `-Wall -Wextra -Wno-unused-parameter`.
+
+To add your own compiler flags, use `CMAKE_CXX_FLAGS` or `CMAKE_CXX_FLAGS_RELEASE`. wvt does not
+replace them.
+
+##### WVT_SANITIZE
+
+Builds all the programs with compiler sanitizers. Use it for tests, not for normal use, because
+the programs are slower and use more memory.
+
+- `address`: AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`). They
+  find out-of-bounds access, use after free, memory leaks (Linux) and undefined behavior. An
+  undefined-behavior error stops the program.
+- `thread`: ThreadSanitizer (`-fsanitize=thread`). It finds data races between threads. You cannot
+  use it together with `address`.
+- Empty (the default): no sanitizers.
+
+The CUDA code (`gpu_cuda.cu`) does not get the sanitizer flags. Use a separate build folder for
+each value.
+
+Output: `wvt: sanitizers enabled (address: -fsanitize=address,undefined ...)`.
+
+##### WVT_FUZZ
+
+`ON` also builds the libFuzzer targets `fuzz_json`, `fuzz_chain`, `fuzz_meta`, `fuzz_parse_si`,
+`fuzz_config`, `fuzz_zmq_wire`, `fuzz_zmq_format` and `fuzz_stream_tcp`, with AddressSanitizer and
+UndefinedBehaviorSanitizer. CTest then also runs each target on its seed inputs in
+`tools/fuzz/corpus/`. The option needs clang. With a different compiler, the configure step stops
+with an error. On macOS, use the clang of the Homebrew `llvm` package, because Apple clang has no
+libFuzzer.
+
+To fuzz one parser for 10 minutes, use a copy of its seed inputs. libFuzzer adds new inputs to
+the first folder that you give it, and these inputs must not go into the repository:
+
+```sh
+cp -r tools/fuzz/corpus/chain /tmp/corpus-chain
+./build-fuzz/fuzz_chain -max_total_time=600 -max_len=4096 /tmp/corpus-chain
+```
+
+If the program finds a problem, it stops with a report and writes the input to a `crash-...` file.
+To run that input again, type `./build-fuzz/fuzz_chain crash-...`.
+
+##### The CPU FFT
+
+The CPU FFT is not an option. On macOS, the build always links the Accelerate framework and uses
+its vDSP FFT. On Linux, wvt uses its own radix-2 FFT.
+
+#### Build examples
+
+A Linux build with the two device backends. The configure step stops if one is missing:
+
+```sh
+cmake -S . -B build -DWVT_WITH_RTLSDR=ON -DWVT_WITH_UHD=ON
+```
+
+A minimum build, with the file viewer, the simulator and the signal generator file output only:
+
+```sh
+cmake -S . -B build -DWVT_WITH_RTLSDR=OFF -DWVT_WITH_UHD=OFF -DWVT_WITH_AUDIO=OFF \
+      -DWVT_WITH_CUDA=OFF -DWVT_WITH_METAL=OFF
+```
+
+A CUDA build for one GPU type, with shared CUDA libraries:
+
+```sh
+cmake -S . -B build -DWVT_WITH_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DWVT_CUDA_STATIC=OFF
+```
+
+A build for ThreadSanitizer, in a separate folder:
+
+```sh
+cmake -S . -B build-tsan -DWVT_SANITIZE=thread -DCMAKE_BUILD_TYPE=RelWithDebInfo
+```
+
+A debug build:
+
+```sh
+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
+```
+
+#### Build targets
+
+`cmake --build build` makes all these programs. To make one program only, add `--target NAME`.
+
+| Target | Contents |
+|---|---|
+| `wvt` | The application |
+| `iqgen` | Writes a synthetic test recording. Refer to [Make a test recording](#make-a-test-recording) |
+| `siggen_check` | Self-check for the signal generator |
+| `audio_check` | Self-check for the audio demodulator |
+| `log_check` | Self-check for the logger |
+| `segment_check` | Self-check for the time segment rules |
+| `extract_check` | Self-check for the region export |
+| `snapshot_check` | Self-check for the plot snapshots |
+| `session_check` | Self-check for the file sessions |
+| `config_check` | Self-check for the configuration file parser |
+| `measure_check` | Self-check for the point measurements |
+| `analysis_check` | Self-check for the tools of the Analysis window |
+| `live_check` | Self-check for the detection of live signals, for the recordings that they start, and for the persistence spectrum |
+| `clipboard_check` | Self-check for the X11 clipboard. It needs an X server. Without one, CTest skips it. Not built on Windows or with the macOS Cocoa window |
+| `device_check` | Self-check for the device list and the sample rate rules |
+| `bb_check` | Self-check for the BB60 backend, with the simulated device. Only with `WVT_BB_SIM=ON` |
+| `skiq_check` | Self-check for the Sidekiq logic. With `WVT_SKIQ_SIM=ON`, also for the backend with the simulated card |
+| `zmq_check` | Self-check for the network stream format and the TCP publisher. With ZMQ ([`WVT_WITH_ZMQ`](#wvt_with_zmq)), also for the sockets and the device on TCP and UDP |
+| `stream_check` | Self-check for the TCP transport of the network stream: the frames, the address, and a publisher with several subscribers |
+| `gpu_check` | Compares the GPU results with the CPU results, and measures the speed. Refer to [Check the GPU](#check-the-gpu) |
+| `fuzz_json`, `fuzz_chain`, `fuzz_meta`, `fuzz_parse_si`, `fuzz_config`, `fuzz_zmq_wire`, `fuzz_zmq_format`, `fuzz_stream_tcp` | The fuzz targets. Only with `WVT_FUZZ=ON` |
+
+The self-checks do not need hardware. To run all of them, type
+`ctest --test-dir build --output-on-failure`. To run one of them, add `-R NAME`, for example
+`-R extract_check`.
 
 #### Version information
 
-Each build reads two values from git:
+At each build, CMake reads two values from git:
 
 - **Build:** the short commit hash, for example `523ac6c`. If tracked files have changes that are
-  not committed, the build adds `-dirty`. Outside a git checkout (for example, a source archive), the
+  not committed, CMake adds `-dirty`. Outside a git checkout (for example, a source archive), the
   value is `unknown`.
-- **Version:** the version tag on that commit, for example `v1.2`. If the commit has no tag, the
+- **Version:** the version tag on that commit, for example `v1.1`. If the commit has no tag, the
   value is blank.
 
 **Help → About wvt** shows the two values. wvt also writes them to the start of each log file.
+You do not have to configure again after a commit or a new tag, because the next build updates
+the values.
+
+#### Build the documentation
+
+This manual uses Sphinx with the MyST Markdown parser. To make the HTML pages:
+
+```sh
+pip install -r docs/requirements.txt
+sphinx-build -W -b html docs build/docs
+```
+
+Open `build/docs/index.html` in a browser. The `-W` option makes each warning an error. CI uses
+the same command.
+
+The pictures of this manual are in `assets/manual/`. A script makes them with the headless window, in
+approximately 10 s. Run it again when the window changes:
+
+```sh
+pip install numpy pillow
+python3 tools/manual/make_screenshots.py --wvt build/wvt
+```
+
+To make only some of the pictures, add their names, for example `layout walk-live`.
 
 ## Part 2: Walkthroughs
 
@@ -539,11 +1114,10 @@ numbers in the orange circles. You need no radio: the recordings come from wvt a
 Before you start, make the test recording. Walkthroughs 1, 2, 3, 5 and 6 use it:
 
 ```sh
-iqgen out.sigmf-data --fmt ci16
+./build/iqgen out.sigmf-data --fmt ci16
 ```
 
-The commands in this part use `wvt`. If wvt is not installed, type
-`rust/target/release/wvt-rs`.
+The commands in this part use `wvt`. If wvt is not installed, type `./build/wvt`.
 
 ### Walkthrough 1: Explore a recording
 
@@ -861,7 +1435,7 @@ each area of the window shows.
 Give the file on the command line, or use one of these procedures:
 
 - Click **File → Open file...** or **Browse...** in the file row, and select the file in the
-  dialog. On Linux, this needs a desktop portal or the `zenity` program.
+  dialog. On Linux, the dialog needs the `zenity` program. Refer to [WVT_WITH_NFD](#wvt_with_nfd).
 - Type the path in the file row and click **Open**.
 
 On the command line:
@@ -1143,8 +1717,6 @@ Point markers are not available in live mode.
 
 #### Keyboard controls
 
-On macOS, use the Command key (`⌘`) in place of `Ctrl`.
-
 | Action | Key |
 |---|---|
 | Pan the view | `←` and `→` (10 %), `PgUp` and `PgDn` (one page) |
@@ -1178,8 +1750,19 @@ wvt.
 | Paste | `Ctrl+V` |
 | Select all the text in the field | `Ctrl+A` |
 
-On macOS, use the Command key (`⌘`) in place of `Ctrl`, for example `⌘C` and `⌘V`. The window
-copies to and pastes from the macOS clipboard, with no settings.
+On macOS, the Command key (`⌘`) also does the `Ctrl` shortcuts, for example `⌘C` and `⌘V`. The
+native window copies to and pastes from the macOS clipboard, with no settings. With the XQuartz
+build (`WVT_MACOS_WINDOW=x11`), XQuartz must send `⌘` keys to wvt, and must copy between the X11 clipboard and the macOS
+clipboard. In **XQuartz → Settings**:
+
+- **Input:** clear **Enable key equivalents under X11**. If it is set, XQuartz uses the `⌘` keys
+  itself. `Ctrl+C` and `Ctrl+V` work in each case. For Alt+click (point markers) with the Option
+  key, set **Option keys send Alt_L and Alt_R**. If it is not set, press `M` instead.
+- **Pasteboard:** set **Enable syncing**, **Update Pasteboard when CLIPBOARD changes** and
+  **Update CLIPBOARD when Pasteboard changes** (the defaults).
+
+wvt reads text that other programs give as UTF-8, Latin-1 (`STRING`) or `TEXT`. It also reads
+large texts that come in parts.
 
 ### Load a segment
 
@@ -1222,7 +1805,8 @@ wvt big.sigmf-meta --segment 40:50 --chan 300k:200k --audio wfm --audio-out seg.
 #### How segments work
 
 wvt does not copy the segment. The file stays memory-mapped, and all the calculations use the
-sample range of the segment. The overview strip calculates its power only over this range.
+sample range of the segment. The overview strip calculates its power only over this range. The
+self-check `build/segment_check` tests the rules in this chapter.
 
 ### Export a region
 
@@ -1333,7 +1917,8 @@ For a band, wvt does these steps:
 3. It decimates to `fs / D`, where `D = ⌊fs / (1.25 · BW)⌋`.
 
 If a GPU is available, the filter runs on the GPU. The mixer phase is a function of the absolute
-sample number.
+sample number. The self-check `build/extract_check` tests the copies, the band filter, the
+metadata, the input checks and the cancel.
 
 ### Signal analysis
 
@@ -2038,7 +2623,7 @@ list shows it.
 - About 1: a signal like noise, for example OFDM or spread spectrum.
 - Over 1: pulses, or a signal that goes on and off within a row, for example radar.
 
-The test finds 0.00 for a tone, 0.99 for noise 20 kHz wide and 3.2 for pulses of 1 ms
+The self-check finds 0.00 for a tone, 0.99 for noise 20 kHz wide and 3.2 for pulses of 1 ms
 every 8 ms. With rows of one FFT (a short scope or a small **Time resolution**) there is no value,
 and a signal does not match a rule on it.
 
@@ -2088,7 +2673,7 @@ The three methods:
   strong signals down all the way to the noise.
 - **Cancel** is for carriers and chirps. It fits a tone or a chirp to each match and subtracts it
   from the samples, then runs **Adaptive** on what is left. Adaptive replaces the noise under
-  a signal with noise of the same power. Cancel keeps that noise: in the test, the samples
+  a signal with noise of the same power. Cancel keeps that noise: in the self-check, the samples
   after a carrier that drifts by ±3 kHz differ from the noise alone by about 14 dB less than the
   noise, against 2 dB less with Adaptive. Cancel does not help with a modulated signal (data, speech),
   and the quick **After** picture shows Adaptive; **True render** shows the cancellation.
@@ -2096,7 +2681,7 @@ The three methods:
 **Interpolate** works with each method, for the matches that it applies to: wide and short, for
 example a spark, a lightning impulse or a radar pulse over the whole band. The other matches
 get the method. The method attenuates a cell. Interpolate replaces all the samples of the match
-in time, and keeps the signals that go on through it. In the test, a tone through a burst
+in time, and keeps the signals that go on through it. In the self-check, a tone through a burst
 of noise 2 ms long over the whole band differs by −37 dB from the recording without the burst,
 and the power of the gap is within 0.1 dB of it. Adaptive leaves +12 dB of the burst there. The
 quick **After** picture shows the method; **True render** shows the interpolation.
@@ -2256,7 +2841,7 @@ rate × √(duration / bandwidth), from 64 to 65536. At that size, one window is
 proportion, as the box, and one bin is as wide, in proportion, as the box. A short wide burst gets
 a short window and a long narrow carrier a long one. wvt runs one STFT pass for each size, from
 the smallest, and each pass reads the output of the one before. A box with its own size does not
-widen the cut of its neighbors: the test removes a burst next to a tone with a box of its
+widen the cut of its neighbors: the self-check removes a burst next to a tone with a box of its
 own, and the band next to the tone changes by less than 0.5 dB.
 
 wvt adds only the change, so the samples that no changed frame covers are the file's own values.
@@ -2270,7 +2855,7 @@ through the box are not in the shape. wvt grows the cells of the match by one ce
 of the signal that are under the threshold) and by the margin, then tapers them to 0 over the
 ramp. **Cancel** looks for the tone only in the grown cells. The suppression reads the mask
 between the cell centers (bilinear). For a chirp, a
-frequency hopper or a carrier that drifts, the rest of the box keeps its data. The test
+frequency hopper or a carrier that drifts, the rest of the box keeps its data. The self-check
 removes a chirp of 0.3 s and 100 kHz: with its box, all the noise in the band goes; with its
 shape, the change is about 9 dB under the noise.
 
@@ -2285,7 +2870,7 @@ Limits:
 - The time resolution of the suppression is about one STFT window, and its frequency resolution
   is about two bins, of the box's own STFT size.
 
-The test `suppress_check` measures the attenuation in a box, checks that a tone next
+The self-check `build/suppress_check` measures the attenuation in a box, checks that a tone next
 to it and the noise in another band do not change, that the samples away from the box are
 unchanged bit for bit, the noise fill level, the scan and the pictures, the settings file and the
 export.
@@ -2350,7 +2935,9 @@ wvt window uses the same number at the same time, wvt uses the next number.
 
 Each plot records its screen rectangle on each frame. When you click **Export**, wvt hides the
 pointer for two frames, so that no crosshair or tooltip shows. After the next frame, wvt reads
-the frame from the graphics driver and cuts out each plot.
+the frame (from OpenGL or the software renderer) and cuts out each plot. The PNG encoder is
+`stb_image_write` in `third_party/stb/`. The self-check `build/snapshot_check` tests the file
+names, the numbering, the crop and the PNG files.
 
 ### Audio
 
@@ -2465,7 +3052,8 @@ The demodulator does these steps:
 4. It demodulates.
 5. A polyphase resampler sets the audio bandwidth and the 48 kHz output rate.
 
-All stages keep their state between blocks. Thus the audio is continuous.
+All stages keep their state between blocks. Thus the audio is continuous. The self-check
+`build/audio_check` tests each mode without hardware.
 
 ### Live devices
 
@@ -2529,19 +3117,15 @@ different master clock, add `master_clock_rate=` to the device arguments, for ex
 
 This applies to the BB60D, BB60C and BB60A.
 
-1. Download the Signal Hound SDK from the Signal Hound web site. Extract it to
-   `third_party/signal_hound_sdk` in the repository, so that this folder has `device_apis/` in it.
-2. Build wvt with the feature `bb60`:
+1. Download the Signal Hound SDK from the Signal Hound web site, and extract it.
+2. Configure the build with the SDK folder:
 
    ```sh
-   cd rust
-   cargo build --release -p wvt-cli --features window,bb60
+   cmake -S . -B build -DSIGNALHOUND_SDK_DIR=$HOME/signal_hound_sdk
    ```
 
-   For an SDK in a different folder, set `SIGNALHOUND_SDK_DIR`. The build uses the newest library for
-   the computer, and puts a copy next to the program: in `target/release/bb_api/`, or on Windows in
-   `target\release\`. When you move the program, move the copy too. To use a different library of the
-   SDK, set `BB_API_DIR` to its folder. The table below gives the folders.
+   CMake shows `wvt: Signal Hound BB60 support enabled (bb_api 5.0.x, ...)`. It copies the library
+   into `build/bb_api/`, and wvt finds it there.
 3. On Linux, install the udev rule of the SDK (`lib/linux_x64/sh_usb.rules` or
    `lib/aarch64/sh_usb.rules`) in `/etc/udev/rules.d/`, so that the BB60 works without root. Then
    connect the BB60 again.
@@ -2552,12 +3136,22 @@ The SDK has libraries for these computers:
 
 | Computer | Library | Notes |
 |---|---|---|
-| Linux x86-64 | `lib/linux_x64/<distribution>/libbb_api.so.5.x` | It also needs `libftd2xx.so`, which is in the SDK |
-| Linux ARM64 | `lib/aarch64/libbb_api.so.5.x` | For example a Raspberry Pi 5 or a Jetson. It also needs `libftd2xx.so`, which is not in the SDK: get the ARMv8 D2XX driver from FTDI, copy its `.so` files to `/usr/local/lib`, and run `sudo ldconfig` before you build |
+| Linux x86-64 | `lib/linux_x64/<distribution>/libbb_api.so.5.x` | CMake uses the newest version 5 library. It also copies `libftd2xx.so` |
+| Linux ARM64 | `lib/aarch64/libbb_api.so.5.x` | For example a Raspberry Pi 5 or a Jetson |
 | macOS ARM (Apple silicon) | `lib/macos_arm/libbb_api.5.x.dylib` | Needs libusb from the ARM Homebrew (`/opt/homebrew`): `brew install libusb`. The rates go down to 312.5 kS/s only (decimation up to 128) |
 
 :::{note}
-The macOS library is for Apple silicon only.
+The macOS library is for ARM only. A wvt build for x86-64 (for example with the Intel Homebrew in
+`/usr/local`) cannot use it. On Apple silicon, build with the ARM Homebrew in `/opt/homebrew`.
+Then all the backends (RTL-SDR, UHD, BB60, Metal) build together:
+
+```sh
+brew install cmake pkgconf libusb librtlsdr uhd      # the ARM Homebrew
+PATH=/opt/homebrew/bin:$PATH cmake -S . -B build -DSIGNALHOUND_SDK_DIR=$HOME/signal_hound_sdk
+PATH=/opt/homebrew/bin:$PATH cmake --build build -j
+```
+
+If CMake shows `this build is x86_64`, the CMake in the `PATH` is the Intel one.
 :::
 
 ##### Epiq Sidekiq
@@ -2566,28 +3160,27 @@ This applies to the Sidekiq cards in a Linux computer: M.2, M.2-2280 (Stretch), 
 NV100. wvt receives on one channel (handle A1). The embedded products (Z2, Z3u, Z4, Matchstiq) run
 their own Linux, and wvt does not run on them.
 
-1. Get the Sidekiq SDK from the Epiq Solutions support portal. Extract it to `third_party/sidekiq_sdk/`
-   in the repository, for example `third_party/sidekiq_sdk/sidekiq_sdk_v4.26.0`. The SDK must be
-   version 4.14.0 or later. wvt is tested with 4.26.0. The SDK is not open source.
+1. Get the Sidekiq SDK from the Epiq Solutions support portal, and extract it. The SDK must be
+   version 4.14.0 or later. wvt is tested with 4.26.0. The SDK is not open source. Do not add it to
+   the repository.
 2. Install the kernel modules and the udev rules of the SDK, as the SDK manual tells you
    (*Installation procedure*). Make sure that the SDK program `sidekiq_probe` finds the card.
-3. Install the libraries that the SDK needs, and build wvt with the feature `skiq`:
+3. Configure the build with the SDK folder:
 
    ```sh
-   cd rust
-   cargo build --release -p wvt-cli --features window,skiq
+   cmake -S . -B build -DSIDEKIQ_SDK_DIR=$HOME/sidekiq_sdk_v4.26.0
    ```
 
-   On Debian and Ubuntu, the libraries are `sudo apt install libusb-1.0-0-dev libglib2.0-dev libtirpc-dev`.
-   The build uses the newest `sidekiq_sdk_v*` folder. For an SDK in a different folder, set
-   `SIDEKIQ_SDK_DIR`. A folder that is not absolute is relative to `rust/`. The build links
-   `libsidekiq` statically.
+   CMake shows `wvt: Sidekiq support enabled (SDK 4.26.0, ...)`. For the other folders that CMake
+   looks in, refer to [WVT_WITH_SKIQ](#wvt_with_skiq). CMake links `libsidekiq` statically. wvt
+   loads the support libraries of the SDK (libusb, glib, tirpc) from the SDK folder at run time.
+   Thus keep the SDK in its folder after the build.
 4. Close the other programs that use the card. Only one program at a time can use a card. If a
    card is in use, the device list and the error message give the process ID of the program that
    has it.
 
 The SDK has libraries for Linux x86-64 (`lib/libsidekiq__x86_64.gcc.a`) and Linux ARM64
-(`lib/libsidekiq__aarch64.a`). The build selects the library for its CPU.
+(`lib/libsidekiq__aarch64.a`). CMake selects the library for the CPU of the build.
 
 :::{note}
 At high rates, a recording writes 4 bytes per sample: 1 GB/s at 245.76 MS/s on an X2 or X4.
@@ -2904,7 +3497,7 @@ center frequency, the gain and the sample index. Thus the subscriber takes these
 stream. The TCP stream does not need ZMQ. It works in every build.
 
 The stream can also use UDP, with the ZMQ RADIO and DISH sockets. Use UDP for multicast on a local
-network.
+network. UDP needs a build with ZMQ (refer to [WVT_WITH_ZMQ](#wvt_with_zmq)).
 
 ##### The address
 
@@ -3149,12 +3742,16 @@ The USRP backend uses the C API of UHD for all USRPs. When a USRP opens, wvt ask
 the number of channels, the antennas and the clock sources. It also asks for the ranges of the
 frequency, rate, gain and bandwidth of the channel. The window uses these values for its lists and
 tooltips. The receiver and the transmitter share one open device. The search for devices runs on a
-background thread, because a network search takes approximately half a second.
+background thread, because a network search takes approximately half a second. The self-check
+`build/device_check` tests the device list entries and the rate rules.
 
-The BB60 backend uses `bb_api` from the Signal Hound SDK in I/Q
-streaming mode with 16-bit samples. Its thread reads blocks of approximately 20 ms.
+The BB60 backend (`src/device/sdr_bb60.cpp`) uses `bb_api` from the Signal Hound SDK in I/Q
+streaming mode with 16-bit samples. Its thread reads blocks of approximately 20 ms. For tests
+without the SDK or a device, [WVT_BB_SIM](#wvt_bb_sim) builds the backend against a simulated
+BB60D. The simulator makes a tone at 100.2 MHz and noise. It reports an overload when the tone is
+above the reference level. The self-check `build/bb_check` uses it.
 
-The Sidekiq backend uses `libsidekiq` from the Sidekiq SDK.
+The Sidekiq backend (`src/device/sdr_skiq.cpp`) uses `libsidekiq` from the Sidekiq SDK.
 
 - It receives on handle A1 with 16-bit samples in I/Q order. It shifts the samples of a 12-bit
   card by 4 bits, so that full scale is 0 dBFS.
@@ -3164,6 +3761,11 @@ The Sidekiq backend uses `libsidekiq` from the Sidekiq SDK.
   retunes. Thus the gap check pauses for 0.5 s after a retune.
 - The SDK messages go to the wvt log (component `skiq`).
 - `skiq_exit` stops the library for the whole process. Thus wvt opens one Sidekiq at a time.
+
+For tests without the SDK or a card, [WVT_SKIQ_SIM](#wvt_skiq_sim) builds the backend against a
+simulated card: an M.2, or an X4 with `WVT_SKIQ_SIM_PART=x4`. The simulated card keeps up with
+245.76 MS/s. It reports an overrun when the host falls more than 64 MiB behind. The self-check
+`build/skiq_check` uses it.
 
 ### Signal generator
 
@@ -3550,6 +4152,8 @@ wvt --chain ~/caps/demo.wvtchain.json --gen-out ~/caps/demo --gen-pulses 10 --ge
 - **Outputs:** the file output, the loopback and the transmitter use the same generator. Thus the
   three outputs give the same samples.
 
+The self-check `build/siggen_check` tests the generator without hardware.
+
 ## Part 4: Back end
 
 ### Logging
@@ -3589,8 +4193,8 @@ Each line has the date and time (to the millisecond), the level, the component a
 ```text
 # wvt log, started 2026-10-20 19:51:53.739, pid 91526
 # build: git 0e5ae9d, RTL-SDR on, UHD on, audio on
-# os: Darwin 25.6.0 arm64
-# command: wvt --list-devices
+# os: Darwin 25.6.0 x86_64
+# command: ./build/wvt --list-devices
 2026-10-20 19:51:53.739 [INFO ] [log] log file /tmp/wvt_log_20261020_195153.log
 ```
 
@@ -3614,7 +4218,7 @@ wvt --device rtlsdr -v --log-dir ~/logs
 
 | Level | Use |
 |---|---|
-| DEBUG | Details, for example the time of each job |
+| DEBUG | Details for a developer, for example the time of each job |
 | INFO | The actions of wvt, for example a file opens, a device starts, or a recording stops |
 | WARN | A problem that wvt can continue after, for example a GPU fallback or dropped samples |
 | ERROR | An action that failed |
@@ -3642,7 +4246,8 @@ The component tells you which part of wvt wrote the message:
 #### How the logger works
 
 The logger is safe to use from all threads. It does not write from the real-time audio and SDR
-callbacks, because a line write takes a lock and can write to the disk.
+callbacks, because a line write takes a lock and can write to the disk. The self-check
+`build/log_check` tests the levels, the options, the log file and the threads.
 
 ### Configuration file
 
@@ -3676,8 +4281,8 @@ exists, and only that one:
 
 1. The `--config-dir DIR` option. If the folder does not exist, wvt stops.
 2. `config/` in the folder of the program.
-3. `config/` in the folder above the program. To use the `config/` folder of the repository with a
-   build in `rust/target/`, give `--config-dir`.
+3. `config/` in the folder above the program. When you run wvt from a build folder in the
+   repository (for example `build/wvt`), this is the `config/` folder of the repository.
 4. `~/.config/wvt/`. On Windows: `%APPDATA%\wvt\`.
 
 wvt can use a folder in item 1, 2 or 3 while `~/.config/wvt/` also has configuration files. The log
@@ -3695,7 +4300,8 @@ If you give the file with `--config` or `WVT_CONFIG` and the file does not exist
 there is no config folder, or the folder has no `wvt.conf`, wvt uses the built-in defaults. To read
 no file, use `--no-config`.
 
-wvt does not use `$XDG_CONFIG_HOME`.
+wvt does not read `$XDG_CONFIG_HOME/wvt/wvt.conf`. If you keep the file there, move it to
+`~/.config/wvt/wvt.conf` or to a config folder.
 
 #### Configuration file options
 
@@ -3790,7 +4396,7 @@ If a key is in the file two times, wvt uses the last line, with a warning.
 | `fft.size` | `1024` | A power of two, 64 to 65536 |
 | `fft.window` | `blackman-harris` | `rect`, `hann`, `hamming`, `blackman`, `blackman-harris`, `flat-top` |
 | `fft.overlap_pct` | `50` | 0 to 95 |
-| `display.colormap` | `viridis` | A colormap, for example `viridis`, `plasma`, `hot`, `jet`, `greys` |
+| `display.colormap` | `viridis` | An ImPlot colormap, for example `viridis`, `plasma`, `hot`, `jet`, `greys` |
 | `display.db_min`, `display.db_max` | `auto` | The dB range of the colors. A value turns off the automatic range |
 
 ##### Live spectrum keys
@@ -3965,9 +4571,10 @@ wvt [options] [file]
 |---|---|
 | `--chan OFF:BW` | Start with the channel filter on, for example `--chan 300k:150k`. Refer to [The channel filter and the time plots](#the-channel-filter-and-the-time-plots) |
 | `--view T0:T1` | Start with this time range, for example `--view 0.5:0.52` |
+| `--software` | Use the software renderer. Refer to [Remote and virtual displays](#remote-and-virtual-displays) |
 | `--headless` | Draw the window in memory, with no display. Only with `--screenshot` or `--session-out`. Refer to [No display](#no-display---headless) |
 | `--scale S` | The UI scale. Use it on a high-resolution display. On macOS, wvt multiplies it by the ratio of the scales when the window moves to another display |
-| `--geometry WxH` | The initial window size (default 1600x950), in points of the display when the UI scale is 1 |
+| `--geometry WxH` | The initial window size (default 1600x950) |
 | `--screenshot F` | Show one frame, write it to `F` as a PPM file, then stop |
 | `--gpu auto\|on\|off` | GPU processing. Refer to [Select the GPU at run time](#select-the-gpu-at-run-time) |
 | `--gpu-device N` | Use GPU `N` |
@@ -4002,7 +4609,8 @@ The chapter of each function has the full table of its options:
 | `TMPDIR` | The folder for the log file, if `WVT_LOG_DIR` is not set |
 | `WVT_TX_MAX_GAIN` | The maximum TX gain, as `--tx-max-gain` |
 | `WVT_TX_ALLOW` | The bands where wvt can transmit, as `--tx-allow` |
-| `DISPLAY`, `WAYLAND_DISPLAY` | The X server or the Wayland display (Linux) |
+| `WVT_GPU_FORCE_FAIL` | Set to `1` to make each GPU call fail. For tests of the CPU fallback |
+| `DISPLAY` | The X server (Linux, and the macOS build with `WVT_MACOS_WINDOW=x11`). The macOS app does not use it |
 | `UHD_IMAGES_DIR` | The UHD FPGA and firmware images. Refer to [USRP FPGA images](#usrp-fpga-images) for the macOS app |
 
 ## Part 5: In the weeds
@@ -4096,13 +4704,16 @@ setting change shows its effect immediately, and the UI does not stop.
 
 ### How the analysis works
 
-This chapter tells you how the tabs of the Analysis window calculate their results. The window and
-`--analyze-out` use the same calculations.
+This chapter tells you how the tabs of the Analysis window calculate their results. The code is in
+`src/dsp/analysis.cpp`, and the stages of detection after the spectrogram are in
+`src/dsp/detect.cpp`. It has no UI code. Thus the window, `--analyze-out` and the self-check use
+the same code.
 
 #### The channel samples
 
-Each tool reads the output of the channel filter: the mixer, the FIR filter and the decimation, on the GPU or the CPU. When the
-filter is off, the tool reads the samples of the file. Output `j` is at input sample `j · D`. Thus the
+Each tool reads the samples through `ChannelReader` in `src/dsp/engine.h`. It gives the output of
+the channel filter: the mixer, the FIR filter and the decimation, on the GPU or the CPU. When the
+filter is off, it gives the samples of the file. Output `j` is at input sample `j · D`. Thus the
 samples of a tool are at the same times as the time plots. A tool can also read each part of the
 region separately.
 
@@ -4207,9 +4818,12 @@ relative to the mean.
 #### The analysis FFTs on the GPU
 
 The template search and the cyclostationary analysis put their FFTs into batches. wvt sends each
-batch to the GPU when it is sufficiently large. The CPU does
+batch to the GPU (`gpuFftBatch` in `src/gpu/gpu.h`) when it is sufficiently large. The CPU does
 the other steps. If the GPU is not usable or a GPU call fails, the CPU does the FFTs. The status
 line of the Analysis window shows *FFTs on the GPU* when the GPU did them.
+
+`build/gpu_check` compares the GPU FFTs with the CPU FFTs, and the two tools with the GPU on and
+off. `build/gpu_check --bench` measures the two tools on the CPU and on the GPU.
 
 #### The demodulation calculations
 
@@ -4282,6 +4896,22 @@ amplitude changes by more than 25 % RMS, or the phase error is more than 1 rad.
 
 The FFTs of the matched filter and of the Doppler can use the GPU.
 
+#### The analysis self-checks
+
+- `build/analysis_check` tests each tool on signals with known values. Most of the signals come
+  from the signal generator. The signals are tones with DC offset and I/Q imbalance, pulse trains
+  with LFM and stagger, Barker codes, FSK, OOK and QPSK. For detection: a tone, a band of
+  tones, a short burst and a chirp that crosses the tone. It also tests each stage of detection
+  apart, on spectrograms that it makes: the noise floor with tones and bursts, a carrier and a chirp
+  that crosses it, a gap in a carrier, the measurements of a known signal, and the picture.
+- For the range-Doppler map: a coherent pulse train with echoes at known delays, Doppler frequencies
+  and levels, with each reference, with zero Doppler removed and with fewer pulses. It also checks
+  the messages for a stagger, a missing pulse, a pulse that is not at its place, a gap in the
+  recording and too few pulses.
+- The CTest `analysis_cli` runs each `--analyze` kind through wvt, and the refusals.
+- The CTest `analysis_window` opens each tab in the window and takes a screenshot. It needs an X
+  server. Without one, CTest skips it.
+
 ### GPU processing
 
 wvt can calculate these items on the GPU:
@@ -4298,7 +4928,7 @@ The results are the same as on the CPU.
 
 #### NVIDIA GPUs (CUDA, Linux)
 
-Build wvt with the feature `gpu` (refer to [Features](#features)). To run on the GPU, the
+For the build requirements, refer to [WVT_WITH_CUDA](#wvt_with_cuda). To run on the GPU, the
 computer needs:
 
 - An NVIDIA driver.
@@ -4310,7 +4940,7 @@ tells you why.
 
 #### Apple GPUs (Metal, macOS)
 
-The feature `gpu` builds the Metal support (refer to [Features](#features)). You do not have to install
+For the build requirements, refer to [WVT_WITH_METAL](#wvt_with_metal). You do not have to install
 more software. To run on the GPU:
 
 - The computer needs macOS 14 or later. Older versions use the CPU.
@@ -4353,7 +4983,7 @@ enable **Tools → Use the GPU**.
 If the GPU has insufficient memory for a job, only that job uses the CPU.
 
 wvt also uses the CPU, without an error, for jobs that are too small. Refer to the work limits in
-[How wvt uses the GPU](#how-wvt-uses-the-gpu). On an M5, the CPU is as fast as the GPU for
+[How the GPU code works](#how-the-gpu-code-works). On an M5, the CPU is as fast as the GPU for
 these jobs. For example:
 
 - A live row with fewer than 131072 samples. This occurs at low sample rates, with a manual
@@ -4365,7 +4995,16 @@ these jobs. For example:
 With `-v`, the log shows each change of the live spectrum between the GPU and the CPU, and the
 reason.
 
-#### If CUDA does not start
+To test the fallback without an error, set `WVT_GPU_FORCE_FAIL=1`. Each GPU call then fails, and
+wvt uses the CPU.
+
+#### Check the GPU
+
+- `build/gpu_check` compares the GPU results with the CPU results.
+- `build/gpu_check --bench` measures the speed of the GPU and the CPU.
+- `build/gpu_check --require-gpu` (or `WVT_REQUIRE_GPU=1`) fails when no GPU is usable. Use it on a
+  computer that has a GPU. Without it, `gpu_check` passes on a computer without a GPU, and it skips
+  the GPU comparisons. The line `build: CUDA; GPU: ...` shows the GPU or the reason.
 
 If the log shows `CUDA cannot start: unknown error (cudaErrorUnknown 999)`, the NVIDIA driver did
 not start. wvt and all other CUDA programs then cannot use the GPU. Usually the cause is one of
@@ -4378,7 +5017,17 @@ these:
 - The driver was updated and the computer was not restarted. `dmesg` shows an `NVRM: API mismatch`.
 - You cannot open `/dev/nvidia*`.
 
-#### How wvt uses the GPU
+#### How the GPU code works
+
+`src/gpu/gpu.h` is the interface that the rest of wvt uses. `src/gpu/gpu_common.cpp` applies the
+`--gpu` rules and the fallback to the CPU. Each backend implements the interface in
+`src/gpu/gpu_backend.h`:
+
+| Backend | File | FFT |
+|---|---|---|
+| CUDA | `src/gpu/gpu_cuda.cu` | cuFFT |
+| Metal | `src/gpu/gpu_metal.mm` | FFTs up to 4096 points in one pass in the on-chip memory of the GPU. Larger FFTs use MPSGraph |
+| None | `src/gpu/gpu_stub.cpp` | The CPU only |
 
 On a Mac, the GPU reads the memory-mapped file in place, because the CPU and the GPU share the
 memory. wvt sends a job to the GPU only when the job is sufficiently large. Each job type has its
@@ -4470,6 +5119,8 @@ session file. `...` shows where members are not shown:
 - `analysis` keeps the Analysis window on one line. Its `tab` and `region` use the names of
   `--analyze` and of the region (`view`, `markers`, `bookmark` or `segment`).
 - wvt refuses a session file from a newer wvt (a larger `wvt_session` number).
+- The self-check `build/session_check` tests the write and the read, a moved folder, and the
+  session files and recordings that wvt must tell apart.
 
 ### ZMQ message formats
 
@@ -4602,7 +5253,7 @@ The header is the bytes at the start of each message. The samples start after it
 | `fc` | The center frequency, in Hz |
 | `rate` | The sample rate, in S/s |
 | `gain` | The gain, in dB |
-| `time_ns` | The time of the first sample, in ns since 1970. wvt reads it, but does not use it |
+| `time_ns` | The time of the first sample, in ns since 1970. wvt reads it, but does not use it now |
 | `index` | The index of the first sample: a counter of samples since the start of the stream |
 | `seq` | A message counter: 1 more in each message |
 | `count` | The number of samples in the message. Without it, all the bytes after the header are samples |
@@ -4762,7 +5413,7 @@ The publisher writes each match value in each message. For `present`, it writes 
 
 ##### Field names from a .proto file
 
-A format file can name the `.proto`
+If wvt is built with [`WVT_WITH_PROTOBUF`](#wvt_with_protobuf), a format file can name the `.proto`
 file of the source. Then you can use the field names in place of the numbers, and you can leave
 out the types:
 
@@ -4799,6 +5450,9 @@ With `proto`:
 
 An error in the `.proto` file shows its line and column, for example *zmq_x.ini:6: proto:
 x.proto:12:5: Expected ";".*
+
+A wvt without `WVT_WITH_PROTOBUF` shows an error for a file with `proto`. To use the file in such a
+wvt, remove `proto` and `message`, and write `TYPE NUMBER` for each field.
 
 ##### Publish Protobuf messages
 
@@ -4897,7 +5551,7 @@ The repository has these examples in `config/`:
 | `zmq_gnuradio_sub_cf32.ini` | A GNU Radio *ZMQ PUB Sink* with the type complex and *Pass Tags* off. The rate and the frequency come from `[stream]`: set them to the values of the flowgraph |
 | `zmq_raw_pull_ci16.ini` | Raw `ci16` samples from a ZMQ PUSH socket. The rate and the frequency come from `[stream]` |
 | `zmq_example_header.ini` | A template for a message with a binary header. Copy it and change it for your source |
-| `zmq_wvt_ci16.ini` | The built-in format as a file, for `ci16` data messages only. It is a template |
+| `zmq_wvt_ci16.ini` | The built-in format as a file, for `ci16` data messages only. It is a template, and the self-checks use it |
 
 A GNU Radio *ZMQ PUB Sink* with the address `tcp://*:5555` binds on port 5555. wvt connects to it on
 `127.0.0.1:5555`, or on the address of the computer that runs GNU Radio. With tags on, the sink adds

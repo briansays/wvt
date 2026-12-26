@@ -1,4 +1,0 @@
-# The window needs 1.95 (egui). The other crates build with the rust-version of Cargo.toml.
-[toolchain]
-channel = "1.95"
-components = ["rustfmt", "clippy"]

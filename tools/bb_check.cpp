@@ -1,5 +1,5 @@
 // BB60 backend self-test (issue #2), against the simulated device in
-// rust/sim/bb_sim (build with -DWVT_BB_SIM=ON). It checks the device list, open
+// tools/bb_sim (build with -DWVT_BB_SIM=ON). It checks the device list, open
 // and its errors, the rate and bandwidth rules, streaming in real time, the
 // test tone at the right frequency, the ADC overload note, an unplug, and a
 // SigMF recording across two retunes: each capture segment must start on the

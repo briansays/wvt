@@ -14,8 +14,9 @@
 #   wvt-sdr   Linux: also the USB SDRs, the host network (network USRPs, ZMQ
 #             streams), the GPU of the X server (/dev/dri) and the sound.
 #   wvt-cuda  wvt-sdr with an NVIDIA GPU (the NVIDIA Container Toolkit).
+#   test      The build stage: runs the self-checks (ctest).
 #
-# The hardware services have profiles, so they start only when you
+# The hardware services and test have profiles, so they start only when you
 # name them (docker compose run) or select the profile (--profile sdr).
 #
 # The variables come from .env in this folder (copy .env.example) or from the
@@ -115,7 +116,7 @@ services:
         WVT_CUDA: "ON"
     environment:
       <<: *sdr-env
-      # "all": the GPU also renders the window (Vulkan), not only the FFT (compute).
+      # "all": the GPU also renders the window (GLX), not only the FFT (compute).
       NVIDIA_DRIVER_CAPABILITIES: all
     deploy:
       resources:
@@ -124,3 +125,11 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+  test:
+    profiles: [test]
+    image: wvt:build
+    build:
+      <<: *build
+      target: build
+    entrypoint: [ctest, --test-dir, /opt/wvt/build, --output-on-failure]

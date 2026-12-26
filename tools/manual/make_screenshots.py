@@ -2,7 +2,7 @@
 """Makes the screenshots of docs/MANUAL.md: assets/manual/*.png.
 
     pip install numpy pillow
-    python3 tools/manual/make_screenshots.py [--wvt rust/target/release/wvt-rs] [--iqgen ...] [NAME ...]
+    python3 tools/manual/make_screenshots.py [--wvt build/wvt] [--iqgen build/iqgen] [NAME ...]
 
 Run it again when the window changes. Each picture comes from the headless
 window (wvt --headless --screenshot), so it needs no display. The recordings
@@ -103,8 +103,8 @@ class Shots:
         (work / "wvt.conf").write_text("live.history_rows = 90\n")
         self.pool, self.jobs = concurrent.futures.ThreadPoolExecutor(4), []
         try:
-            self.font = ImageFont.truetype(str(ROOT / "rust/crates/wvt-gui/assets/Roboto-Medium.ttf"), 17)
-        except OSError:
+            self.font = ImageFont.truetype(str(next((ROOT / "third_party").rglob("Roboto-Medium.ttf"))), 17)
+        except StopIteration:
             self.font = ImageFont.load_default(17)
 
     def run(self, *args):
@@ -201,34 +201,34 @@ def pictures(s):
            session={"markers": {"time": True, "t1_s": 0.50125, "t2_s": 0.50225}},
            marks=[(440, 464), (440, 538), (612, 787)])
     s.shot("walk-audio", OUT, "--chan", "-250k:10k", "--audio", "am", "--volume", "-60",
-           marks=[(235, 700), (888, 188), (888, 466), (445, 455), (1025, 572)])
+           marks=[(235, 700), (905, 179), (905, 460), (445, 455), (1040, 565)])
     s.shot("walk-burst-1", OUT, "--analyze", "detect", crop=ANALYSIS)
     s.shot("walk-burst-2", OUT, "--analyze", "detect", "--analyze-opt", "threshold=20", crop=ANALYSIS,
-           marks=[(402, 240), (695, 274), (484, 448)])
+           marks=[(330, 216), (700, 238), (484, 417)])
     s.shot("walk-burst-3", OUT, *BURST_CHAN, session=BURST | {"analysis": {"open": True, "region": "markers", "tab": "symbols"}},
            crop=ANALYSIS,
-           marks=[(730, 128), (760, 250), (410, 299), (380, 405), (935, 330)])
+           marks=[(555, 100), (760, 214), (895, 236), (600, 265), (875, 268)])
     s.shot("walk-burst-4", OUT, *BURST_CHAN, session=BURST | {"analysis": {"open": True, "region": "markers", "tab": "demod"}},
            crop=ANALYSIS,
-           marks=[(163, 222), (418, 250), (295, 460), (973, 320)])
+           marks=[(575, 192), (425, 214), (295, 460), (860, 268)])
     s.shot("walk-pulse-1", "--gen", "pulsed", "-c", "100M", "-r", "10M", "--offset", "0", "--pri", "1m", "--pw", "50u",
-           "--lfm", "up:2M", "--snr", "30", size=(1280, 1000), crop=(755, 45, 1250, 885),
-           marks=[(1205, 175), (1140, 274), (1192, 337), (1213, 490), (960, 654)])
+           "--lfm", "up:2M", "--snr", "30", size=(1280, 1000), crop=(755, 45, 1265, 885),
+           marks=[(880, 157), (1185, 270), (880, 336), (880, 486), (960, 654)])
     s.shot("walk-pulse-2", "radar.sigmf-meta", "--analyze", "pulses", crop=ANALYSIS,
-           marks=[(808, 250), (505, 274), (925, 322)])
+           marks=[(820, 214), (528, 260), (930, 268)])
     s.shot("walk-export", OUT, "--chan", "300k:150k", "--view", "0.9:1.1", "--export-window",
-           marks=[(352, 578), (1120, 115), (868, 257), (1200, 405), (930, 437)])
+           marks=[(352, 578), (1120, 115), (905, 255), (1200, 405), (935, 430)])
     (s.d / "rules.json").write_text(json.dumps(
         {"detect": {"threshold_db": 20}, "rules": {"freq_hz": {"lo": 100.6e6, "hi": 100.7e6}},
          "attenuation_db": 60}))
     s.shot("walk-suppress", OUT, "--suppress", "rules.json", size=(1280, 900), crop=SUPPRESS,
-           marks=[(240, 146), (535, 169), (975, 348), (718, 395), (995, 467)])
+           marks=[(890, 139), (500, 167), (975, 348), (718, 395), (995, 467)])
     s.shot("walk-live", "--device", "sim", "-c", "100M", "-r", "2.4M", "--live-detect",
-           marks=[(1130, 11), (1054, 66), (625, 104), (1060, 380), (1104, 66)])
+           marks=[(1150, 11), (1016, 62), (658, 91), (1060, 380), (1070, 62)])
 
     # The reference chapters
     s.shot("layout", OUT, "--chan", "300k:150k", "--view", "0.4:0.9",
-           marks=[(170, 11), (1250, 41), (775, 87), (640, 130), (900, 166), (480, 230), (480, 390), (1070, 192), (1100, 421), (700, 787)])
+           marks=[(170, 11), (1110, 37), (775, 87), (640, 130), (900, 166), (480, 230), (480, 390), (1070, 192), (1100, 421), (700, 787)])
     s.shot("points", OUT, "--chan", "650k:80k", "--view", "0.5:0.504",
            session={"points": {"shown": True, "p1": {"plot": "fm", "t_s": 0.5012}, "p2": {"plot": "fm", "t_s": 0.5017}}})
     s.shot("analysis-measure", "qpsk.sigmf-meta", "--analyze", "measure", crop=ANALYSIS)
@@ -248,7 +248,7 @@ def pictures(s):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--wvt", default=ROOT / "rust/target/release/wvt-rs", type=Path)
+    p.add_argument("--wvt", default=ROOT / "build" / "wvt", type=Path)
     p.add_argument("--iqgen", type=Path, help="default: next to wvt")
     p.add_argument("--keep", type=Path, metavar="DIR", help="work in DIR and keep the recordings")
     p.add_argument("names", nargs="*", metavar="NAME", help="make only these pictures")

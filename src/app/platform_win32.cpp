@@ -408,7 +408,7 @@ bool NativeWindow::create(const char* title, int w, int h, bool forceSoftware, s
         wc.style = CS_OWNDC;  // one DC for the life of the window (WGL needs it)
         wc.lpfnWndProc = Impl::wndProc;
         wc.hInstance = inst;
-        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));  // rust/package/windows/wvt.rc
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));  // src/app/wvt.rc
         if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, sysRes(IDI_APPLICATION));
         wc.hCursor = LoadCursorW(nullptr, sysRes(IDC_ARROW));
         wc.lpszClassName = kClassName;

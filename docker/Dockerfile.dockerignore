@@ -29,6 +29,3 @@ docs/design/
 # Vendor SDKs: not open source. Give one with --build-context (docker/README.md).
 third_party/sidekiq_sdk/
 third_party/signal_hound_sdk/
-# The build folders of Rust.
-rust/target/
-rust/fuzz/target/

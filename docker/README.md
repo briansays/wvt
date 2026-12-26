@@ -6,7 +6,7 @@ server of the computer, or in a web browser with no X server (`wvt-web`).
 
 | File | Function |
 |---|---|
-| `compose.yaml` | The services: `wvt`, `wvt-web`, `wvt-sdr` and `wvt-cuda` |
+| `compose.yaml` | The services: `wvt`, `wvt-web`, `wvt-sdr`, `wvt-cuda` and `test` |
 | `compose.vendor.yaml` | An override file that adds the BB60 and Sidekiq SDKs to the build. Refer to [Vendor SDKs](#vendor-sdks) |
 | `Dockerfile` | The image. The build context is the repository root |
 | `wvt-web.sh` | The entry point of `wvt-web`: Xvfb, x11vnc, noVNC and wvt |
@@ -20,7 +20,7 @@ The image has:
 - wvt and `iqgen`, built on Ubuntu 24.04.
 - The RTL-SDR and USRP backends, with the FPGA images of the USB USRPs (B200, B205mini, B210).
 - The network stream (ZMQ), the audio playback and the simulator.
-- Mesa, for Vulkan and OpenGL, also without a GPU.
+- Mesa, for OpenGL without a GPU. If OpenGL is not available, wvt uses its software renderer.
 - `zenity`, for the **Browse** buttons. The dialogs show the folders of the container.
 
 The image does not have the BB60 or Sidekiq backends, because their SDKs are not open source. To
@@ -101,8 +101,8 @@ docker compose run --rm wvt /data/capture.sigmf-meta
 ```
 
 The config folder of the repository (`config/`) is mounted at `/opt/wvt/config`. This is `config/`
-in the folder above the program, so the container uses the `wvt.conf` and `zmq_*.ini` files of
-the repository. Refer to
+in the folder above the program, so the container uses the same `wvt.conf` and `zmq_*.ini` files as
+`build/wvt`. Refer to
 [The config folder](../docs/MANUAL.md#the-config-folder). Paths in `wvt.conf` are paths in the
 container, for example `/data/...`.
 
@@ -133,8 +133,8 @@ From a different computer, use an SSH tunnel, not an open port:
 
 Limits:
 
-- There is no GPU in the container. Mesa draws the window in software: the waterfall is slower than
-  with a GPU.
+- There is no GPU in the container. wvt uses Mesa (llvmpipe) or its software renderer. The waterfall
+  is slower than with a GPU.
 - No sound, no USB SDRs and no host network: `wvt-web` has the files, the simulator and the network
   stream through the published ports only. For SDRs, use `wvt-sdr` on Linux.
 - Copy and paste with your computer go through the clipboard panel of noVNC (the arrow at the
@@ -165,8 +165,9 @@ simulator.
 | `wvt-web` | The window and the files in a web browser (noVNC). Needs no X server. Uses the image `wvt:web` |
 | `wvt-sdr` | Linux. Adds the USB SDRs, the host network, `/dev/dri` and the sound |
 | `wvt-cuda` | Linux. `wvt-sdr` with an NVIDIA GPU. Uses the image `wvt:cuda` |
+| `test` | The build stage. Runs the self-checks: `docker compose run --rm test` |
 
-`wvt-sdr` and `wvt-cuda` have Compose profiles. `docker compose up` and
+`wvt-sdr`, `wvt-cuda` and `test` have Compose profiles. `docker compose up` and
 `docker compose build` use only `wvt`. To build a different one, name it:
 `docker compose build wvt-cuda`.
 
@@ -176,7 +177,7 @@ simulator.
   also works.
 - **The network of the host:** for network USRPs and for the network stream. The default stream
   address is then the address of the host.
-- **`/dev/dri`:** Vulkan and OpenGL on the GPU of the X server (Intel or AMD).
+- **`/dev/dri`:** OpenGL on the GPU of the X server (Intel or AMD).
 - **The sound:** the PulseAudio or PipeWire socket of your session.
 
 ## SDRs on the host
@@ -202,7 +203,7 @@ docker compose run --rm wvt-sdr --device rtlsdr -c 100M -r 2.4M --no-gui \
 
 ```sh
 docker build -f docker/Dockerfile -t wvt .           # the image
-docker build -f docker/Dockerfile --target test .    # build, then run the tests
+docker build -f docker/Dockerfile --target test .    # build, then run the self-checks
 docker build -f docker/Dockerfile --target web -t wvt:web .    # wvt-web: Xvfb and noVNC added
 ```
 
@@ -211,10 +212,10 @@ The build has these arguments (`--build-arg NAME=VALUE`, or `args:` in `compose.
 | Argument | Default | Function |
 |---|---|---|
 | `BUILD_IMAGE`, `RUN_IMAGE` | `ubuntu:24.04` | The images of the build and of the result. For CUDA, the `nvidia/cuda` images |
-| `WVT_CUDA` | `AUTO` | `ON`, `OFF`, or `AUTO`: with CUDA if the build image has the CUDA toolkit |
+| `WVT_CUDA` | `AUTO` | `WVT_WITH_CUDA`. `AUTO` builds CUDA if the build image has the CUDA toolkit |
 | `UHD_IMAGES` | `b2xx` | The FPGA images for USB USRPs: a list for `uhd_images_downloader -t`, `all` or `none` |
 | `ZENITY` | `1` | `0`: no `zenity` (approximately 150 MB less). You then type the paths |
-| `WVT_CUDA_ARCHS` | Empty | The GPU architectures for CUDA, for example `89` |
+| `WVT_CMAKE_ARGS` | Empty | More CMake options, for example `-DCMAKE_CUDA_ARCHITECTURES=89` |
 | `WVT_BUILD_HASH`, `WVT_BUILD_TAG` | `docker`, empty | The build and the version in **Help > About** and in the log |
 
 The build context does not have the `.git` folder. To show the commit, set `WVT_BUILD_HASH` in
@@ -231,7 +232,7 @@ open source, so they are not in the repository and not in the default image. `co
 gives the SDK folders to the build as build contexts.
 
 1. Unpack the SDKs on the computer that builds the image. The defaults are the folders that
-   a build without Docker also uses:
+   `build/wvt` also uses:
 
    | SDK | Default folder | The folder must have |
    |---|---|---|
@@ -258,9 +259,11 @@ gives the SDK folders to the build as build contexts.
    Or, without `COMPOSE_FILE`:
    `docker compose -f compose.yaml -f compose.vendor.yaml build`.
 
-The build log has a line `features:`, with `bb60` and `skiq` when the build finds the SDKs. If it does
-not find an SDK, the build continues without that backend. (To see the log of a build that is done,
-add `--progress plain`.) The build of an image with the SDKs is not tested yet.
+The build log shows `Signal Hound BB60 support enabled` and `Sidekiq support enabled` when it
+finds the SDKs. If it does not find an SDK, the build continues without that backend. To stop the
+build instead, add the build argument
+`WVT_CMAKE_ARGS: "-DWVT_WITH_BB=ON -DWVT_WITH_SKIQ=ON"` to `x-vendor-build` in `compose.vendor.yaml`
+(under `args:`).
 
 To build only one of the two backends, set the variable of the other SDK to `./no-sdk` (an empty
 folder). For example, only the BB60: `WVT_SIDEKIQ_SDK=./no-sdk`.
@@ -304,7 +307,7 @@ computer. Set `WVT_CONFIG_DIR` in `.env` to a config folder there. The image is 
 |---|---|
 | `cannot open display` | The X server did not accept the connection. On Linux, run `xhost +SI:localuser:$(id -un)`. On macOS, allow network clients in XQuartz and set `WVT_DISPLAY`. Or use `wvt-web`, which needs no X server |
 | The web page of `wvt-web` does not open | Use `docker compose run --service-ports`. Make sure that no other program uses the port, or set `WVT_WEB_PORT` |
-| The window is slow | Mesa draws it in software. On Linux, use `wvt-sdr` for `/dev/dri` |
+| The status bar shows `software` | OpenGL is not available. wvt is slower, but it works. On Linux, use `wvt-sdr` for `/dev/dri` |
 | The device list does not show the SDR | Use `wvt-sdr`. Make sure that the udev rules are on the host, that the SDR shows in `lsusb`, and that `WVT_USB_GID` is the group of the device |
 | No sound | Use `wvt-sdr`. The session must have PulseAudio or PipeWire |
 | Files in the data folder belong to root | Docker made the folder because it did not exist. Make the folder yourself before the start, and set `WVT_UID` and `WVT_GID` |

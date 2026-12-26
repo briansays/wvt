@@ -1,6 +1,6 @@
 # wvt config folder
 
-This folder holds the user configuration files of wvt:
+This folder holds the user configuration files of wvt (issue #101):
 
 - `wvt.conf`: the configuration file. Copy `wvt.conf.example` to `wvt.conf` and change it, or run
   `wvt --write-config`. Refer to [Configuration file](../docs/MANUAL.md#configuration-file).
@@ -21,7 +21,7 @@ wvt uses the first of these folders that exists, and only that one:
 
 1. `--config-dir DIR`
 2. `config/` next to the program
-3. `config/` in the folder above the program (for a build in `rust/target/`, use `--config-dir`)
+3. `config/` in the folder above the program (this folder, when wvt runs from `build/`)
 4. `~/.config/wvt/`
 
 `wvt --show-config` shows which folder and which file wvt uses.
