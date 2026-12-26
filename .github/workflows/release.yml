@@ -1,10 +1,13 @@
-# Makes the packages of a release (issue #135), from the Rust program. A version tag (v1.2)
-# builds wvt-1.2-macos-arm64.dmg and wvt-1.2-windows-x64.zip and puts them in a draft
-# release: a person reads the draft and publishes it. "Run workflow" does the same without
-# a release, as a test: the packages are in the artifacts of the run.
+# A version tag (v1.3) makes a draft release with the source only: GitHub adds the source as
+# a .zip and a .tar.gz to each release. A person reads the draft and publishes it. There are no
+# programs in it, because one package cannot have each radio (the SDKs of the BB60 and the Sidekiq
+# are not open source): users build wvt with the features that they need.
+#
+# "Run workflow" makes and tests the packages for macOS and Windows, without a release: they are
+# in the artifacts of the run.
 #
 # With these repository secrets, the macOS app is signed with a Developer ID and notarized.
-# Without any of them, it is signed ad hoc, and the notes say so.
+# Without any of them, it is signed ad hoc.
 #   MACOS_CERTIFICATE           the Developer ID Application certificate and its key (.p12), base64
 #   MACOS_CERTIFICATE_PASSWORD  the password of the .p12 file
 #   NOTARY_KEY                  the App Store Connect API key (.p8), base64
@@ -23,10 +26,9 @@ permissions:
 jobs:
   macos:
     name: macOS package
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 90
-    outputs:
-      notarized: ${{ steps.secrets.outputs.sign }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -116,6 +118,7 @@ jobs:
 
   windows:
     name: Windows package
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -140,40 +143,21 @@ jobs:
           if-no-files-found: error
 
   draft:
-    name: Draft release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows]
+    name: Draft release (source)
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write  # only this job, which runs no code of the project
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: wvt-*
-          merge-multiple: true
       - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          NOTARIZED: ${{ needs.macos.outputs.notarized }}
         run: |
-          shasum -a 256 wvt-*.dmg wvt-*.zip > SHA256SUMS
-          if [ "$NOTARIZED" = true ]; then
-            note="The macOS package is signed and notarized."
-          else
-            note="The macOS package is signed ad hoc, not notarized. The manual (Install the app) tells how to start it the first time."
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME has a release already: it stays as it is"
+            exit 0
           fi
-          note="$note The programs in the Windows package have no signature: Windows can show a warning at the first start."
-          # A second run for the same tag replaces the files of the draft, but not those
-          # of a release that is published.
-          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2> /dev/null || true)
-          if [ "$draft" = true ]; then
-            gh release upload "$GITHUB_REF_NAME" wvt-*.dmg wvt-*.zip SHA256SUMS --clobber
-          elif [ "$draft" = false ]; then
-            echo "::error::$GITHUB_REF_NAME is published already: its files stay as they are"
-            exit 1
-          else
-            gh release create "$GITHUB_REF_NAME" wvt-*.dmg wvt-*.zip SHA256SUMS --draft --verify-tag --generate-notes \
-              --title "wvt ${GITHUB_REF_NAME#v}" --notes "$note"
-          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "wvt ${GITHUB_REF_NAME#v}" \
+            --notes "This release is the source code. Build wvt with the features for your radios and your GPU: refer to \"Install and build\" in docs/MANUAL.md."
