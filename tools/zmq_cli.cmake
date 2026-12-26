@@ -5,8 +5,12 @@
 # #157), the publisher listens and the subscriber connects; udp:// for UDP.
 file(REMOVE_RECURSE ${DIR})
 file(MAKE_DIRECTORY ${DIR})
-string(RANDOM LENGTH 2 ALPHABET 0123456789 r)
-set(addr ${SCHEME}127.0.0.1:159${r})
+# A random port from 15940 to 15989. zmq_check can run at the same time (ctest
+# -j) and uses UDP ports up to 15931: on the same port it receives the stream of
+# this publisher too, and fails (issue #185).
+string(RANDOM LENGTH 1 ALPHABET 45678 r10)
+string(RANDOM LENGTH 1 ALPHABET 0123456789 r1)
+set(addr ${SCHEME}127.0.0.1:159${r10}${r1})
 # execute_process runs its commands at the same time (as a pipeline). The
 # publisher records 4 s, so it stops by itself; the subscriber waits up to 3 s
 # for the stream.
