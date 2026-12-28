@@ -1084,7 +1084,8 @@ private:
 
     // Tunes and returns the LO that the card reports. Sets err if the SDK fails.
     double tune(double hz, std::string& err) {
-        if (th_.joinable()) shared_->slipAt = nowSec();
+        // Also before the start: a receiver on the card sees the slip of the tune in the open.
+        shared_->slipAt = nowSec();
         const int32_t r = skiq_write_tx_LO_freq(card_, hdl_, (uint64_t)std::llround(hz));
         if (r != 0) err = skiqError("cannot tune the transmitter to " + fmtSI(hz, "Hz", 9), r);
         uint64_t f = 0;

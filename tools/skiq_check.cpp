@@ -669,9 +669,13 @@ void testDuplex() {
     c.args = "NOPE1";
     check(!openTx(c, err) && err.find("open already") != std::string::npos, "another card refused: " + err);
     c.args = "WVT01";
+    sleepS(0.05);  // the receiver must have blocks before the slip, or it has nothing to compare
     auto t = openTx(c, err);
     check(t != nullptr, "transmit on the same card (by serial)" + (t ? "" : ": " + err));
     if (!t) return;
+    // The tune in the open slips them too. Let the receiver see that before the start.
+    sleepS(0.05);
+    check(cap.gaps == 0, "no false gap when the transmitter opens (" + std::to_string(cap.gaps.load()) + ")");
     ToneFill f{2e6, 50e3};
     check(t->start(f.fn(), err), "start transmitting while receiving");
     // Each transmit retune slips the AD9361's receive timestamps.
