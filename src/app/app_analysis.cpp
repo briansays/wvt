@@ -552,7 +552,7 @@ void App::drawAnalysisWindow() {
     ImGui::SetNextWindowSize(ImVec2(std::min(fs * 62, vp->WorkSize.x - fs * 5), std::min(fs * 42, vp->WorkSize.y - fs * 5)),
                              ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + fs * 4, vp->WorkPos.y + fs * 4), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Analysis###analysis", &anOpen_, ImGuiWindowFlags_NoSavedSettings)) {
+    if (!beginPane("Analysis###analysis", &anOpen_)) {
         ImGui::End();
         return;
     }

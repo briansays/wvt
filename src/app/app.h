@@ -295,6 +295,10 @@ private:
     void drawSymbolCursors();
     bool symbolCursorsReady() const;
 
+    // ImGui::Begin() for a tool pane: a native window of its own when the
+    // platform has them (issue #190), else a window inside the main window.
+    bool beginPane(const char* name, bool* open, ImGuiWindowFlags flags = 0);
+
     // plot snapshots (app_snapshot.cpp, issue #13)
     void drawSnapshotWindow();
     void snapNote(SnapPlot p, ImVec2 a, ImVec2 b);  // where plot p is drawn on this frame
@@ -375,6 +379,7 @@ private:
     // window, and the frame number they are from (only that frame's are valid).
     struct SnapArea {
         ImVec2 a, b, clipA, clipB;
+        ImGuiID viewport = 0;  // the native window that it is in
         int frame = -1;
     };
     SnapArea snapArea_[kSnapPlots];

@@ -1324,6 +1324,28 @@ endforeach()
 if(NOT WIN32 AND NOT WVT_COCOA)
   set_tests_properties(clipboard_check PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# The native windows of the tool panes (issue #190).
+if(WVT_COCOA)
+  set(_pane_os tools/pane_check_cocoa.mm)
+  set_source_files_properties(${_pane_os} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+elseif(WIN32)
+  set(_pane_os tools/pane_check_win32.cpp)
+else()
+  set(_pane_os tools/pane_check_x11.cpp)
+endif()
+add_executable(pane_check tools/pane_check.cpp ${_pane_os} ${WVT_WINDOW_SRC} src/app/platform_gl.cpp
+  src/app/sw_renderer.cpp src/common/log.cpp ${FONT_CPP} ${ICON_CPP})
+target_include_directories(pane_check PRIVATE src tools ${PLATFORM_INCLUDES})
+target_compile_options(pane_check PRIVATE ${WVT_WARNINGS})
+target_link_libraries(pane_check PRIVATE imgui_implot wvt_os ${PLATFORM_LIBS} Threads::Threads)
+add_test(NAME pane_check COMMAND pane_check)
+add_test(NAME pane_check_software COMMAND pane_check --software)
+set_tests_properties(pane_check pane_check_software PROPERTIES SKIP_RETURN_CODE 77)
+if(WIN32)  # the two move the pointer
+  set_tests_properties(pane_check pane_check_software PROPERTIES RESOURCE_LOCK pointer)
+endif()
+
 # Open a session and save it again through wvt itself (issue #76): in a window
 # with an X server, else drawn in memory (--headless).
 add_test(NAME session_roundtrip COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DNATIVE=${WVT_COCOA} -DIQGEN=$<TARGET_FILE:iqgen>

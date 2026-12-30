@@ -594,6 +594,19 @@ void App::frame() {
     submitRequests();
 }
 
+bool App::beginPane(const char* name, bool* open, ImGuiWindowFlags flags) {
+    flags |= ImGuiWindowFlags_NoSavedSettings;
+    if (win_.paneWindows()) {
+        ImGuiWindowClass wc;
+        wc.ParentViewportId = 0;  // not kept above the main window
+        wc.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+        wc.ViewportFlagsOverrideClear = ImGuiViewportFlags_NoDecoration | ImGuiViewportFlags_NoTaskBarIcon;
+        ImGui::SetNextWindowClass(&wc);
+        flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse;  // the system draws the title bar
+    }
+    return ImGui::Begin(name, open, flags);
+}
+
 void App::drawEmptyState(float height) {
     ImGui::BeginChild("##empty", ImVec2(0, height), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     const char* title = "No recording open";

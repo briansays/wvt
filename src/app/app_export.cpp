@@ -145,7 +145,7 @@ void App::drawExportWindow() {
     // On the right, left of the audio window when that is open.
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - fs * 31 - (auOpen_ ? fs * 31 : 0), vp->WorkPos.y + fs * 5),
                             ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Export region###export", &exOpen_, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (!beginPane("Export region###export", &exOpen_, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::End();
         return;
     }

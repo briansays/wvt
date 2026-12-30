@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 
 #include "app/app.h"
 #include "app/file_dialog.h"
@@ -38,6 +39,7 @@ void App::snapNote(SnapPlot p, ImVec2 a, ImVec2 b) {
     s.b = b;
     s.clipA = snapClipA_;
     s.clipB = snapClipB_;
+    s.viewport = ImGui::GetWindowViewport()->ID;
     s.frame = ImGui::GetFrameCount();
 }
 
@@ -154,8 +156,8 @@ void App::afterRender() {
 
 void App::saveSnapshots() {
     const auto t0 = std::chrono::steady_clock::now();
-    RgbImage frame;
-    win_.readFrame(frame.w, frame.h, frame.px);
+    // The frame of each window that has a plot: a tool pane has its own (issue #190).
+    std::map<ImGuiID, RgbImage> frames;
     const std::string dir = expandHome(snapDir_);
     const std::string base = snapshotBase(liveMode_ || !file_ ? "" : file_->path());
     int n = nextSnapshotIndex(dir, base);
@@ -171,6 +173,20 @@ void App::saveSnapshots() {
         r.y0 = (int)std::floor(std::max(s.a.y, s.clipA.y));
         r.x1 = (int)std::ceil(std::min(s.b.x, s.clipB.x));
         r.y1 = (int)std::ceil(std::min(s.b.y, s.clipB.y));
+        // From the coordinates of ImGui to the pixels of the window.
+        const ImGuiViewport* vp = ImGui::FindViewportByID(s.viewport);
+        const auto [it, isNew] = frames.try_emplace(s.viewport);
+        RgbImage& frame = it->second;
+        if (isNew && !win_.readViewport(s.viewport, frame.w, frame.h, frame.px)) frame = {};
+        if (!vp || frame.w <= 0) {
+            err = std::string("the window of the plot is closed (") + snapPlotName(p) + ")";
+            continue;
+        }
+        const double kx = frame.w / (double)vp->Size.x, ky = frame.h / (double)vp->Size.y;
+        r.x0 = (int)std::floor((r.x0 - vp->Pos.x) * kx);
+        r.y0 = (int)std::floor((r.y0 - vp->Pos.y) * ky);
+        r.x1 = (int)std::ceil((r.x1 - vp->Pos.x) * kx);
+        r.y1 = (int)std::ceil((r.y1 - vp->Pos.y) * ky);
         const RgbImage img = cropImage(frame, r);
         const std::string path = snapshotPath(dir, base, p, n);
         std::string e;

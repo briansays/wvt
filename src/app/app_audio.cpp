@@ -239,7 +239,7 @@ void App::drawAudioWindow() {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - fs * 31 - (sgOpen_ ? fs * 35 : 0), vp->WorkPos.y + fs * 3),
                             ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(fs * 22, fs * 10), ImVec2(FLT_MAX, FLT_MAX));
-    if (!ImGui::Begin("Audio###audio", &auOpen_, ImGuiWindowFlags_NoSavedSettings)) {
+    if (!beginPane("Audio###audio", &auOpen_)) {
         ImGui::End();
         return;
     }

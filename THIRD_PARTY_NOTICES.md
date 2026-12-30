@@ -15,7 +15,7 @@ These are compiled into wvt in every build (except where noted).
 
 | Component | Version | License | Copyright | Location | Use in wvt |
 |---|---|---|---|---|---|
-| [Dear ImGui](https://github.com/ocornut/imgui) | 1.91.9 | MIT | © 2014-2025 Omar Cornut | `third_party/imgui` | User interface (with the OpenGL2 back end) |
+| [Dear ImGui](https://github.com/ocornut/imgui) | 1.91.9, docking branch (tag `v1.91.9-docking`) | MIT | © 2014-2025 Omar Cornut | `third_party/imgui` | User interface (with the OpenGL2 back end) |
 | ↳ ProggyClean font (embedded in `imgui_draw.cpp`) | — | MIT | © 2004, 2005 Tristan Grimmer | `third_party/imgui` | Default UI font |
 | ↳ stb_truetype, stb_rect_pack, stb_textedit (`imstb_*.h`) | — | MIT or Public Domain | © 2017 Sean Barrett | `third_party/imgui` | Font rasterizing and text editing in ImGui |
 | [ImPlot](https://github.com/epezent/implot) | 0.16 | MIT | © 2020 Evan Pezent | `third_party/implot` | Plots |

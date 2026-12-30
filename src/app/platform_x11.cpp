@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "imgui_impl_opengl2.h"
+#include "imgui_internal.h"  // the flags of the ImGui window of a viewport
 #include "app/platform_gl.h"
 #include "common/log.h"
 #include "app/sw_renderer.h"
@@ -106,6 +107,21 @@ std::string utf8ToLatin1(const std::string& s) {  // characters outside Latin-1 
     }
     return o;
 }
+
+// The native window of a tool pane, or of a menu, a list or a tooltip that does
+// not fit in its window (issue #190). ImGuiViewport::PlatformUserData.
+struct Pane {
+    Window win = 0;
+    ImGuiViewport* viewport = nullptr;
+    bool managed = false;    // the window manager gives it a title bar
+    bool resizable = false;
+    bool dirty = false;      // it moved or has a new size: read them before the next frame
+    // The software renderer
+    XImage* ximg = nullptr;
+    std::vector<uint32_t> buf;
+    SwRenderer sw;
+    int w = 0, h = 0;
+};
 }  // namespace
 
 struct NativeWindow::Impl {
@@ -138,6 +154,178 @@ struct NativeWindow::Impl {
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
     std::string clipOut, clipIn;
     int rshift = 16, gshift = 8, bshift = 0;
+
+    // Pane windows (issue #190). ImGui then has the coordinates of the root window.
+    bool panesOn = false;
+    std::vector<Pane*> panes;
+    Colormap cmap = 0;
+    Window hover = 0, focus = 0;  // the windows of wvt with the pointer and with the keys
+    bool focusSeen = false;       // the X server told about the focus
+    bool mainMoved = true, screenChanged = true;
+    int mainX = 0, mainY = 0;
+
+    Pane* paneOf(Window id) const {
+        for (Pane* p : panes)
+            if (p->win == id) return p;
+        return nullptr;
+    }
+
+    // Where the contents of a window are on the root window.
+    void rootPos(Window id, int& x, int& y) const {
+        Window child;
+        XTranslateCoordinates(dpy, id, DefaultRootWindow(dpy), 0, 0, &x, &y, &child);
+    }
+
+    // One display for all the screens (as the X server gives without RandR), less the panels of the desktop.
+    void updateMonitors() {
+        const int screen = DefaultScreen(dpy);
+        ImGuiPlatformMonitor m;
+        m.MainPos = m.WorkPos = ImVec2(0, 0);
+        m.MainSize = m.WorkSize = ImVec2((float)DisplayWidth(dpy, screen), (float)DisplayHeight(dpy, screen));
+        Atom type;
+        int fmt;
+        unsigned long n = 0, rest;
+        unsigned char* data = nullptr;
+        if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_NET_WORKAREA", False), 0, 4, False,
+                               XA_CARDINAL, &type, &fmt, &n, &rest, &data) == Success && data && fmt == 32 && n == 4) {
+            const long* v = (const long*)data;
+            if (v[2] > 0 && v[3] > 0) {
+                m.WorkPos = ImVec2((float)v[0], (float)v[1]);
+                m.WorkSize = ImVec2((float)v[2], (float)v[3]);
+            }
+        }
+        if (data) XFree(data);
+        ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+        pio.Monitors.resize(0);
+        pio.Monitors.push_back(m);
+    }
+
+    // Before each frame: where the user or the window manager put the windows.
+    void updatePanes() {
+        if (screenChanged) updateMonitors();
+        screenChanged = false;
+        if (mainMoved) rootPos(win, mainX, mainY);
+        mainMoved = false;
+        for (Pane* p : panes) {
+            if (!p->dirty) continue;
+            p->dirty = false;
+            ImVec2 at, size;
+            if (!geometry(p->win, at, size)) continue;
+            if (at.x != p->viewport->Pos.x || at.y != p->viewport->Pos.y) p->viewport->PlatformRequestMove = true;
+            if (size.x != p->viewport->Size.x || size.y != p->viewport->Size.y) p->viewport->PlatformRequestResize = true;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        // Not from each FocusIn and FocusOut: from one window of wvt to another, wvt keeps the focus.
+        // Until the first of them, wvt has the focus.
+        io.AddFocusEvent(focus != 0 || !focusSeen);
+        const Pane* p = paneOf(hover);
+        io.AddMouseViewportEvent(p ? p->viewport->ID : hover == win ? ImGui::GetMainViewport()->ID : 0);
+    }
+
+    bool geometry(Window id, ImVec2& at, ImVec2& size) const {
+        XWindowAttributes a;
+        if (!XGetWindowAttributes(dpy, id, &a)) return false;
+        int x = 0, y = 0;
+        rootPos(id, x, y);
+        at = ImVec2((float)x, (float)y);
+        size = ImVec2((float)a.width, (float)a.height);
+        return true;
+    }
+
+    void sizeHints(const Pane* p, int x, int y, int pw, int ph) const {
+        XSizeHints h{};
+        // Static: the position is that of the contents, not of the title bar.
+        h.flags = USPosition | PPosition | USSize | PSize | PWinGravity;
+        h.x = x;
+        h.y = y;
+        h.width = pw;
+        h.height = ph;
+        h.win_gravity = StaticGravity;
+        if (!p->resizable) {
+            h.flags |= PMinSize | PMaxSize;
+            h.min_width = h.max_width = pw;
+            h.min_height = h.max_height = ph;
+        }
+        XSetWMNormalHints(dpy, p->win, &h);
+    }
+
+    void nameWindow(Window id, const char* title) const {
+        XStoreName(dpy, id, title);
+        XChangeProperty(dpy, id, XInternAtom(dpy, "_NET_WM_NAME", False), utf8, 8, PropModeReplace,
+                        (const unsigned char*)title, (int)strlen(title));
+    }
+
+    void createPane(ImGuiViewport* vp) {
+        auto* p = new Pane;
+        p->viewport = vp;
+        p->managed = !(vp->Flags & ImGuiViewportFlags_NoDecoration);
+        const ImGuiWindow* iw = ((ImGuiViewportP*)vp)->Window;
+        p->resizable = !iw || !(iw->Flags & (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize));
+        XSetWindowAttributes a{};
+        a.colormap = cmap;
+        a.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
+                       PointerMotionMask | StructureNotifyMask | FocusChangeMask | EnterWindowMask | LeaveWindowMask;
+        a.override_redirect = !p->managed;  // a list or a menu: no title bar, and it does not take the keys
+        const int x = (int)vp->Pos.x, y = (int)vp->Pos.y;
+        const int pw = std::max(1, (int)vp->Size.x), ph = std::max(1, (int)vp->Size.y);
+        p->win = XCreateWindow(dpy, DefaultRootWindow(dpy), x, y, pw, ph, 0, depth, InputOutput, visual,
+                               CWColormap | CWEventMask | CWBorderPixel | CWBackPixel | CWOverrideRedirect, &a);
+        XClassHint ch{(char*)"wvt", (char*)"Wvt"};
+        XSetClassHint(dpy, p->win, &ch);
+        if (p->managed) {
+            XSetWMProtocols(dpy, p->win, &wmDelete, 1);
+            sizeHints(p, x, y, pw, ph);
+        }
+        panes.push_back(p);
+        vp->PlatformUserData = p;
+        vp->PlatformHandle = (void*)(intptr_t)p->win;
+    }
+
+    void destroyPane(ImGuiViewport* vp) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        vp->PlatformUserData = vp->PlatformHandle = nullptr;
+        if (!p) return;  // the main window
+        if (gl) glXMakeCurrent(dpy, win, glc);
+        if (p->ximg) {
+            p->ximg->data = nullptr;
+            XDestroyImage(p->ximg);
+        }
+        if (hover == p->win) hover = 0;
+        if (focus == p->win) focus = 0;
+        XDestroyWindow(dpy, p->win);
+        XFlush(dpy);
+        panes.erase(std::find(panes.begin(), panes.end(), p));
+        delete p;
+    }
+
+    // The software renderer: the frame of a pane to its window.
+    void presentPane(Pane* p, const ImVec4& bg) {
+        const int pw = std::max(1, (int)p->viewport->Size.x), ph = std::max(1, (int)p->viewport->Size.y);
+        if (!p->ximg || pw != p->w || ph != p->h) {
+            if (p->ximg) {
+                p->ximg->data = nullptr;
+                XDestroyImage(p->ximg);
+            }
+            p->w = pw;
+            p->h = ph;
+            p->buf.assign((size_t)pw * ph, 0);
+            p->ximg = XCreateImage(dpy, visual, depth, ZPixmap, 0, (char*)p->buf.data(), pw, ph, 32, 0);
+            p->sw.resize(pw, ph);
+        }
+        p->sw.clear(ImGui::ColorConvertFloat4ToU32(bg));
+        p->sw.render(p->viewport->DrawData);
+        toVisual(p->sw, p->buf);
+        XPutImage(dpy, p->win, gc, p->ximg, 0, 0, 0, 0, pw, ph);
+    }
+
+    // The pixels of the software renderer in the byte order of the visual.
+    void toVisual(const SwRenderer& from, std::vector<uint32_t>& to) const {
+        const uint32_t* src = from.pixels();
+        for (size_t i = 0; i < to.size(); ++i) {
+            const uint32_t p = src[i];
+            to[i] = ((p & 0xff) << rshift) | (((p >> 8) & 0xff) << gshift) | (((p >> 16) & 0xff) << bshift);
+        }
+    }
 
     void createXImage() {
         if (gl) return;
@@ -249,6 +437,19 @@ struct NativeWindow::Impl {
         return true;
     }
 
+    // The swap of a pane does not wait for the display: with a wait for each
+    // window, the frame rate goes down with each open pane.
+    void noVsync(Window id) const {
+        using Fn = void (*)(Display*, GLXDrawable, int);
+        static const Fn fn = [this] {
+            const char* ext = glXQueryExtensionsString(dpy, DefaultScreen(dpy));
+            return ext && strstr(ext, "GLX_EXT_swap_control")
+                       ? (Fn)glXGetProcAddressARB((const GLubyte*)"glXSwapIntervalEXT")
+                       : nullptr;
+        }();
+        if (fn) fn(dpy, id, 0);
+    }
+
     const char* getClipboard() {
         Window owner = XGetSelectionOwner(dpy, clipboard);
         if (owner == win) return clipOut.c_str();
@@ -282,8 +483,28 @@ struct NativeWindow::Impl {
             io.AddKeyEvent(ImGuiMod_Alt, shared ? altDown : (state & Mod1Mask) != 0);
             io.AddKeyEvent(ImGuiMod_Super, (state & Mod4Mask) != 0);
         };
+        // The position: in the window, or with pane windows on the root window.
+        auto pos = [&](int x, int y, int rx, int ry) {
+            if (panesOn) io.AddMousePosEvent((float)rx, (float)ry);
+            else io.AddMousePosEvent((float)x, (float)y);
+        };
         switch (ev.type) {
+            case ReparentNotify:  // the window manager put it in its frame
+            case MapNotify:
+                if (Pane* p = paneOf(ev.xany.window)) p->dirty = true;
+                else mainMoved = true;
+                break;
             case ConfigureNotify:
+                if (ev.xconfigure.window == DefaultRootWindow(dpy)) {
+                    screenChanged = true;
+                    break;
+                }
+                if (Pane* p = paneOf(ev.xconfigure.window)) {
+                    p->dirty = true;
+                    break;
+                }
+                if (ev.xconfigure.window != win) break;  // a window that is closed now
+                mainMoved = true;
                 if (ev.xconfigure.width != w || ev.xconfigure.height != h) {
                     w = ev.xconfigure.width;
                     h = ev.xconfigure.height;
@@ -293,9 +514,15 @@ struct NativeWindow::Impl {
             case MotionNotify:
                 lastTime = ev.xmotion.time;
                 mods(ev.xmotion.state);
-                io.AddMousePosEvent((float)ev.xmotion.x, (float)ev.xmotion.y);
+                hover = ev.xmotion.window;
+                pos(ev.xmotion.x, ev.xmotion.y, ev.xmotion.x_root, ev.xmotion.y_root);
+                break;
+            case EnterNotify:
+                hover = ev.xcrossing.window;
+                pos(ev.xcrossing.x, ev.xcrossing.y, ev.xcrossing.x_root, ev.xcrossing.y_root);
                 break;
             case LeaveNotify:
+                if (hover == ev.xcrossing.window) hover = 0;
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
                 break;
             case ButtonPress:
@@ -303,7 +530,11 @@ struct NativeWindow::Impl {
                 bool down = ev.type == ButtonPress;
                 lastTime = ev.xbutton.time;
                 mods(ev.xbutton.state);
-                io.AddMousePosEvent((float)ev.xbutton.x, (float)ev.xbutton.y);
+                hover = ev.xbutton.window;
+                // A click with no focus (a window manager that gives none): ImGui
+                // lets go of the buttons of a program without the focus.
+                if (!focus) focus = win;
+                pos(ev.xbutton.x, ev.xbutton.y, ev.xbutton.x_root, ev.xbutton.y_root);
                 switch (ev.xbutton.button) {
                     case 1: io.AddMouseButtonEvent(0, down); break;
                     case 2: io.AddMouseButtonEvent(2, down); break;
@@ -349,10 +580,16 @@ struct NativeWindow::Impl {
                 }
                 break;
             }
-            case FocusIn: io.AddFocusEvent(true); break;
+            case FocusIn:
+                focus = ev.xfocus.window;
+                focusSeen = true;
+                if (!panesOn) io.AddFocusEvent(true);
+                break;
             case FocusOut:
                 cmdDown = altDown = false;  // a key let go in another window sends no release here
-                io.AddFocusEvent(false);
+                if (focus == ev.xfocus.window) focus = 0;
+                focusSeen = true;
+                if (!panesOn) io.AddFocusEvent(false);
                 break;
             case SelectionRequest: handleSelectionRequest(ev.xselectionrequest); break;
             case SelectionClear:
@@ -370,6 +607,10 @@ float NativeWindow::systemScale() { return 1.f; }
 
 NativeWindow::~NativeWindow() {
     if (!d->dpy) return;
+    if (d->panesOn) {
+        ImGui::DestroyPlatformWindows();
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
+    }
     if (d->gl) {
         ImGui_ImplOpenGL2_Shutdown();
         glXMakeCurrent(d->dpy, None, nullptr);
@@ -423,11 +664,12 @@ bool NativeWindow::create(const char* title, int w, int h, bool forceSoftware, s
     }
 
     XSetWindowAttributes swa{};
-    swa.colormap = XCreateColormap(d->dpy, root, d->visual, AllocNone);
+    swa.colormap = d->cmap = XCreateColormap(d->dpy, root, d->visual, AllocNone);
     swa.background_pixel = 0;
     swa.border_pixel = 0;
     swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
-                     PointerMotionMask | StructureNotifyMask | FocusChangeMask | LeaveWindowMask | PropertyChangeMask;
+                     PointerMotionMask | StructureNotifyMask | FocusChangeMask | EnterWindowMask | LeaveWindowMask |
+                     PropertyChangeMask;
     d->w = w;
     d->h = h;
     d->win = XCreateWindow(d->dpy, root, 0, 0, w, h, 0, d->depth, InputOutput, d->visual,
@@ -568,7 +810,11 @@ bool NativeWindow::pumpEvents(double timeoutSec) {
     while (XPending(d->dpy)) {
         XEvent ev;
         XNextEvent(d->dpy, &ev);
-        if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == d->wmDelete) return false;
+        if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == d->wmDelete) {
+            if (ev.xclient.window == d->win) return false;
+            if (Pane* p = d->paneOf(ev.xclient.window)) p->viewport->PlatformRequestClose = true;  // ImGui closes it
+            continue;
+        }
         d->handle(ev);
     }
     return true;
@@ -590,7 +836,113 @@ void NativeWindow::newFrame() {
     io.DeltaTime = dt > 0 ? dt : 1.f / 60.f;
     d->last = now;
     d->lastDraw = nullptr;
+    if (d->panesOn) d->updatePanes();
     if (d->gl) ImGui_ImplOpenGL2_NewFrame();
+}
+
+bool NativeWindow::enablePaneWindows() {
+    if (!d->dpy) return false;
+    // Without a window manager, a window has no title bar: the user could not
+    // move or close a pane. A window manager is the one that redirects the root window.
+    XWindowAttributes root;
+    if (!XGetWindowAttributes(d->dpy, DefaultRootWindow(d->dpy), &root) ||
+        !(root.all_event_masks & SubstructureRedirectMask)) {
+        LOG_INFO("x11", "no window manager: the tool panes stay in the main window");
+        return false;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_RendererHasViewports |
+                       ImGuiBackendFlags_HasMouseHoveredViewport;
+    // The callbacks have no user data of their own: the clipboard's is this window.
+    ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    static const auto self = [] { return (Impl*)ImGui::GetPlatformIO().Platform_ClipboardUserData; };
+    static const auto winOf = [](ImGuiViewport* vp) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        return p ? p->win : self()->win;
+    };
+    pio.Platform_CreateWindow = [](ImGuiViewport* vp) { self()->createPane(vp); };
+    pio.Platform_DestroyWindow = [](ImGuiViewport* vp) { self()->destroyPane(vp); };
+    pio.Platform_ShowWindow = [](ImGuiViewport* vp) { XMapRaised(self()->dpy, winOf(vp)); };
+    pio.Platform_GetWindowPos = [](ImGuiViewport* vp) {
+        Impl* d = self();
+        ImVec2 at = vp->Pos, size;
+        if (!vp->PlatformUserData) return ImVec2((float)d->mainX, (float)d->mainY);
+        d->geometry(winOf(vp), at, size);
+        return at;
+    };
+    pio.Platform_SetWindowPos = [](ImGuiViewport* vp, ImVec2 at) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        if (!p) return;
+        if (p->managed) self()->sizeHints(p, (int)at.x, (int)at.y, std::max(1, (int)vp->Size.x), std::max(1, (int)vp->Size.y));
+        XMoveWindow(self()->dpy, p->win, (int)at.x, (int)at.y);
+    };
+    pio.Platform_GetWindowSize = [](ImGuiViewport* vp) {
+        ImVec2 at, size = vp->Size;
+        self()->geometry(winOf(vp), at, size);
+        return size;
+    };
+    pio.Platform_SetWindowSize = [](ImGuiViewport* vp, ImVec2 size) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        if (!p) return;
+        const int w = std::max(1, (int)size.x), h = std::max(1, (int)size.y);
+        if (p->managed) self()->sizeHints(p, (int)vp->Pos.x, (int)vp->Pos.y, w, h);
+        XResizeWindow(self()->dpy, p->win, w, h);
+    };
+    pio.Platform_SetWindowFocus = [](ImGuiViewport* vp) {
+        Display* dpy = self()->dpy;
+        const auto* p = (Pane*)vp->PlatformUserData;
+        XRaiseWindow(dpy, winOf(vp));
+        XWindowAttributes a;  // the X server refuses the focus for a window that is not on the screen
+        if ((!p || p->managed) && XGetWindowAttributes(dpy, winOf(vp), &a) && a.map_state == IsViewable)
+            XSetInputFocus(dpy, winOf(vp), RevertToParent, self()->lastTime);
+    };
+    pio.Platform_GetWindowFocus = [](ImGuiViewport* vp) { return self()->focus == winOf(vp); };
+    pio.Platform_GetWindowMinimized = [](ImGuiViewport*) { return false; };  // the X server drops what it does not show
+    pio.Platform_SetWindowTitle = [](ImGuiViewport* vp, const char* title) { self()->nameWindow(winOf(vp), title); };
+    XSelectInput(d->dpy, DefaultRootWindow(d->dpy), StructureNotifyMask);  // the size of the screen
+    d->panesOn = true;
+    d->updatePanes();
+    return true;
+}
+
+void NativeWindow::renderPaneWindows() {
+    ImGui::UpdatePlatformWindows();
+    const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    bool drawn = false;
+    for (Pane* p : d->panes) {
+        const ImGuiViewport* vp = p->viewport;
+        if (!vp->DrawData) continue;
+        if (!d->gl) {
+            d->presentPane(p, bg);
+            continue;
+        }
+        // One context for all the windows: they have the same visual.
+        if (!glXMakeCurrent(d->dpy, p->win, d->glc)) continue;
+        drawn = true;
+        platform::glDrawFrame((int)vp->Size.x, (int)vp->Size.y, vp->DrawData, bg);
+        d->noVsync(p->win);
+        glXSwapBuffers(d->dpy, p->win);
+    }
+    if (drawn) glXMakeCurrent(d->dpy, d->win, d->glc);
+    XFlush(d->dpy);
+}
+
+void NativeWindow::readPane(ImGuiViewport* vp, int& w, int& h, std::vector<uint8_t>& rgb) {
+    w = h = 0;
+    auto* p = (Pane*)vp->PlatformUserData;
+    if (!p) return;
+    if (d->gl) {
+        if (!glXMakeCurrent(d->dpy, p->win, d->glc)) return;
+        w = (int)vp->Size.x;
+        h = (int)vp->Size.y;
+        platform::glReadFrame(w, h, vp->DrawData, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg), rgb);
+        glXMakeCurrent(d->dpy, d->win, d->glc);
+    } else if (p->w > 0) {
+        w = p->w;
+        h = p->h;
+        platform::swReadFrame(p->sw, w, h, rgb);
+    }
 }
 
 void NativeWindow::render(ImDrawData* dd, const ImVec4& c) {
@@ -604,12 +956,7 @@ void NativeWindow::render(ImDrawData* dd, const ImVec4& c) {
     uint32_t cc = (uint32_t)(c.x * 255) | ((uint32_t)(c.y * 255) << 8) | ((uint32_t)(c.z * 255) << 16) | 0xff000000u;
     d->sw.clear(cc);
     d->sw.render(dd);
-    const uint32_t* src = d->sw.pixels();
-    const size_t n = (size_t)d->w * d->h;
-    for (size_t i = 0; i < n; ++i) {
-        uint32_t p = src[i];
-        d->xbuf[i] = ((p & 0xff) << d->rshift) | (((p >> 8) & 0xff) << d->gshift) | (((p >> 16) & 0xff) << d->bshift);
-    }
+    d->toVisual(d->sw, d->xbuf);
     XPutImage(d->dpy, d->win, d->gc, d->ximg, 0, 0, 0, 0, d->w, d->h);
     XFlush(d->dpy);
 }
