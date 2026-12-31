@@ -1342,9 +1342,6 @@ target_link_libraries(pane_check PRIVATE imgui_implot wvt_os ${PLATFORM_LIBS} Th
 add_test(NAME pane_check COMMAND pane_check)
 add_test(NAME pane_check_software COMMAND pane_check --software)
 set_tests_properties(pane_check pane_check_software PROPERTIES SKIP_RETURN_CODE 77)
-if(WIN32)  # the two move the pointer
-  set_tests_properties(pane_check pane_check_software PROPERTIES RESOURCE_LOCK pointer)
-endif()
 
 # Open a session and save it again through wvt itself (issue #76): in a window
 # with an X server, else drawn in memory (--headless).
@@ -1368,6 +1365,11 @@ add_test(NAME analysis_cli COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DD
   -DMODE=cli -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
 add_test(NAME analysis_window COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DNATIVE=${WVT_COCOA} -DDIR=${CMAKE_BINARY_DIR}/analysis_window
   -DMODE=window -P ${CMAKE_SOURCE_DIR}/tools/analysis_run.cmake)
+if(WIN32)
+  # pane_check moves the pointer of the desktop. A window of a different test
+  # above its windows takes the pointer and the focus, so these run one at a time.
+  set_tests_properties(pane_check pane_check_software session_roundtrip analysis_window PROPERTIES RESOURCE_LOCK desktop)
+endif()
 # The configuration file (issue #88): the defaults written and shown without a file.
 add_test(NAME config_write COMMAND wvt --no-log-file --no-config --write-config -)
 add_test(NAME config_show COMMAND wvt --no-log-file --no-config --show-config)

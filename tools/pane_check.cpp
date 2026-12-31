@@ -24,6 +24,10 @@ static int g_fail = 0, g_ok = 0;
 static void check(bool ok, const char* what) {
     printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
     ok ? ++g_ok : ++g_fail;
+    if (ok || !ImGui::GetCurrentContext()) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    printf("      pointer %.0f,%.0f in viewport %08X (main %08X), focus %s\n", io.MousePos.x, io.MousePos.y,
+           io.MouseHoveredViewport, ImGui::GetMainViewport()->ID, io.AppFocusLost ? "lost" : "kept");
 }
 
 static int run(int argc, char** argv) {
