@@ -270,8 +270,9 @@ run cmake --build "$dir" -j "$jobs"
 if [ "$test" = 1 ]; then
     # Linux without a display: under xvfb-run when it is installed, so that the
     # checks that open a window run too (without one, they are skipped).
+    # -noreset: else Xvfb resets after each check, and can refuse the next one.
     if [ "$os" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-        run xvfb-run -a ctest --test-dir "$dir" --output-on-failure
+        run xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --test-dir "$dir" --output-on-failure
     else
         run ctest --test-dir "$dir" --output-on-failure
     fi

@@ -283,13 +283,14 @@ int main() {
         printf("no DISPLAY: skipped (run it under Xvfb)\n");
         return 77;
     }
-    if (Display* probe = XOpenDisplay(nullptr)) {
-        XCloseDisplay(probe);
-    } else {  // DISPLAY is set, but no X server answers
+    XInitThreads();  // before the first connection
+    // Open until wvt has its window: Xvfb resets when its last client goes, and
+    // can refuse the next one at that moment.
+    Display* probe = XOpenDisplay(nullptr);
+    if (!probe) {  // DISPLAY is set, but no X server answers
         printf("cannot open DISPLAY %s: skipped (run it under Xvfb)\n", getenv("DISPLAY"));
         return 77;
     }
-    XInitThreads();
     ImGui::CreateContext();
     PlatformWindow win;
     std::string err;
@@ -297,6 +298,7 @@ int main() {
         printf("cannot open the window: %s\n", err.c_str());
         return 1;
     }
+    XCloseDisplay(probe);
     win.pumpEvents(0.05);
     bool copyOk = false;
 
