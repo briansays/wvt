@@ -292,7 +292,7 @@ void App::drawSuppressWindow() {
     ImGui::SetNextWindowSize(ImVec2(std::min(fs * 64, vp->WorkSize.x - fs * 7), std::min(fs * 44, vp->WorkSize.y - fs * 6)),
                              ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + fs * 6, vp->WorkPos.y + fs * 5), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Suppression###suppress", &supOpen_, ImGuiWindowFlags_NoSavedSettings)) {
+    if (!beginPane("Suppression###suppress", &supOpen_)) {
         ImGui::End();
         return;
     }

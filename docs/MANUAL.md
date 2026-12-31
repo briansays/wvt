@@ -50,7 +50,7 @@ This manual has five parts:
 - libprotobuf, with the headers of its `.proto` parser. Refer to
   [WVT_WITH_PROTOBUF](#wvt_with_protobuf) to build without it.
 
-The repository contains Dear ImGui 1.91.9, ImPlot 0.16, miniaudio 0.11.25 and stb_image_write 1.16
+The repository contains Dear ImGui 1.91.9 (docking branch), ImPlot 0.16, miniaudio 0.11.25 and stb_image_write 1.16
 in `third_party/`. Thus the build does not need network access. The UI font is in the binary.
 
 #### Install the packages
@@ -1046,6 +1046,7 @@ cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 | `config_check` | Self-check for the configuration file parser |
 | `measure_check` | Self-check for the point measurements |
 | `analysis_check` | Self-check for the tools of the Analysis window |
+| `pane_check` | Self-check for the native windows of the tools. It needs a display |
 | `live_check` | Self-check for the detection of live signals, for the recordings that they start, and for the persistence spectrum |
 | `clipboard_check` | Self-check for the X11 clipboard. It needs an X server. Without one, CTest skips it. Not built on Windows or with the macOS Cocoa window |
 | `device_check` | Self-check for the device list and the sample rate rules |
@@ -1583,6 +1584,21 @@ The numbers in the picture are the numbers in the first column.
 | 6, 7 | **Left** | The waterfall settings: FFT size, window, dB range or auto. The ⚙ button has the overlap, averaging, rows, columns, colormap and peak hold. Below the settings are the spectrum of the current view, the waterfall, and its color bar |
 | 8, 9 | **Right** | The channel settings: on or off, offset, bandwidth, and *to peak*. The ⚙ button has the taps, decimation, squelch, maximum points and plot height. Below the settings are the I/Q, AM, FM and PM plots, which you can scroll. Each plot header has a show checkbox, a ⚙ button for the plot options, and the measurement readout. Thus no text covers the traces |
 | 10 | **Status bar** | The **Snapshot...** button (refer to [Plot snapshots](#plot-snapshots)). The values at the pointer: time, sample number, frequency, dB, AM, FM and PM. The marker ΔT, 1/ΔT and ΔF, and the point markers (P2 minus P1). `GPU <model>` or `CPU`, the renderer, and `computing... NN%` while wvt calculates the plots (the percentage done) |
+
+#### Tool windows
+
+Each tool opens in a window of its own: **Signal Generator**, **Audio**, **Analysis**,
+**Suppression**, **Export region**, **Save file session**, **Keyboard and mouse** and **About wvt**.
+You can put them next to the main window or on a different display.
+
+- The keyboard controls work in each window. For example, press `Ctrl+D` in the Analysis window to
+  open or close the audio window.
+- To close a tool, use the close button of its window, or its key again.
+- If you close the main window, wvt stops and closes all the windows.
+- On Linux, the window manager can put a window at a different place than wvt asks for. Without a
+  window manager (for example, `wvt-web` in a container), the tools open inside the main window.
+- With `--screenshot`, `--session-out` or `--headless`, the tools are also inside the main window.
+  Thus one picture shows them all.
 
 #### Menus
 
@@ -4019,8 +4035,8 @@ The arm setting resets after each transmission.
 Safety and limits:
 
 - The TX gain starts at 0 dB.
-- While wvt transmits, the window title, the menu bar (**TX ON**) and a large **STOP
-  TRANSMITTING** button show it.
+- While wvt transmits, the title and a red frame of the generator window, the menu bar (**TX ON**)
+  and a large **STOP TRANSMITTING** button show it.
 - If you close the generator window or stop wvt, the transmission stops.
 - You can change the center frequency during a transmission. If the device cannot tune to it, the
   transmitter stays on the last good frequency, and the field shows that frequency. If the device

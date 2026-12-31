@@ -31,6 +31,7 @@
 #include "common/log.h"
 #include "common/os.h"
 #include "imgui_impl_opengl2.h"
+#include "imgui_internal.h"  // the flags of the ImGui window of a viewport
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -43,6 +44,7 @@ namespace {
 inline LPCWSTR sysRes(LPCSTR id) { return MAKEINTRESOURCEW((WORD)(ULONG_PTR)id); }
 
 const wchar_t* kClassName = L"wvt_window";
+const wchar_t* kPaneClassName = L"wvt_pane";
 
 // The key of a WM_KEYDOWN / WM_KEYUP message. The left and right modifier
 // keys come from the scan code and the extended-key flag.
@@ -138,6 +140,52 @@ bool openClipboard(HWND hwnd) {
     return false;
 }
 
+// The native window of a tool pane, or of a menu, a list or a tooltip that does
+// not fit in its window (issue #190). ImGuiViewport::PlatformUserData.
+struct Pane {
+    NativeWindow::Impl* impl = nullptr;
+    ImGuiViewport* viewport = nullptr;
+    HWND hwnd = nullptr;
+    HDC hdc = nullptr;
+    DWORD style = 0, exStyle = 0;
+    bool decorated = false;
+    bool glReady = false;  // hdc has the pixel format of the main window
+    // The software renderer
+    SwRenderer sw;
+    std::vector<uint32_t> bgra;
+    int w = 0, h = 0;
+};
+
+// The software frame (R in the low byte) to a window (a DIB has B in the low byte).
+void presentFrame(HDC hdc, const SwRenderer& sw, std::vector<uint32_t>& bgra, int w, int h) {
+    const uint32_t* src = sw.pixels();
+    bgra.resize((size_t)w * h);
+    for (size_t i = 0; i < bgra.size(); ++i) {
+        const uint32_t p = src[i];
+        bgra[i] = ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff);
+    }
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;  // top row first
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, bgra.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
+}
+
+ImVec2 clientPos(HWND hwnd) {
+    POINT p{0, 0};
+    ClientToScreen(hwnd, &p);
+    return ImVec2((float)p.x, (float)p.y);
+}
+
+ImVec2 clientSize(HWND hwnd) {
+    RECT c{};
+    GetClientRect(hwnd, &c);
+    return ImVec2((float)(c.right - c.left), (float)(c.bottom - c.top));
+}
+
 }  // namespace
 
 struct NativeWindow::Impl {
@@ -154,9 +202,12 @@ struct NativeWindow::Impl {
     SwRenderer sw;
     SwTexture fontTex;
     std::vector<uint32_t> bgra;  // the software frame in the byte order of a DIB
-    BITMAPINFO bmi{};
     std::string clipIn;
-    bool mouseTracked = false;
+    HWND tracked = nullptr;  // the window of wvt with the pointer
+    // Pane windows (issue #190). ImGui then has the coordinates of the screen.
+    bool panesOn = false;
+    std::vector<Pane*> panes;
+    int pixelFormat = 0;
     int buttonsDown = 0;
     ImGuiMouseCursor cursor = ImGuiMouseCursor_COUNT;
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
@@ -165,13 +216,6 @@ struct NativeWindow::Impl {
         if (gl || w <= 0 || h <= 0) return;
         sw.resize(w, h);
         bgra.assign((size_t)w * h, 0);
-        bmi = {};
-        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bmi.bmiHeader.biWidth = w;
-        bmi.bmiHeader.biHeight = -h;  // top row first
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB;
     }
 
     void mods() {
@@ -201,7 +245,147 @@ struct NativeWindow::Impl {
         cursor = c;
     }
 
-    void button(int b, bool down) {
+    void updateMonitors() {
+        ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+        pio.Monitors.resize(0);
+        EnumDisplayMonitors(
+            nullptr, nullptr,
+            [](HMONITOR mon, HDC, LPRECT, LPARAM) -> BOOL {
+                MONITORINFO mi{};
+                mi.cbSize = sizeof mi;
+                if (!GetMonitorInfoW(mon, &mi)) return TRUE;
+                ImGuiPlatformMonitor m;
+                const RECT &a = mi.rcMonitor, &w = mi.rcWork;
+                m.MainPos = ImVec2((float)a.left, (float)a.top);
+                m.MainSize = ImVec2((float)(a.right - a.left), (float)(a.bottom - a.top));
+                m.WorkPos = ImVec2((float)w.left, (float)w.top);
+                m.WorkSize = ImVec2((float)(w.right - w.left), (float)(w.bottom - w.top));
+                auto& all = ImGui::GetPlatformIO().Monitors;
+                if (mi.dwFlags & MONITORINFOF_PRIMARY) all.push_front(m);
+                else all.push_back(m);
+                return TRUE;
+            },
+            0);
+        if (pio.Monitors.empty()) {
+            ImGuiPlatformMonitor m;
+            m.MainSize = m.WorkSize = ImVec2((float)GetSystemMetrics(SM_CXSCREEN), (float)GetSystemMetrics(SM_CYSCREEN));
+            pio.Monitors.push_back(m);
+        }
+    }
+
+    // Before each frame: where the user or Windows put the windows.
+    void updatePanes() {
+        updateMonitors();
+        const HWND f = GetFocus();
+        bool focus = f == hwnd;
+        ImGuiID hover = tracked == hwnd ? ImGui::GetMainViewport()->ID : 0;
+        for (Pane* p : panes) {
+            focus = focus || f == p->hwnd;
+            if (tracked == p->hwnd) hover = p->viewport->ID;
+            if (IsIconic(p->hwnd)) continue;
+            const ImVec2 at = clientPos(p->hwnd), size = clientSize(p->hwnd);
+            if (at.x != p->viewport->Pos.x || at.y != p->viewport->Pos.y) p->viewport->PlatformRequestMove = true;
+            if (size.x != p->viewport->Size.x || size.y != p->viewport->Size.y) p->viewport->PlatformRequestResize = true;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        // Not from each focus message: from one window of wvt to another, wvt keeps the focus.
+        io.AddFocusEvent(focus);
+        io.AddMouseViewportEvent(hover);
+    }
+
+    // The outer rectangle of a pane for its contents.
+    static RECT outer(const Pane* p, ImVec2 at, ImVec2 size) {
+        RECT r{(LONG)at.x, (LONG)at.y, (LONG)(at.x + std::max(1.f, size.x)), (LONG)(at.y + std::max(1.f, size.y))};
+        // The title bar has the scale of the display that the window is on.
+        using Fn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+        using Dpi = UINT(WINAPI*)(HWND);
+        static const HMODULE user = GetModuleHandleW(L"user32.dll");
+        static const Fn adjust = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(user, "AdjustWindowRectExForDpi")));
+        static const Dpi dpi = reinterpret_cast<Dpi>(reinterpret_cast<void*>(GetProcAddress(user, "GetDpiForWindow")));
+        if (adjust && dpi && p->hwnd) adjust(&r, p->style, FALSE, p->exStyle, dpi(p->hwnd));
+        else AdjustWindowRectEx(&r, p->style, FALSE, p->exStyle);
+        return r;
+    }
+
+    void createPane(ImGuiViewport* vp) {
+        auto* p = new Pane;
+        p->impl = this;
+        p->viewport = vp;
+        p->decorated = !(vp->Flags & ImGuiViewportFlags_NoDecoration);
+        if (p->decorated) {
+            const ImGuiWindow* iw = ((ImGuiViewportP*)vp)->Window;
+            p->style = WS_OVERLAPPEDWINDOW;
+            if (iw && (iw->Flags & (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize)))
+                p->style &= ~(DWORD)(WS_THICKFRAME | WS_MAXIMIZEBOX);
+            p->exStyle = WS_EX_APPWINDOW;
+        } else {  // a list or a menu: no title bar, and it does not take the keys
+            p->style = WS_POPUP;
+            p->exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+        }
+        const RECT r = outer(p, vp->Pos, vp->Size);
+        vp->PlatformUserData = p;
+        panes.push_back(p);
+        CreateWindowExW(p->exStyle, kPaneClassName, L"wvt", p->style, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                        nullptr, nullptr, GetModuleHandleW(nullptr), p);
+        if (!p->hwnd) {
+            LOG_ERROR("win32", "no window for a pane (error %lu)", (unsigned long)GetLastError());
+            return;
+        }
+        p->hdc = GetDC(p->hwnd);
+        if (gl) {
+            PIXELFORMATDESCRIPTOR pfd{};
+            DescribePixelFormat(hdc, pixelFormat, sizeof pfd, &pfd);
+            p->glReady = SetPixelFormat(p->hdc, pixelFormat, &pfd) != 0;
+            if (!p->glReady) LOG_ERROR("win32", "no OpenGL pixel format for the window of a pane");
+        }
+        vp->PlatformHandle = vp->PlatformHandleRaw = p->hwnd;
+    }
+
+    void destroyPane(ImGuiViewport* vp) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        vp->PlatformUserData = vp->PlatformHandle = vp->PlatformHandleRaw = nullptr;
+        if (!p) return;  // the main window
+        if (gl) wglMakeCurrent(hdc, glrc);
+        if (GetCapture() == p->hwnd) ReleaseCapture();
+        if (tracked == p->hwnd) tracked = nullptr;
+        panes.erase(std::find(panes.begin(), panes.end(), p));
+        if (p->hwnd) {
+            const bool active = GetForegroundWindow() == p->hwnd;
+            if (p->hdc) ReleaseDC(p->hwnd, p->hdc);
+            SetWindowLongPtrW(p->hwnd, GWLP_USERDATA, 0);
+            DestroyWindow(p->hwnd);
+            if (active && !closed) SetForegroundWindow(hwnd);
+        }
+        delete p;
+    }
+
+    static LRESULT CALLBACK paneProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        if (msg == WM_NCCREATE) {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+            static_cast<Pane*>(cs->lpCreateParams)->hwnd = hwnd;
+        }
+        auto* p = reinterpret_cast<Pane*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (!p) return DefWindowProcW(hwnd, msg, wp, lp);
+        switch (msg) {
+            case WM_CLOSE:
+                p->viewport->PlatformRequestClose = true;  // ImGui closes the pane, then its window
+                SetEvent(p->impl->wakeEvent);
+                return 0;
+            case WM_SIZE: return 0;        // updatePanes() reads it
+            case WM_DPICHANGED: return 0;  // as the main window, the UI keeps its scale; the pane keeps its size
+            case WM_MOUSEACTIVATE:
+                if (!p->decorated) return MA_NOACTIVATE;
+                break;
+            case WM_NCHITTEST:
+                if (p->viewport->Flags & ImGuiViewportFlags_NoInputs) return HTTRANSPARENT;
+                break;
+            default: break;
+        }
+        return p->impl->handle(hwnd, msg, wp, lp);
+    }
+
+    void button(HWND hwnd, int b, bool down) {
         ImGuiIO& io = ImGui::GetIO();
         mods();
         if (down) {
@@ -247,7 +431,8 @@ struct NativeWindow::Impl {
         CloseClipboard();
     }
 
-    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
+    // `hwnd`: the main window or the window of a pane.
+    LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (!ImGui::GetCurrentContext()) return DefWindowProcW(hwnd, msg, wp, lp);
         ImGuiIO& io = ImGui::GetIO();
         switch (msg) {
@@ -277,8 +462,12 @@ struct NativeWindow::Impl {
                              SWP_NOZORDER | SWP_NOACTIVATE);
                 return 0;
             }
-            case WM_SETFOCUS: io.AddFocusEvent(true); return 0;
-            case WM_KILLFOCUS: io.AddFocusEvent(false); return 0;
+            case WM_SETFOCUS:
+                if (!panesOn) io.AddFocusEvent(true);  // else updatePanes()
+                return 0;
+            case WM_KILLFOCUS:
+                if (!panesOn) io.AddFocusEvent(false);
+                return 0;
             case WM_SETCURSOR:
                 if (LOWORD(lp) == HTCLIENT) {
                     updateCursor();
@@ -286,25 +475,30 @@ struct NativeWindow::Impl {
                 }
                 break;
             case WM_MOUSEMOVE:
-                if (!mouseTracked) {
+                if (tracked != hwnd) {
                     TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd, 0};
-                    mouseTracked = TrackMouseEvent(&tme) != 0;
+                    if (TrackMouseEvent(&tme)) tracked = hwnd;
                 }
                 mods();
-                io.AddMousePosEvent((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+                {
+                    POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                    if (panesOn) ClientToScreen(hwnd, &at);
+                    io.AddMousePosEvent((float)at.x, (float)at.y);
+                }
                 return 0;
             case WM_MOUSELEAVE:
-                mouseTracked = false;
+                if (tracked != hwnd) return 0;  // the pointer is in another window of wvt now
+                tracked = nullptr;
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
                 return 0;
-            case WM_LBUTTONDOWN: button(0, true); return 0;
-            case WM_LBUTTONUP: button(0, false); return 0;
-            case WM_RBUTTONDOWN: button(1, true); return 0;
-            case WM_RBUTTONUP: button(1, false); return 0;
-            case WM_MBUTTONDOWN: button(2, true); return 0;
-            case WM_MBUTTONUP: button(2, false); return 0;
-            case WM_XBUTTONDOWN: button(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 3 : 4, true); return TRUE;
-            case WM_XBUTTONUP: button(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 3 : 4, false); return TRUE;
+            case WM_LBUTTONDOWN: button(hwnd, 0, true); return 0;
+            case WM_LBUTTONUP: button(hwnd, 0, false); return 0;
+            case WM_RBUTTONDOWN: button(hwnd, 1, true); return 0;
+            case WM_RBUTTONUP: button(hwnd, 1, false); return 0;
+            case WM_MBUTTONDOWN: button(hwnd, 2, true); return 0;
+            case WM_MBUTTONUP: button(hwnd, 2, false); return 0;
+            case WM_XBUTTONDOWN: button(hwnd, GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 3 : 4, true); return TRUE;
+            case WM_XBUTTONUP: button(hwnd, GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 3 : 4, false); return TRUE;
             case WM_CAPTURECHANGED:
                 buttonsDown = 0;
                 return 0;
@@ -349,7 +543,7 @@ struct NativeWindow::Impl {
             static_cast<Impl*>(cs->lpCreateParams)->hwnd = hwnd;
         }
         auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        return self ? self->handle(msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+        return self ? self->handle(hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
     }
 
     bool startGL(std::string& why) {
@@ -361,7 +555,7 @@ struct NativeWindow::Impl {
         pfd.cColorBits = 32;
         pfd.cAlphaBits = 8;
         pfd.iLayerType = PFD_MAIN_PLANE;
-        const int pf = ChoosePixelFormat(hdc, &pfd);
+        const int pf = pixelFormat = ChoosePixelFormat(hdc, &pfd);
         if (!pf || !SetPixelFormat(hdc, pf, &pfd)) {
             why = "no OpenGL pixel format";
             return false;
@@ -386,6 +580,11 @@ NativeWindow::NativeWindow() : d(new Impl) {}
 float NativeWindow::systemScale() { return os::displayScale(); }
 
 NativeWindow::~NativeWindow() {
+    if (d->panesOn) {
+        d->closed = true;
+        ImGui::DestroyPlatformWindows();
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
+    }
     if (d->gl) {
         ImGui_ImplOpenGL2_Shutdown();
         wglMakeCurrent(nullptr, nullptr);
@@ -533,7 +732,8 @@ void NativeWindow::newFrame() {
     d->last = now;
     d->lastDraw = nullptr;
     // The cursor of the last frame, if it changed and the mouse is in the window.
-    if (d->mouseTracked && ImGui::GetMouseCursor() != d->cursor) d->updateCursor();
+    if (d->panesOn) d->updatePanes();
+    if (d->tracked && ImGui::GetMouseCursor() != d->cursor) d->updateCursor();
     if (d->gl) ImGui_ImplOpenGL2_NewFrame();
 }
 
@@ -549,14 +749,120 @@ void NativeWindow::render(ImDrawData* dd, const ImVec4& c) {
     uint32_t cc = (uint32_t)(c.x * 255) | ((uint32_t)(c.y * 255) << 8) | ((uint32_t)(c.z * 255) << 16) | 0xff000000u;
     d->sw.clear(cc);
     d->sw.render(dd);
-    // RGBA with R in the low byte -> BGRA (a DIB has B in the low byte).
-    const uint32_t* src = d->sw.pixels();
-    const size_t n = (size_t)d->w * d->h;
-    for (size_t i = 0; i < n; ++i) {
-        const uint32_t p = src[i];
-        d->bgra[i] = ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff);
+    presentFrame(d->hdc, d->sw, d->bgra, d->w, d->h);
+}
+
+bool NativeWindow::enablePaneWindows() {
+    if (!d->hwnd) return false;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof wc;
+    wc.style = CS_OWNDC;
+    wc.lpfnWndProc = Impl::paneProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, sysRes(IDI_APPLICATION));
+    wc.hCursor = LoadCursorW(nullptr, sysRes(IDC_ARROW));
+    wc.lpszClassName = kPaneClassName;
+    static const bool registered = RegisterClassExW(&wc) != 0;
+    if (!registered) {
+        LOG_WARN("win32", "the tool panes stay in the main window (RegisterClassEx error %lu)", (unsigned long)GetLastError());
+        return false;
     }
-    StretchDIBits(d->hdc, 0, 0, d->w, d->h, 0, 0, d->w, d->h, d->bgra.data(), &d->bmi, DIB_RGB_COLORS, SRCCOPY);
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_RendererHasViewports |
+                       ImGuiBackendFlags_HasMouseHoveredViewport;
+    // The callbacks have no user data of their own: the clipboard's is this window.
+    ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    static const auto self = [] { return (Impl*)ImGui::GetPlatformIO().Platform_ClipboardUserData; };
+    static const auto winOf = [](ImGuiViewport* vp) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        return p ? p->hwnd : self()->hwnd;
+    };
+    pio.Platform_CreateWindow = [](ImGuiViewport* vp) { self()->createPane(vp); };
+    pio.Platform_DestroyWindow = [](ImGuiViewport* vp) { self()->destroyPane(vp); };
+    pio.Platform_ShowWindow = [](ImGuiViewport* vp) {
+        const auto* p = (Pane*)vp->PlatformUserData;
+        const bool focus = p && p->decorated && !(vp->Flags & ImGuiViewportFlags_NoFocusOnAppearing);
+        ShowWindow(winOf(vp), focus ? SW_SHOW : SW_SHOWNA);
+        if (focus) SetForegroundWindow(p->hwnd);
+    };
+    pio.Platform_GetWindowPos = [](ImGuiViewport* vp) { return clientPos(winOf(vp)); };
+    pio.Platform_SetWindowPos = [](ImGuiViewport* vp, ImVec2 at) {
+        const auto* p = (Pane*)vp->PlatformUserData;
+        if (!p) return;
+        const RECT r = Impl::outer(p, at, vp->Size);
+        SetWindowPos(p->hwnd, nullptr, r.left, r.top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+    };
+    pio.Platform_GetWindowSize = [](ImGuiViewport* vp) { return clientSize(winOf(vp)); };
+    pio.Platform_SetWindowSize = [](ImGuiViewport* vp, ImVec2 size) {
+        const auto* p = (Pane*)vp->PlatformUserData;
+        if (!p) return;
+        const RECT r = Impl::outer(p, vp->Pos, size);
+        SetWindowPos(p->hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+    };
+    pio.Platform_SetWindowFocus = [](ImGuiViewport* vp) {
+        const auto* p = (Pane*)vp->PlatformUserData;
+        BringWindowToTop(winOf(vp));
+        if (p && !p->decorated) return;
+        SetForegroundWindow(winOf(vp));
+        SetFocus(winOf(vp));
+    };
+    pio.Platform_GetWindowFocus = [](ImGuiViewport* vp) { return GetForegroundWindow() == winOf(vp); };
+    pio.Platform_GetWindowMinimized = [](ImGuiViewport* vp) { return IsIconic(winOf(vp)) != 0; };
+    pio.Platform_SetWindowTitle = [](ImGuiViewport* vp, const char* title) {
+        SetWindowTextW(winOf(vp), os::widen(title).c_str());
+    };
+    if (d->gl) {
+        // A swap does not wait for the display: with a wait for each window, the
+        // frame rate goes down with each open pane. pumpEvents() sets the rate.
+        using Fn = BOOL(WINAPI*)(int);
+        if (const auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(wglGetProcAddress("wglSwapIntervalEXT")))) fn(0);
+    }
+    d->panesOn = true;
+    d->updateMonitors();
+    return true;
+}
+
+void NativeWindow::renderPaneWindows() {
+    ImGui::UpdatePlatformWindows();
+    const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    bool drawn = false;
+    for (Pane* p : d->panes) {
+        const ImGuiViewport* vp = p->viewport;
+        if (!vp->DrawData || !p->hdc || IsIconic(p->hwnd)) continue;
+        const int w = std::max(1, (int)vp->Size.x), h = std::max(1, (int)vp->Size.y);
+        if (d->gl) {
+            // One context for all the windows: they have the same pixel format.
+            if (!p->glReady || !wglMakeCurrent(p->hdc, d->glrc)) continue;
+            drawn = true;
+            platform::glDrawFrame(w, h, vp->DrawData, bg);
+            SwapBuffers(p->hdc);
+            continue;
+        }
+        if (w != p->w || h != p->h) p->sw.resize(p->w = w, p->h = h);
+        p->sw.clear(ImGui::ColorConvertFloat4ToU32(bg));
+        p->sw.render(vp->DrawData);
+        presentFrame(p->hdc, p->sw, p->bgra, w, h);
+    }
+    if (drawn) wglMakeCurrent(d->hdc, d->glrc);
+}
+
+void NativeWindow::readPane(ImGuiViewport* vp, int& w, int& h, std::vector<uint8_t>& rgb) {
+    w = h = 0;
+    auto* p = (Pane*)vp->PlatformUserData;
+    if (!p) return;
+    if (d->gl) {
+        if (!p->glReady || !wglMakeCurrent(p->hdc, d->glrc)) return;
+        w = (int)vp->Size.x;
+        h = (int)vp->Size.y;
+        platform::glReadFrame(w, h, vp->DrawData, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg), rgb);
+        wglMakeCurrent(d->hdc, d->glrc);
+    } else if (p->w > 0) {
+        w = p->w;
+        h = p->h;
+        platform::swReadFrame(p->sw, w, h, rgb);
+    }
 }
 
 ImTextureID NativeWindow::createTexture(int w, int h, const uint32_t* rgba) {

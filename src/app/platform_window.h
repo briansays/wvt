@@ -43,6 +43,16 @@ public:
     // The scale of the display that the window is on now (macOS: 2 on a
     // Retina display, 1 on others). 0: the backend does not follow it.
     virtual float displayScale() const { return 0.f; }
+    // More native windows, for the tool panes (issue #190). False: the backend
+    // cannot make them, and the panes stay inside the main window.
+    virtual bool enablePaneWindows() { return false; }
+    // Draws the native windows of the panes, after render().
+    virtual void renderPaneWindows() {}
+    // As readFrame(), for the window of a pane.
+    virtual void readPane(ImGuiViewport*, int& w, int& h, std::vector<uint8_t>& rgb) {
+        w = h = 0;
+        rgb.clear();
+    }
 };
 
 // The window of the platform (platform_x11.cpp or platform_win32.cpp).
@@ -70,6 +80,9 @@ public:
     int height() const override;
     std::vector<std::string> takeOpenRequests() override;
     float displayScale() const override;
+    bool enablePaneWindows() override;
+    void renderPaneWindows() override;
+    void readPane(ImGuiViewport* vp, int& w, int& h, std::vector<uint8_t>& rgb) override;
 
     // The UI scale of the display, before a window exists: the Windows DPI
     // setting, the Retina backing scale on macOS (Cocoa), 1 on X11.
@@ -147,7 +160,17 @@ public:
     // does not follow it. main.cpp scales the UI when it changes.
     float displayScale() const;
 
+    // Each tool pane gets a native window (issue #190). Call it after create()
+    // and before the first frame. Without it, or when the backend cannot do it,
+    // the panes are inside the main window.
+    void enablePaneWindows();
+    bool paneWindows() const { return panes_; }
+    // The last frame of the window that `viewport` names: a pane, or the main
+    // window. False: there is no such window now.
+    bool readViewport(ImGuiID viewport, int& w, int& h, std::vector<uint8_t>& rgb);
+
 private:
     std::unique_ptr<WindowBackend> b_;
     bool headless_ = false;
+    bool panes_ = false;
 };

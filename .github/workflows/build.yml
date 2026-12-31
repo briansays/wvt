@@ -48,7 +48,8 @@ jobs:
         run: cmake --build build -j "$(nproc)"
       - name: Self-tests
         # Xvfb: clipboard_check needs an X server (it skips without one).
-        run: xvfb-run -a ctest --test-dir build --output-on-failure
+        # -noreset: as in scripts/build.sh.
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --test-dir build --output-on-failure
       - name: Command line
         run: |
           ./build/wvt --help > /dev/null

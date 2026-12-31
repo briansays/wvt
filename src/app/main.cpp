@@ -673,6 +673,12 @@ static void scaleImGuiWindows(float r) {
         w->Size = ImVec2(w->Size.x * r, w->Size.y * r);
         w->SizeFull = ImVec2(w->SizeFull.x * r, w->SizeFull.y * r);
     }
+    // With pane windows, the positions are from the corner of the first display,
+    // in pixels of the main window's scale: the native windows do not move.
+    if (!(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)) return;
+    for (ImGuiViewportP* v : GImGui->Viewports)
+        for (ImVec2* p : {&v->Pos, &v->Size, &v->LastPos, &v->LastSize, &v->LastPlatformPos, &v->LastPlatformSize})
+            *p = ImVec2(p->x * r, p->y * r);
 }
 
 #ifdef __APPLE__
@@ -1908,6 +1914,9 @@ int main(int argc, char** argv) {
     }
     LOG_INFO("main", "window %dx%d, scale %.2f, %s renderer", winW, winH, scale, win.rendererName());
 
+    // A picture or a session from the command line shows the panes in the main window.
+    if (shotPath.empty() && sessionOut.empty()) win.enablePaneWindows();
+
     int exitCode = 0;
     {
         App app(win, cfg);
@@ -1954,7 +1963,7 @@ int main(int argc, char** argv) {
         // size on the screen, also with --scale.
         float uiDisplayScale = startDisplayScale;
         auto lastActivity = std::chrono::steady_clock::now();
-        int frame = 0, idleFrames = 0;
+        int frame = 0, idleFrames = 0, viewports = 1;
         for (;;) {
             auto now = std::chrono::steady_clock::now();
             bool active = app.busy() || app.audioBusy() || now - lastActivity < std::chrono::milliseconds(600) ||
@@ -1972,6 +1981,12 @@ int main(int argc, char** argv) {
                 io.InputQueueCharacters.Size > 0 || ImGui::IsAnyMouseDown())
                 lastActivity = now;
             if (app.busy() || app.audioBusy()) lastActivity = now;
+            // A pane window opens, closes, moves or gets a new size in a few frames.
+            const auto& vps = GImGui->Viewports;
+            if (vps.Size != viewports) lastActivity = now;
+            viewports = vps.Size;
+            for (const ImGuiViewportP* v : vps)
+                if (v->PlatformRequestMove || v->PlatformRequestResize || v->PlatformRequestClose) lastActivity = now;
             if (const float ds = win.displayScale(); ds > 0 && std::fabs(ds - uiDisplayScale) > 0.01f) {
                 const float r = ds / uiDisplayScale;
                 const float ns = std::clamp(scale * r, 0.5f, 4.f);

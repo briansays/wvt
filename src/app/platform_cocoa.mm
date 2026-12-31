@@ -13,6 +13,13 @@
 // display), the size in points stays and the size in pixels changes:
 // displayScale() gives the new scale, and main.cpp scales the UI by the ratio.
 //
+// Tool panes (issue #190): each pane is a native window, a viewport of ImGui.
+// ImGui then has one coordinate space for all the windows: from the top left
+// corner of the first display, down, in points times the scale of the MAIN
+// window. A pane on a display with another scale has a framebuffer with the
+// pixels of that display, and ImGui's picture is scaled to it. Thus the text
+// has the same size on each display.
+//
 // The Command key is sent as Ctrl (io.ConfigMacOSXBehaviors stays false), as
 // the XQuartz build does (issues #72, #80): Command-C, -V, -G and Command-click
 // work as in docs/MANUAL.md. The Control key is also Ctrl.
@@ -37,6 +44,7 @@
 #include "app/sw_renderer.h"
 #include "common/log.h"
 #include "imgui_impl_opengl2.h"
+#include "imgui_internal.h"  // the flags of the ImGui window of a viewport
 
 // assets/wvt-icon.png (CMakeLists.txt): the Dock icon outside wvt.app.
 extern const unsigned char g_embedded_icon_png[];
@@ -170,7 +178,28 @@ NSEventModifierFlags flagOfKey(unsigned short k) {
 // The content view: it gets the mouse and key events and gives them to ImGui.
 @interface WvtView : NSView
 @property(nonatomic, assign) NativeWindow::Impl* impl;
+@property(nonatomic, assign) ImGuiViewport* viewport;  // of a pane; null: the main window
 @end
+
+@interface WvtPaneDelegate : NSObject <NSWindowDelegate>
+@property(nonatomic, assign) ImGuiViewport* viewport;
+@end
+
+namespace {
+// The native window of a tool pane, or of a menu, a list or a tooltip that does
+// not fit in its window. ImGuiViewport::PlatformUserData.
+struct Pane {
+    NSWindow* window = nil;
+    WvtView* view = nil;
+    WvtPaneDelegate* delegate = nil;
+    NSOpenGLContext* glc = nil;
+    bool attached = false;  // glc has the view (it needs a window on the screen)
+    int fbw = 0, fbh = 0;   // pixels
+    SwRenderer sw;
+    int sww = 0, swh = 0;
+    bool decorated = false;
+};
+}  // namespace
 
 // The window delegate, the application delegate and the menu target: close,
 // quit, focus, size and scale, and the files from Finder.
@@ -197,6 +226,90 @@ struct NativeWindow::Impl {
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
     std::string clipIn;
     ImGuiMouseCursor cursor = ImGuiMouseCursor_COUNT;
+    bool panes = false;  // each pane has a native window
+
+    // The coordinates of ImGui with pane windows, from a point on the screen
+    // (AppKit: from the bottom of the first display, up).
+    static double screenTop() {
+        NSArray<NSScreen*>* all = [NSScreen screens];
+        return [all count] ? NSMaxY([all[0] frame]) : 0;
+    }
+    ImVec2 toGlobal(NSPoint p) const { return ImVec2((float)(p.x * scale), (float)((screenTop() - p.y) * scale)); }
+    // The top left corner and the size of the contents of a window.
+    ImVec2 contentPos(NSWindow* win) const {
+        const NSRect c = [win contentRectForFrameRect:[win frame]];
+        const ImVec2 p = toGlobal(NSMakePoint(NSMinX(c), NSMaxY(c)));
+        return ImVec2(std::round(p.x), std::round(p.y));
+    }
+    ImVec2 contentSize(NSWindow* win) const {
+        const NSRect c = [win contentRectForFrameRect:[win frame]];
+        return ImVec2((float)std::lround(c.size.width * scale), (float)std::lround(c.size.height * scale));
+    }
+
+    // The view of wvt under the pointer; nil: another program or a title bar is there.
+    static WvtView* viewUnderPointer() {
+        const NSPoint m = [NSEvent mouseLocation];
+        const NSInteger n = [NSWindow windowNumberAtPoint:m belowWindowWithWindowNumber:0];
+        NSWindow* win = n > 0 ? [NSApp windowWithWindowNumber:n] : nil;
+        NSView* v = [win contentView];
+        if (![v isKindOfClass:[WvtView class]]) return nil;
+        return NSPointInRect(m, [win contentRectForFrameRect:[win frame]]) ? (WvtView*)v : nil;
+    }
+
+    void updateMonitors() {
+        ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+        pio.Monitors.resize(0);
+        for (NSScreen* s in [NSScreen screens]) {
+            const NSRect f = [s frame], v = [s visibleFrame];
+            ImGuiPlatformMonitor m;
+            m.MainPos = toGlobal(NSMakePoint(NSMinX(f), NSMaxY(f)));
+            m.MainSize = ImVec2((float)(f.size.width * scale), (float)(f.size.height * scale));
+            m.WorkPos = toGlobal(NSMakePoint(NSMinX(v), NSMaxY(v)));
+            m.WorkSize = ImVec2((float)(v.size.width * scale), (float)(v.size.height * scale));
+            m.DpiScale = 1.f;  // the scale of a pane is in its framebuffer
+            pio.Monitors.push_back(m);
+        }
+    }
+
+    // Before each frame: where the user or macOS put the windows, and the one
+    // with the pointer.
+    void updatePanes() {
+        updateMonitors();
+        bool key = [window isKeyWindow];
+        ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+        for (ImGuiViewport* vp : pio.Viewports) {
+            auto* p = (Pane*)vp->PlatformUserData;
+            if (!p) continue;
+            key = key || [p->window isKeyWindow];
+            // One pixel is a rounding of macOS, not a move.
+            const ImVec2 at = contentPos(p->window), size = contentSize(p->window);
+            if (std::fabs(at.x - vp->Pos.x) > 1.01f || std::fabs(at.y - vp->Pos.y) > 1.01f) vp->PlatformRequestMove = true;
+            if (std::fabs(size.x - vp->Size.x) > 1.01f || std::fabs(size.y - vp->Size.y) > 1.01f)
+                vp->PlatformRequestResize = true;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        // Not from the window notifications: from one window of wvt to another, wvt keeps the focus.
+        io.AddFocusEvent(key);
+        WvtView* v = viewUnderPointer();
+        io.AddMouseViewportEvent(!v ? 0 : v.viewport ? v.viewport->ID : ImGui::GetMainViewport()->ID);
+    }
+
+    // The size of a pane in the pixels of its display.
+    void updatePaneSize(Pane* p) {
+        const NSRect b = [p->view bounds];
+        const double s = p->window.backingScaleFactor > 0 ? p->window.backingScaleFactor : 1;
+        const int nw = std::max(1, (int)std::lround(b.size.width * s));
+        const int nh = std::max(1, (int)std::lround(b.size.height * s));
+        if (nw == p->fbw && nh == p->fbh) return;
+        p->fbw = nw;
+        p->fbh = nh;
+        if (p->attached) [p->glc update];
+    }
+
+    void createPane(ImGuiViewport* vp);
+    void destroyPane(ImGuiViewport* vp);
+    void showPane(ImGuiViewport* vp);
+    bool preparePaneGL(ImGuiViewport* vp);
 
     void updateSize() {
         const NSRect b = [view bounds];
@@ -219,6 +332,12 @@ struct NativeWindow::Impl {
     }
 
     void mousePos(NSEvent* e) {
+        if (panes) {
+            const NSPoint at = [e locationInWindow];
+            const ImVec2 g = toGlobal([e window] ? [[e window] convertPointToScreen:at] : at);
+            ImGui::GetIO().AddMousePosEvent(g.x, g.y);
+            return;
+        }
         const NSPoint p = [view convertPoint:[e locationInWindow] fromView:nil];  // flipped view: y down
         ImGui::GetIO().AddMousePosEvent((float)(p.x * scale), (float)(p.y * scale));
     }
@@ -285,7 +404,7 @@ struct NativeWindow::Impl {
     }
 
     // The software renderer's frame as the layer contents.
-    void presentSoftware() {
+    static void presentSoftware(const SwRenderer& sw, int w, int h, NSView* view) {
         const size_t bytes = (size_t)w * h * 4;
         CFDataRef data = CFDataCreate(nullptr, (const UInt8*)sw.pixels(), (CFIndex)bytes);
         CGDataProviderRef prov = CGDataProviderCreateWithCFData(data);
@@ -315,7 +434,7 @@ struct NativeWindow::Impl {
     if (_tracking) [self removeTrackingArea:_tracking];
     _tracking = [[NSTrackingArea alloc]
         initWithRect:[self bounds]
-             options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
+             options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveInActiveApp |
                      NSTrackingInVisibleRect
                owner:self
             userInfo:nil];
@@ -324,13 +443,19 @@ struct NativeWindow::Impl {
 }
 - (void)viewDidChangeBackingProperties {
     [super viewDidChangeBackingProperties];
-    if (self.impl) self.impl->updateSize();
+    if (self.impl && !self.viewport) self.impl->updateSize();
 }
 - (void)mouseMoved:(NSEvent*)e { self.impl->mods([e modifierFlags]); self.impl->mousePos(e); }
 - (void)mouseDragged:(NSEvent*)e { self.impl->mousePos(e); }
 - (void)rightMouseDragged:(NSEvent*)e { self.impl->mousePos(e); }
 - (void)otherMouseDragged:(NSEvent*)e { self.impl->mousePos(e); }
+- (void)mouseEntered:(NSEvent*)e {
+    // AppKit can set its own cursor on the way in: set the cursor of ImGui again.
+    if (self.impl->cursor != ImGuiMouseCursor_None) self.impl->cursor = ImGuiMouseCursor_COUNT;
+}
 - (void)mouseExited:(NSEvent*)e {
+    // To another window of wvt: that window sends the position.
+    if (self.impl->panes && NativeWindow::Impl::viewUnderPointer()) return;
     if (![NSEvent pressedMouseButtons]) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 }
 - (void)mouseDown:(NSEvent*)e { self.impl->mouseButton(e, true); }
@@ -391,11 +516,208 @@ struct NativeWindow::Impl {
 }
 - (void)windowDidResize:(NSNotification*)n { self.impl->updateSize(); }
 - (void)windowDidChangeBackingProperties:(NSNotification*)n { self.impl->updateSize(); }
-- (void)windowDidBecomeKey:(NSNotification*)n { ImGui::GetIO().AddFocusEvent(true); }
+- (void)windowDidBecomeKey:(NSNotification*)n {
+    if (!self.impl->panes) ImGui::GetIO().AddFocusEvent(true);
+}
 - (void)windowDidResignKey:(NSNotification*)n {
+    if (self.impl->panes) return;  // updatePanes()
     ImGui::GetIO().AddFocusEvent(false);  // ImGui then lets go of all the keys and buttons
 }
 @end
+
+@implementation WvtPaneDelegate
+- (BOOL)windowShouldClose:(NSWindow*)w {
+    if (self.viewport) self.viewport->PlatformRequestClose = true;  // ImGui closes the pane, then its window
+    return NO;
+}
+@end
+
+void NativeWindow::Impl::createPane(ImGuiViewport* vp) {
+    @autoreleasepool {
+        auto* p = new Pane;
+        vp->PlatformUserData = p;
+        p->decorated = !(vp->Flags & ImGuiViewportFlags_NoDecoration);
+        NSWindowStyleMask style = NSWindowStyleMaskBorderless;  // cannot take the keys from its parent
+        if (p->decorated) {
+            style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+            const ImGuiWindow* iw = ((ImGuiViewportP*)vp)->Window;
+            if (!iw || !(iw->Flags & (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize)))
+                style |= NSWindowStyleMaskResizable;
+        }
+        const NSRect r = NSMakeRect(vp->Pos.x / scale, screenTop() - (vp->Pos.y + vp->Size.y) / scale,
+                                    std::max(1.0, vp->Size.x / scale), std::max(1.0, vp->Size.y / scale));
+        p->window = [[NSWindow alloc] initWithContentRect:r
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+        [p->window setReleasedWhenClosed:NO];
+        [p->window setAcceptsMouseMovedEvents:YES];
+        [p->window setRestorable:NO];
+        // A pane opens on the space of a full-screen main window.
+        [p->window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenAuxiliary];
+        [p->window setAnimationBehavior:NSWindowAnimationBehaviorNone];
+        if (p->decorated) {
+            p->delegate = [[WvtPaneDelegate alloc] init];
+            p->delegate.viewport = vp;
+            [p->window setDelegate:p->delegate];
+        } else {
+            [p->window setLevel:NSFloatingWindowLevel];
+            [p->window setHidesOnDeactivate:YES];
+            [p->window setHasShadow:YES];
+        }
+        p->view = [[WvtView alloc] initWithFrame:NSMakeRect(0, 0, r.size.width, r.size.height)];
+        p->view.impl = this;
+        p->view.viewport = vp;
+        [p->view setWantsLayer:YES];
+        [p->view setWantsBestResolutionOpenGLSurface:YES];
+        [p->window setContentView:p->view];
+        [p->window makeFirstResponder:p->view];
+        if (gl) {
+            // The textures and the font are those of the main window.
+            p->glc = [[NSOpenGLContext alloc] initWithFormat:[glc pixelFormat] shareContext:glc];
+            if (!p->glc) LOG_ERROR("cocoa", "no OpenGL context for the window of a pane");
+        } else {
+            p->view.layer.contentsGravity = kCAGravityResize;
+        }
+    }
+}
+
+void NativeWindow::Impl::destroyPane(ImGuiViewport* vp) {
+    auto* p = (Pane*)vp->PlatformUserData;
+    vp->PlatformUserData = nullptr;
+    if (!p) return;  // the main window
+    @autoreleasepool {
+        const bool wasKey = [p->window isKeyWindow];
+        if (p->glc) {
+            [p->glc clearDrawable];
+            [glc makeCurrentContext];
+        }
+        p->view.viewport = nullptr;
+        p->delegate.viewport = nullptr;
+        [p->window setDelegate:nil];
+        [p->window close];
+        if (wasKey && !closeRequested) [window makeKeyWindow];
+    }
+    delete p;
+}
+
+void NativeWindow::Impl::showPane(ImGuiViewport* vp) {
+    auto* p = (Pane*)vp->PlatformUserData;
+    if (p->decorated && !(vp->Flags & ImGuiViewportFlags_NoFocusOnAppearing)) [p->window makeKeyAndOrderFront:nil];
+    else [p->window orderFront:nil];
+}
+
+// Makes the context of a pane current, and fits the frame of ImGui to its pixels.
+bool NativeWindow::Impl::preparePaneGL(ImGuiViewport* vp) {
+    auto* p = (Pane*)vp->PlatformUserData;
+    if (!p || !p->glc) return false;
+    if (!p->attached) {
+        [p->glc setView:p->view];
+        GLint zero = 0;
+        [p->glc setValues:&zero forParameter:NSOpenGLContextParameterSwapInterval];
+        p->attached = true;
+    }
+    updatePaneSize(p);
+    [p->glc makeCurrentContext];
+    ImDrawData* dd = vp->DrawData;
+    if (dd && dd->DisplaySize.x > 0 && dd->DisplaySize.y > 0)
+        dd->FramebufferScale = ImVec2(p->fbw / dd->DisplaySize.x, p->fbh / dd->DisplaySize.y);
+    return true;
+}
+
+bool NativeWindow::enablePaneWindows() {
+    if (!d->window) return false;
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_RendererHasViewports |
+                       ImGuiBackendFlags_HasMouseHoveredViewport;
+    // The callbacks have no user data of their own: the clipboard's is this window.
+    ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    static const auto self = [] { return (Impl*)ImGui::GetPlatformIO().Platform_ClipboardUserData; };
+    static const auto winOf = [](ImGuiViewport* vp) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        return p ? p->window : self()->window;
+    };
+    pio.Platform_CreateWindow = [](ImGuiViewport* vp) { self()->createPane(vp); };
+    pio.Platform_DestroyWindow = [](ImGuiViewport* vp) { self()->destroyPane(vp); };
+    pio.Platform_ShowWindow = [](ImGuiViewport* vp) { self()->showPane(vp); };
+    pio.Platform_GetWindowPos = [](ImGuiViewport* vp) { return self()->contentPos(winOf(vp)); };
+    pio.Platform_SetWindowPos = [](ImGuiViewport* vp, ImVec2 pos) {
+        NSWindow* w = winOf(vp);
+        const double s = self()->scale;
+        const NSRect c = [w contentRectForFrameRect:[w frame]];
+        const NSRect n = NSMakeRect(pos.x / s, Impl::screenTop() - pos.y / s - c.size.height, c.size.width, c.size.height);
+        [w setFrameOrigin:[w frameRectForContentRect:n].origin];
+    };
+    pio.Platform_GetWindowSize = [](ImGuiViewport* vp) { return self()->contentSize(winOf(vp)); };
+    pio.Platform_SetWindowSize = [](ImGuiViewport* vp, ImVec2 size) {
+        NSWindow* w = winOf(vp);
+        const double s = self()->scale;
+        const NSRect c = [w contentRectForFrameRect:[w frame]];
+        const double nw = std::max(1.0, size.x / s), nh = std::max(1.0, size.y / s);
+        // The top left corner stays.
+        [w setFrame:[w frameRectForContentRect:NSMakeRect(NSMinX(c), NSMaxY(c) - nh, nw, nh)] display:NO];
+    };
+    pio.Platform_SetWindowFocus = [](ImGuiViewport* vp) {
+        auto* p = (Pane*)vp->PlatformUserData;
+        if (p && !p->decorated) [p->window orderFront:nil];
+        else [winOf(vp) makeKeyAndOrderFront:nil];
+    };
+    pio.Platform_GetWindowFocus = [](ImGuiViewport* vp) { return (bool)[winOf(vp) isKeyWindow]; };
+    pio.Platform_GetWindowMinimized = [](ImGuiViewport* vp) { return (bool)[winOf(vp) isMiniaturized]; };
+    pio.Platform_SetWindowTitle = [](ImGuiViewport* vp, const char* title) {
+        @autoreleasepool {
+            NSString* t = [NSString stringWithUTF8String:title];
+            [winOf(vp) setTitle:t ? t : @"wvt"];
+        }
+    };
+    pio.Platform_UpdateWindow = [](ImGuiViewport* vp) {
+        [winOf(vp) setIgnoresMouseEvents:(vp->Flags & ImGuiViewportFlags_NoInputs) != 0];
+    };
+    d->panes = true;
+    d->updateMonitors();
+    return true;
+}
+
+void NativeWindow::renderPaneWindows() {
+    @autoreleasepool {
+        ImGui::UpdatePlatformWindows();
+        const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+        for (ImGuiViewport* vp : ImGui::GetPlatformIO().Viewports) {
+            auto* p = (Pane*)vp->PlatformUserData;
+            if (!p || !vp->DrawData || (vp->Flags & ImGuiViewportFlags_IsMinimized)) continue;
+            if (d->gl) {
+                if (!d->preparePaneGL(vp)) continue;
+                platform::glDrawFrame(p->fbw, p->fbh, vp->DrawData, bg);
+                [p->glc flushBuffer];
+                continue;
+            }
+            const int w = std::max(1, (int)vp->Size.x), h = std::max(1, (int)vp->Size.y);
+            if (w != p->sww || h != p->swh) p->sw.resize(p->sww = w, p->swh = h);
+            p->sw.clear(ImGui::GetColorU32(bg));
+            p->sw.render(vp->DrawData);
+            Impl::presentSoftware(p->sw, w, h, p->view);
+        }
+        if (d->gl) [d->glc makeCurrentContext];  // App makes its textures in it
+    }
+}
+
+void NativeWindow::readPane(ImGuiViewport* vp, int& w, int& h, std::vector<uint8_t>& rgb) {
+    w = h = 0;
+    auto* p = (Pane*)vp->PlatformUserData;
+    if (!p) return;
+    if (d->gl) {
+        if (!d->preparePaneGL(vp)) return;
+        w = p->fbw;
+        h = p->fbh;
+        platform::glReadFrame(w, h, vp->DrawData, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg), rgb);
+        [d->glc makeCurrentContext];
+    } else if (p->sww > 0) {
+        w = p->sww;
+        h = p->swh;
+        platform::swReadFrame(p->sw, w, h, rgb);
+    }
+}
 
 namespace {
 
@@ -423,6 +745,12 @@ NativeWindow::NativeWindow() : d(new Impl) {}
 
 NativeWindow::~NativeWindow() {
     if (!d->window) return;
+    if (d->panes) {
+        d->closeRequested = true;
+        ImGui::DestroyPlatformWindows();
+        d->panes = false;
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
+    }
     if (d->gl) {
         [d->glc makeCurrentContext];
         ImGui_ImplOpenGL2_Shutdown();
@@ -447,6 +775,7 @@ bool NativeWindow::create(const char* title, int w, int h, bool forceSoftware, s
         [NSApplication sharedApplication];
         // A normal app: a Dock icon, the menu bar, Command-Tab.
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSWindow setAllowsAutomaticWindowTabbing:NO];  // a pane is not a tab of the main window
         if (![NSApp mainMenu]) {
             d->delegate = [[WvtWindowDelegate alloc] init];
             makeMenu(d->delegate);
@@ -592,8 +921,8 @@ bool NativeWindow::pumpEvents(double timeoutSec) {
             }
             // AppKit does not send a key release to the view while Command is
             // down: give it to the view directly.
-            if ([e type] == NSEventTypeKeyUp && [e window] == d->window) {
-                [d->view keyUp:e];
+            if ([e type] == NSEventTypeKeyUp && [[[e window] contentView] isKindOfClass:[WvtView class]]) {
+                [[[e window] contentView] keyUp:e];
                 continue;
             }
             [NSApp sendEvent:e];
@@ -629,6 +958,7 @@ void NativeWindow::newFrame() {
     io.DeltaTime = dt > 0 ? dt : 1.f / 60.f;
     d->last = now;
     d->lastDraw = nullptr;
+    if (d->panes) d->updatePanes();
     d->updateCursor();
     if (d->gl) ImGui_ImplOpenGL2_NewFrame();
 }
@@ -645,7 +975,7 @@ void NativeWindow::render(ImDrawData* dd, const ImVec4& c) {
     uint32_t cc = (uint32_t)(c.x * 255) | ((uint32_t)(c.y * 255) << 8) | ((uint32_t)(c.z * 255) << 16) | 0xff000000u;
     d->sw.clear(cc);
     d->sw.render(dd);
-    d->presentSoftware();
+    Impl::presentSoftware(d->sw, d->w, d->h, d->view);
 }
 
 ImTextureID NativeWindow::createTexture(int w, int h, const uint32_t* rgba) {

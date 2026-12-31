@@ -196,7 +196,7 @@ void App::drawSessionWindow() {
     if (!sessOpen_) return;
     const float fs = ImGui::GetFontSize();
     ImGui::SetNextWindowSize(ImVec2(fs * 34, 0), ImGuiCond_Appearing);
-    if (ImGui::Begin("Save file session###session", &sessOpen_, ImGuiWindowFlags_NoSavedSettings)) {
+    if (beginPane("Save file session###session", &sessOpen_)) {
         ImGui::TextWrapped("Saves the recording, its format, rate and segment, the view, the plot settings, the channel, "
                            "the markers and the bookmarks. To open it again, use File > Open file... or type its "
                            "path in the File box.");

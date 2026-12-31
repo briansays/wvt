@@ -19,7 +19,18 @@ void PlatformWindow::setTitle(const std::string& title) {
 }
 bool PlatformWindow::pumpEvents(double timeoutSec) { return b_->pumpEvents(timeoutSec); }
 void PlatformWindow::newFrame() { b_->newFrame(); }
-void PlatformWindow::render(ImDrawData* dd, const ImVec4& clear) { b_->render(dd, clear); }
+void PlatformWindow::render(ImDrawData* dd, const ImVec4& clear) {
+    b_->render(dd, clear);
+    if (panes_) b_->renderPaneWindows();
+}
+void PlatformWindow::enablePaneWindows() { panes_ = b_ && b_->enablePaneWindows(); }
+bool PlatformWindow::readViewport(ImGuiID viewport, int& w, int& h, std::vector<uint8_t>& rgb) {
+    ImGuiViewport* vp = ImGui::FindViewportByID(viewport);
+    if (!vp || !vp->DrawData) return false;
+    if (vp == ImGui::GetMainViewport()) b_->readFrame(w, h, rgb);
+    else b_->readPane(vp, w, h, rgb);
+    return w > 0 && h > 0;
+}
 void PlatformWindow::wake() {
     if (b_) b_->wake();
 }

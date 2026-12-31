@@ -237,8 +237,7 @@ void App::drawHelpWindows() {
     const float fs = ImGui::GetFontSize();
     if (helpOpen_) {
         ImGui::SetNextWindowSize(ImVec2(fs * 34, 0), ImGuiCond_Appearing);
-        if (ImGui::Begin("Keyboard and mouse###help", &helpOpen_,
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (beginPane("Keyboard and mouse###help", &helpOpen_, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::SeparatorText("File mode");
             keyTable("##kfile", kFileKeys, std::size(kFileKeys));
             ImGui::SeparatorText("Everywhere");
@@ -255,8 +254,7 @@ void App::drawHelpWindows() {
         ImGui::End();
     }
     if (aboutOpen_) {
-        if (ImGui::Begin("About wvt###about", &aboutOpen_,
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (beginPane("About wvt###about", &aboutOpen_, ImGuiWindowFlags_AlwaysAutoResize)) {
             if (!avatarTried_) {  // decode once; without it the window just has no picture
                 avatarTried_ = true;
                 int w = 0, h = 0, n = 0;

@@ -159,12 +159,20 @@ void App::drawSigGenWindow() {
     const bool txOn = tx_ && tx_->running();
     if (txOn) ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.55f, 0.12f, 0.12f, 1.f));
     if (txOn) ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.45f, 0.10f, 0.10f, 1.f));
-    const bool open = ImGui::Begin(txOn ? "Signal Generator - TRANSMITTING###siggen" : "Signal Generator###siggen", &sgOpen_,
-                                   ImGuiWindowFlags_NoSavedSettings);
+    const bool open = beginPane(txOn ? "Signal Generator - TRANSMITTING###siggen" : "Signal Generator###siggen", &sgOpen_);
     if (txOn) ImGui::PopStyleColor(2);
     if (!open) {
         ImGui::End();
         return;
+    }
+    if (txOn && win_.paneWindows()) {
+        // The title bar of the system cannot be red: a red frame, which moves no control.
+        const ImGuiViewport* own = ImGui::GetWindowViewport();
+        const float t = std::max(2.f, std::round(fs * 0.25f));
+        ImGui::GetForegroundDrawList(ImGui::GetWindowViewport())
+            ->AddRect(ImVec2(own->Pos.x + t / 2, own->Pos.y + t / 2),
+                      ImVec2(own->Pos.x + own->Size.x - t / 2, own->Pos.y + own->Size.y - t / 2),
+                      IM_COL32(220, 40, 40, 255), 0.f, 0, t);
     }
 
     // --- output selector ---
