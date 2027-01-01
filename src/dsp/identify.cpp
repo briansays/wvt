@@ -22,6 +22,7 @@ double quantile(std::vector<double> v, double q) {
 double medianSpread(const std::vector<double>& v, double& spread) {
     const double m = quantile(v, 0.5);
     std::vector<double> d;
+    d.reserve(v.size());
     for (double x : v) d.push_back(std::abs(x - m));
     spread = m > 0 ? quantile(d, 0.8) / m : NAN;
     return m;
@@ -491,6 +492,7 @@ bool identifyMeasure(const std::vector<cf>& y, const IdentInput& in, IdentRes& o
     f.allKurt = kurtosis(z.data(), (int64_t)z.size(), all);
     if (!f.gated && f.allKurt > 3.5 && findRuns(z, smooth, true, runs) && runs.size() >= 4) {
         std::vector<double> len;
+        len.reserve(runs.size());
         for (const Run& u : runs) len.push_back((double)u.len());
         double spread = 1;
         medianSpread(len, spread);
@@ -502,6 +504,7 @@ bool identifyMeasure(const std::vector<cf>& y, const IdentInput& in, IdentRes& o
         double S = 0;
         const int64_t edge = q.len() / 8;
         std::vector<double> len;
+        len.reserve(runs.size());
         for (const Run& u : runs) len.push_back((double)u.len() * f.bwHz / rate);
         if (runs.size() >= 3 && quantile(len, 0.5) < 60 && kurtosis(&z[(size_t)(q.a + edge)], q.len() - 2 * edge, S) > 1.6) f.gated = false;
     }
