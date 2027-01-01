@@ -17,6 +17,7 @@
 #include "common/os.h"
 #include "dsp/detect.h"
 #include "io/recorder.h"
+#include "dsp/identify.h"
 #include "io/sigmf_annotate.h"
 
 namespace {
@@ -182,6 +183,7 @@ void App::pollAnalysis() {
         const int k = (int)r->req.kind;
         if (k >= 0 && k < kAnaKinds) anRes_[k] = r;
         if (r->req.kind == AnaKind::Detect) anDetSel_ = -1;
+        if (r->req.kind == AnaKind::Identify) anIdentSel_ = 0;
         // A new result can have the address of an old one.
         for (AnTex& t : anTex_) t.key = nullptr;
         anBitsFor_ = nullptr;
@@ -589,6 +591,7 @@ void App::drawAnalysisWindow() {
     InputSI("##anmax", &anMaxSamples_, "", emW(8), 4);
     ImGui::SetItemTooltip("The most samples that the histogram, constellation, correlation, symbol,\n"
                           "cyclostationary, demodulation and phase noise tabs hold in memory (8 bytes each).\n"
+                          "The Identify tab uses at most 4 M of them.\n"
                           "The measurement, spectrum, pulse and detection tabs read the whole region in blocks.");
 
     AnaRegion reg;
@@ -702,7 +705,8 @@ void App::drawAnalysisWindow() {
         const bool cut = res->used < res->wanted;
         ImGui::TextDisabled("%s samples in %.0f ms%s%s", fmtSI((double)res->used, "", 4).c_str(), res->seconds * 1e3,
                             res->gpu ? " (FFTs on the GPU)" : "",
-                            cut ? "  (the first part of the region only: see Max samples)" : "");
+                            !cut ? "" : req.kind == AnaKind::Identify && res->used >= kIdentSamples
+                                ? "  (the first part of the region only)" : "  (the first part of the region only: see Max samples)");
     } else {
         ImGui::TextDisabled(" ");
     }
@@ -719,6 +723,7 @@ void App::drawAnalysisWindow() {
         case AnaKind::Symbols: drawAnSymbols(fresh ? res.get() : nullptr); break;
         case AnaKind::PhaseNoise: drawAnPhaseNoise(fresh ? res.get() : nullptr); break;
         case AnaKind::RangeDoppler: drawAnRangeDoppler(fresh ? res.get() : nullptr); break;
+        case AnaKind::Identify: drawAnIdentify(fresh ? res.get() : nullptr); break;
         case AnaKind::Cyclo: drawAnCyclo(fresh ? res.get() : nullptr); break;
         case AnaKind::Demod: drawAnDemod(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
         case AnaKind::Detect: drawAnDetect(res && res->err.empty() && (ready || anStale_) ? res.get() : nullptr); break;
@@ -2225,6 +2230,112 @@ void App::drawSymbolError(const AnaRes& r, float w, float h) {
 }
 
 // ---------------------------------------------------------------------------
+// Identification: a best guess of what the signal is
+// ---------------------------------------------------------------------------
+void App::drawAnIdentify(const AnaRes* r) {
+    ImGui::TextWrapped("A best guess for one signal. Put the region and the channel filter on it, or select it on the Detection tab.");
+    if (!r) return;
+    const IdentRes& d = r->ident;
+    const IdentFeatures& f = d.feat;
+    const float fs = ImGui::GetFontSize();
+    for (const std::string& t : d.notes) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kColWarn);
+        ImGui::TextWrapped("%s", t.c_str());
+        ImGui::PopStyleColor();
+    }
+    const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetContentRegionAvail().y;
+    const int nf = (int)d.forms.size(), nm = (int)d.matches.size();
+    anIdentSel_ = std::clamp(anIdentSel_, 0, std::max(0, nf + nm - 1));
+    if (ImGui::BeginChild("##anidl", ImVec2(w * 0.55f, h))) {
+        // One list of guesses: a click on one shows why. `first`: its place in both lists.
+        auto list = [&](const char* id, const char* head, int first, int n, auto text, auto level) {
+            if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) return;
+            ImGui::TableSetupColumn(head, ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Confidence", ImGuiTableColumnFlags_WidthFixed, emW(12));
+            ImGui::TableHeadersRow();
+            for (int i = 0; i < n; ++i) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(first + i);
+                if (ImGui::Selectable("##anids", anIdentSel_ == first + i, ImGuiSelectableFlags_SpanAllColumns)) anIdentSel_ = first + i;
+                ImGui::PopID();
+                ImGui::SameLine(0, 0);
+                ImGui::TextUnformatted(text(i).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(identLevelName(level(i)));
+            }
+            ImGui::EndTable();
+        };
+        if (nf) {
+            list("##anidf", "Form of the signal", 0, nf, [&](int i) { return d.forms[i].text; }, [&](int i) { return d.forms[i].level; });
+        } else {
+            ImGui::TextUnformatted("Unknown: no form fits the signal.");
+        }
+        ImGui::Spacing();
+        if (nm) {
+            list("##anidm", "Known signals that fit", nf, nm,
+                 [&](int i) { return d.matches[i].name + " (" + d.matches[i].where + ")"; }, [&](int i) { return d.matches[i].level; });
+        } else {
+            ImGui::TextDisabled("No known signal fits the form, the bandwidth and the frequency.");
+        }
+        if (nf + nm) {
+            ImGui::SeparatorText("Why");
+            const auto& why = anIdentSel_ < nf ? d.forms[anIdentSel_].why : d.matches[anIdentSel_ - nf].why;
+            for (const std::string& t : why) {
+                ImGui::Bullet();
+                ImGui::TextWrapped("%s", t.c_str());
+            }
+        }
+        if (ImGui::Button("Copy##anidc")) ImGui::SetClipboardText(analysisReport(*r).c_str());
+        ImGui::SetItemTooltip("The guesses, the reasons and the measured values as text");
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    if (ImGui::BeginChild("##anidr", ImVec2(0, h))) {
+        if (ImGui::BeginTable("##anidt", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            readout("Center", fmtSI(f.centerHz, "Hz", 9));
+            readout("Bandwidth", fmtSI(f.bwHz, "Hz", 4), "99 % of the power, without the noise");
+            readout("SNR", dbText(f.snrDb, "dB"), "In this bandwidth");
+            readout("Envelope kurtosis", numText(f.envKurt, "%.2f"), "1 = constant, 2 = like noise. The noise is removed.");
+            readout("Strongest line", numText(100 * f.carrierFrac, "%.1f %%"), "Its part of the power");
+            const IdentForm top = d.forms.empty() ? IdentForm::Count : d.forms[0].form;
+            const bool data = top >= IdentForm::OOK && top <= IdentForm::QAM;
+            if (std::isfinite(f.rate) && (data || top == IdentForm::Count)) {
+                readout("Symbol rate", fmtSI(f.rate, "Bd", 6), "The strongest clock. A line that is not far over the median can be chance.");
+                readout("Clock line", dbText(f.rateLineDb, "dB"), "Over the median of the range");
+            }
+            if (f.fskLevels) readout("Frequency levels", std::to_string(f.fskLevels) + ", " + fmtSI(f.fskSpacingHz, "Hz", 4) + " apart");
+            if (f.bursts) {
+                readout("Bursts", std::to_string(f.bursts));
+                readout("Burst width", fmtSI(f.widthS, "s", 4), "The median");
+                if (std::isfinite(f.priS)) readout("Burst to burst", fmtSI(f.priS, "s", 4), "The median of the time from start to start");
+                readout("Time on", numText(100 * f.duty, "%.3g %%"));
+            }
+            ImGui::EndTable();
+        }
+        if (ImPlot::BeginPlot("##anidp", ImVec2(-1, std::max(ImGui::GetContentRegionAvail().y, fs * 10)), ImPlotFlags_NoLegend)) {
+            const ImPlotCond cond = anFitFor_[(int)AnaKind::Identify] != r ? ImPlotCond_Always : ImPlotCond_Once;
+            anFitFor_[(int)AnaKind::Identify] = r;
+            ImPlot::SetupAxes("Frequency", "dBFS/bin");
+            ImPlot::SetupAxisFormat(ImAxis_X1, formatValueSI, (void*)"Hz");
+            setupSpacedTicksSI(ImAxis_X1, "Hz");
+            double lo = 0, hi = 0;
+            finiteRange(d.psdDb, 5, lo, hi);
+            if (!d.f.empty()) ImPlot::SetupAxisLimits(ImAxis_X1, d.f.front(), d.f.back(), cond);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, lo, hi, cond);
+            ImPlot::SetNextLineStyle(kColA);
+            ImPlot::PlotLine("Spectrum", d.f.data(), d.psdDb.data(), (int)d.f.size());
+            const double band[2] = {f.centerHz - f.bwHz / 2, f.centerHz + f.bwHz / 2};
+            ImPlot::SetNextLineStyle(kColC);
+            ImPlot::PlotInfLines("Bandwidth", band, 2);
+            snapNotePlot(SnapPlot::Analysis);
+            ImPlot::EndPlot();
+        }
+    }
+    ImGui::EndChild();
+}
+
+// ---------------------------------------------------------------------------
 // Signal detection
 // ---------------------------------------------------------------------------
 void App::saveDetectAnnotations(const AnaRes& r) {
@@ -2310,6 +2421,7 @@ void App::drawAnDetect(const AnaRes* r) {
         const AnaRegion g = detectRegion(r->req.reg, d, d.sig[i], k, segS0_, segS1_);
         select(i);
         tune(i);
+        setChannel(g.chanOffset, g.chanBw);  // wider for the identification
         tMarkers_ = true;
         tm1_ = (double)g.s0 / fs_;
         tm2_ = (double)g.s1 / fs_;
@@ -2324,8 +2436,8 @@ void App::drawAnDetect(const AnaRes* r) {
                           "The other tabs then analyze that signal alone. Double-click a row to do the same.");
     ImGui::SameLine();
     labelled("Analyze");
-    for (const AnaKind k : {AnaKind::Pulses, AnaKind::Symbols, AnaKind::Demod}) {
-        if (k != AnaKind::Pulses) ImGui::SameLine();
+    for (const AnaKind k : {AnaKind::Identify, AnaKind::Pulses, AnaKind::Symbols, AnaKind::Demod}) {
+        if (k != AnaKind::Identify) ImGui::SameLine();
         if (ImGui::Button((std::string(anaKindLabel(k)) + "##anto").c_str())) analyzeWith(anDetSel_, k);
         ImGui::SetItemTooltip("Analyze the selected signal alone on this tab: puts the time markers on its time\n"
                               "and the channel filter on its band. The list stays on the Detection tab.");

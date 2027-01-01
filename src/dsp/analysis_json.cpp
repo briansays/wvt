@@ -4,6 +4,7 @@
 
 #include "common/json.h"
 #include "dsp/analysis.h"
+#include "dsp/identify.h"
 
 namespace {
 
@@ -269,6 +270,33 @@ std::string analysisReportJson(const AnaRes& r) {
                                {"bandwidth_hz", u.bw()}, {"power_dbfs", u.powerDb}, {"peak_dbfs_bin", u.peakDb},
                                {"snr_db", u.snrDb}};
             });
+            break;
+        }
+        case AnaKind::Identify: {
+            const IdentRes& d = r.ident;
+            for (const auto& [key, v] : identValues(d.feat)) o.num(key, v);
+            auto list = [](const std::vector<std::string>& v) {
+                std::string a = "[";
+                for (size_t i = 0; i < v.size(); ++i) a += (i ? ", " : "") + jsonQuote(v[i]);
+                return a + "]";
+            };
+            std::string a = "[";
+            for (size_t i = 0; i < d.forms.size(); ++i) {
+                const IdentGuess& g = d.forms[i];
+                a += std::string(i ? "," : "") + "\n      {\"form\": " + jsonQuote(identFormKey(g.form)) + ", \"text\": " +
+                     jsonQuote(g.text) + ", \"confidence\": " + jsonQuote(identLevelName(g.level)) + ", \"score\": " +
+                     jsonNumber(g.score) + ", \"reasons\": " + list(g.why) + "}";
+            }
+            o.raw("forms", a + (d.forms.empty() ? "]" : "\n    ]"));
+            a = "[";
+            for (size_t i = 0; i < d.matches.size(); ++i) {
+                const IdentMatch& m = d.matches[i];
+                a += std::string(i ? "," : "") + "\n      {\"name\": " + jsonQuote(m.name) + ", \"where\": " + jsonQuote(m.where) +
+                     ", \"confidence\": " + jsonQuote(identLevelName(m.level)) + ", \"score\": " + jsonNumber(m.score) +
+                     ", \"reasons\": " + list(m.why) + "}";
+            }
+            o.raw("matches", a + (d.matches.empty() ? "]" : "\n    ]"));
+            o.raw("notes", list(d.notes));
             break;
         }
         default: break;
