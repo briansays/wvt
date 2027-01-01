@@ -1408,6 +1408,13 @@ if(WVT_ZMQ_OK)
   add_test(NAME zmq_cli_loopback_udp COMMAND ${CMAKE_COMMAND} -DWVT=$<TARGET_FILE:wvt> -DSCHEME=udp://
     -DDIR=${CMAKE_BINARY_DIR}/zmq_cli_loopback_udp -P ${CMAKE_SOURCE_DIR}/tools/zmq_cli.cmake)
 endif()
+# These must keep up with a stream in real time. They run alone: identify_check
+# uses all the processors for a minute, and then a stream loses samples.
+foreach(_t zmq_cli_loopback zmq_cli_loopback_udp bb_check)
+  if(TEST ${_t})
+    set_tests_properties(${_t} PROPERTIES RUN_SERIAL TRUE)
+  endif()
+endforeach()
 
 # ---------------------------------------------------------------------------
 # libFuzzer targets for the parsers of user-supplied text (issue #53), clang
