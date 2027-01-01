@@ -1163,6 +1163,16 @@ void testDetectThen() {
     auto ry = run(y);
     check(near(ry->sym.rate, 10e3, 20), fmt("symbol rate of the FSK burst %.1f (10000)", ry->sym.rate));
 
+    AnaReq d = request(AnaKind::Identify, src, n);
+    d.reg = detectRegion(r->req.reg, r->detect, *fsk, AnaKind::Identify, 0, n);
+    auto rd = run(d);
+    check(!rd->ident.forms.empty() && rd->ident.forms[0].form == IdentForm::FSK2 && near(rd->ident.feat.rate, 10e3, 20),
+          "identified: the FSK burst is " + (rd->ident.forms.empty() ? "unknown" : rd->ident.forms[0].text));
+    d.reg = detectRegion(r->req.reg, r->detect, *pul, AnaKind::Identify, 0, n);
+    auto rq = run(d);
+    check(!rq->ident.forms.empty() && rq->ident.forms[0].form == IdentForm::Pulsed && near(rq->ident.feat.priS, 2.5e-3, 1e-5),
+          "identified: the pulse train is " + (rq->ident.forms.empty() ? "unknown" : rq->ident.forms[0].text));
+
     AnaReq m = request(AnaKind::Demod, src, n);
     m.reg = detectRegion(r->req.reg, r->detect, *fsk, AnaKind::Demod, 0, n);
     m.digital.mode = (int)DemodMode::FSK;

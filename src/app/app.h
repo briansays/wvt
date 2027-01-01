@@ -287,6 +287,7 @@ private:
     void drawAnDetect(const AnaRes* r);
     void drawAnPhaseNoise(const AnaRes* r);
     void drawAnRangeDoppler(const AnaRes* r);
+    void drawAnIdentify(const AnaRes* r);
     // Writes the signals of r into the recording's .sigmf-meta as annotations (issue #121).
     void saveDetectAnnotations(const AnaRes& r);
     void setAnnotations(std::vector<SigmfAnnotation> a);
@@ -599,6 +600,7 @@ private:
     // The detection list stays after a click on a signal moves the view or the
     // channel (which change the region); anStale_: the region is not that of the result shown.
     bool anDetHold_ = false, anStale_ = false;
+    int anIdentSel_ = 0;     // the guess whose reasons show on the Identify tab
     bool anDemHold_ = false;  // the same for a symbol on the Demodulation tab
     int anSymSel_ = -1, anErrShow_ = 0;  // the selected symbol; the error plot: 0 EVM, 1 magnitude, 2 phase
     void drawSymbolError(const AnaRes& r, float w, float h);

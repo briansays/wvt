@@ -86,7 +86,9 @@ void detectImage(const DetectGrid& g, DetectRes& d);
 // The region and channel filter to analyze one signal `u` of `d` with another
 // kind (issue #121): g (the region that d is for) with the time of the signal
 // in [lo, hi) and a channel on its band (20 % wider). For the pulses, the time
-// has a margin, so that the first and last edges and some noise are in it.
+// has a margin, so that the first and last edges and some noise are in it. For
+// the identification too, and the channel is 50 % wider: it measures the noise
+// beside the signal.
 AnaRegion detectRegion(const AnaRegion& g, const DetectRes& d, const Detection& u, AnaKind kind, int64_t lo, int64_t hi);
 
 // The core:generator of the annotations that wvt writes for detected signals.

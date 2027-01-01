@@ -1,6 +1,7 @@
 #include "dsp/analysis.h"
 
 #include "dsp/detect.h"
+#include "dsp/identify.h"
 
 #include "common/log.h"  // WVT_PRINTF
 #include "common/ui_util.h"
@@ -2100,6 +2101,25 @@ bool doDetect(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, A
     return !cancelled();
 }
 
+// --------------------------------------------------------------------------
+// Identification (the steps are in identify.cpp)
+// --------------------------------------------------------------------------
+bool doIdentify(const AnaReq& r, const ChannelReader& rd, int64_t j0, int64_t n, AnaRes& res, const CancelFn& cancelled,
+                Progress* progress) {
+    std::vector<cf> y;
+    if (!readAll(rd, j0, n, y, cancelled, progress)) return false;
+    IdentInput in;
+    in.rate = rd.rate();
+    in.center = rd.center();
+    in.haveCenter = r.reg.src.fc > 0;
+    if (r.reg.chanEnable) {
+        in.chanBw = std::min(r.reg.chanBw, r.reg.src.fs);
+        in.taps = rd.taps();
+        in.filterRate = r.reg.src.fs;
+    }
+    return identifySignal(y, in, res.ident, res.err, cancelled);
+}
+
 }  // namespace
 
 // --------------------------------------------------------------------------
@@ -2212,13 +2232,14 @@ double strongestLine(const std::vector<float>& v, double fs, double lo, double h
 
 const char* anaKindName(AnaKind k) {
     static const char* n[] = {"measure", "spectrum", "histogram", "constellation", "pulses",
-                              "correlation", "symbols", "cyclo", "demod", "detect", "phasenoise", "rangedoppler"};
+                              "correlation", "symbols", "cyclo", "demod", "detect", "phasenoise", "rangedoppler",
+                              "identify"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 const char* anaKindLabel(AnaKind k) {
     static const char* n[] = {"Measurements", "Spectrum", "Histograms", "Constellation", "Pulses",
                               "Correlation", "Symbols", "Cyclostationary", "Demodulation", "Detection", "Phase noise",
-                              "Range-Doppler"};
+                              "Range-Doppler", "Identify"};
     return (int)k >= 0 && (int)k < kAnaKinds ? n[(int)k] : "";
 }
 bool anaKindFromName(const std::string& s, AnaKind& out) {
@@ -2734,7 +2755,8 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
     }
     const bool streams = r.kind == AnaKind::Measure || r.kind == AnaKind::Spectrum || r.kind == AnaKind::Pulses ||
                          r.kind == AnaKind::Detect || r.kind == AnaKind::RangeDoppler;
-    const int64_t n = streams ? res->wanted : std::min(res->wanted, std::max<int64_t>(16, g.maxSamples));
+    const int64_t most = r.kind == AnaKind::Identify ? std::min(g.maxSamples, kIdentSamples) : g.maxSamples;
+    const int64_t n = streams ? res->wanted : std::min(res->wanted, std::max<int64_t>(16, most));
     res->used = n;
     bool ok = true;
     switch (r.kind) {
@@ -2753,6 +2775,7 @@ std::shared_ptr<AnaRes> computeAnalysis(const AnaReq& r, const CancelFn& cancell
         case AnaKind::Detect: ok = doDetect(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::PhaseNoise: ok = doPhaseNoise(r, rd, j0, n, *res, cancelled, progress); break;
         case AnaKind::RangeDoppler: ok = doRangeDoppler(r, rd, j0, n, *res, cancelled, progress); break;
+        case AnaKind::Identify: ok = doIdentify(r, rd, j0, n, *res, cancelled, progress); break;
         default: res->err = "Unknown analysis."; break;
     }
     if (!ok) return nullptr;
@@ -2967,6 +2990,24 @@ std::string analysisReport(const AnaRes& r) {
             for (const Detection& s : d.sig)
                 o.line("%.9f,%.9f,%.9g,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f", s.t0, s.t1, s.duration(), s.fCenter, s.fLo,
                        s.fHi, s.bw(), s.powerDb, s.peakDb, s.snrDb);
+            break;
+        }
+        case AnaKind::Identify: {
+            const IdentRes& d = r.ident;
+            for (const auto& [key, v] : identValues(d.feat)) o.line("# %s=%.10g", key, v);
+            for (const std::string& t : d.notes) o.line("# note: %s", t.c_str());
+            if (d.forms.empty()) o.line("# unknown: no form fits");
+            auto why = [](const std::vector<std::string>& w) {
+                std::string t;
+                for (const std::string& x : w) t += (t.empty() ? "" : "; ") + x;
+                return t;
+            };
+            o.line("guess,confidence,score,what,reasons");
+            for (const IdentGuess& g : d.forms)
+                o.line("form,%s,%.3f,\"%s\",\"%s\"", identLevelName(g.level), g.score, g.text.c_str(), why(g.why).c_str());
+            for (const IdentMatch& m : d.matches)
+                o.line("known,%s,%.3f,\"%s (%s)\",\"%s\"", identLevelName(m.level), m.score, m.name.c_str(), m.where.c_str(),
+                       why(m.why).c_str());
             break;
         }
         default: break;

@@ -927,7 +927,8 @@ int main(int argc, char** argv) {
     cli.add(nullptr, "--session-out", "F", "open the file and options, write a file session to F and exit", text(sessionOut));
     cli.add(nullptr, "--analyze", "KIND",
             "open the Analysis window on this tab: measure | spectrum | histogram |\n"
-            "constellation | pulses | correlation | symbols | cyclo | demod | detect | phasenoise | rangedoppler\n"
+            "constellation | pulses | correlation | symbols | cyclo | demod | detect | phasenoise | rangedoppler |\n"
+            "identify\n"
             "(with --analyze-out: no window; the region is --view, else the segment)",
             [&](const char* v) {
                 if (!anaKindFromName(v, analyzeKind)) return bad("--analyze: unknown kind '%s'", v);

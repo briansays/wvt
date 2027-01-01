@@ -20,7 +20,8 @@ wvt has these other functions:
   file.
 - **Region export:** wvt writes a time range, and as an option a frequency band, to a new file.
 - **Signal analysis:** wvt measures a part of a recording, finds the signals in it, finds and
-  measures pulses, finds the symbol rate, and demodulates OOK, FSK, BPSK and QPSK to bits.
+  measures pulses, finds the symbol rate, and demodulates OOK, FSK, BPSK and QPSK to bits. It also
+  gives a best guess of what a signal is.
 - **Signal suppression:** wvt finds the signals that match RF parameters, highlights them, and
   attenuates or removes them in an exported copy of the recording.
 - **GPU processing:** wvt can do the signal processing on an NVIDIA GPU (CUDA) or an Apple GPU
@@ -1046,6 +1047,7 @@ cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 | `config_check` | Self-check for the configuration file parser |
 | `measure_check` | Self-check for the point measurements |
 | `analysis_check` | Self-check for the tools of the Analysis window |
+| `identify_check` | Self-check for the identification of signals |
 | `pane_check` | Self-check for the native windows of the tools. It needs a display |
 | `live_check` | Self-check for the detection of live signals, for the recordings that they start, and for the persistence spectrum |
 | `clipboard_check` | Self-check for the X11 clipboard. It needs an X server. Without one, CTest skips it. Not built on Windows or with the macOS Cocoa window |
@@ -2348,9 +2350,10 @@ The plot shows the spectrogram of the region, with a box on each signal. Click a
 show the signal in the file viewer. **Tune channel** (or a double-click on a row) sets the
 viewer's channel filter to the selected signal, with 20 % more than its bandwidth.
 
-**Pulses**, **Symbols** and **Demodulation** analyze the selected signal alone on that tab. Each
-one sets the channel filter as **Tune channel** does, puts the time markers (T1 and T2) on the
-time of the signal, and selects them as the region. For **Pulses**, the time has a margin of 10 %
+**Identify**, **Pulses**, **Symbols** and **Demodulation** analyze the selected signal alone on that
+tab. Each one sets the channel filter as **Tune channel** does, puts the time markers (T1 and T2) on
+the time of the signal, and selects them as the region. For **Identify**, the channel is 50 % wider
+than the signal, to measure the noise. For **Identify** and **Pulses**, the time has a margin of 10 %
 of the duration (2 rows or more), so that the first and the last edge are in it. To change the
 region, drag the markers. The list stays on the **Detection** tab, for the next signal.
 
@@ -2475,11 +2478,47 @@ The map has these limits:
 For the steps of the calculation, refer to
 [The range-Doppler calculations](#the-range-doppler-calculations).
 
+#### Signal identification
+
+The **Identify** tab gives a best guess of what a signal is. It looks at one signal. Thus select the
+signal on the **Detection** tab and click **Identify** there, or put the region and the channel
+filter on the signal.
+
+The tab has two lists, the best guess first:
+
+| List | Description |
+|---|---|
+| **Form of the signal** | What the samples show: for example `2-FSK, 9.6 kBd, 4.8 kHz between the levels`. The forms are: carrier, AM, FM, SSB voice, OOK, 2-FSK, 4-FSK, BPSK, QPSK, 8-PSK, QAM, OFDM, chirp, pulses, and a signal like noise |
+| **Known signals that fit** | The signals in wvt's table that have this form, this bandwidth and this frequency: for example `AIS (ships)` |
+
+Click a guess to see the reasons for it under **Why**. The right side shows the values that wvt
+measured and the spectrum that it used. **Copy** copies all of it as text.
+
+**Confidence** is `low`, `medium` or `high`. It shows how well the values fit. It is not a
+probability.
+
+- The second list is less sure than the first. A frequency band shows which signals are usual
+  there, not which signal is there. A known signal gets `high` only when its symbol rate or its
+  subcarrier spacing also fits.
+- The center frequency of the file must be correct. Without a center frequency, wvt compares only
+  signals with a known symbol rate or subcarrier spacing.
+- The table has common signals only, and many of them are for one region of the world. The
+  **Identify** tab cannot find a signal that is not in the table.
+- `Unknown` is a correct answer. wvt gives it when no form fits.
+- A weak signal (an SNR less than about 10 dB), a short region, fading, or two signals in one channel
+  can give a wrong form. wvt shows a note for a low SNR, for a short region, and when it finds more
+  than one signal.
+- FM or AM without sound looks like a carrier.
+- wvt does not tell QPSK from pi/4-DQPSK, or 16-QAM from 64-QAM. MSK and GMSK show as 2-FSK.
+
+To check a guess, use the **Symbols** and **Demodulation** tabs. For the steps of the calculation,
+refer to [The identification calculations](#the-identification-calculations).
+
 #### Analysis on the command line
 
 | Option | Function |
 |---|---|
-| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod`, `detect`, `phasenoise` or `rangedoppler` |
+| `--analyze KIND` | Open the Analysis window on a tab. `KIND` is `measure`, `spectrum`, `histogram`, `constellation`, `pulses`, `correlation`, `symbols`, `cyclo`, `demod`, `detect`, `phasenoise`, `rangedoppler` or `identify` |
 | `--analyze-out F` | With `--analyze`: do not open a window. Write the result to `F` as text, then stop. `-` writes it to the terminal |
 | `--analyze-format text\|json` | The format of `--analyze-out`. The default is JSON when `F` ends in `.json`, else text. Refer to [The JSON result](#the-json-result) |
 | `--analyze-opt K=V,...` | The settings of the tab. Refer to the table below |
@@ -2542,6 +2581,7 @@ wvt cap.sigmf-meta --analyze detect --analyze-out - --analyze-annotate
 wvt cap.sigmf-meta --analyze detect --analyze-out signals.json
 wvt cap.sigmf-meta --chan 300k:150k --analyze phasenoise --analyze-opt offsets=100:10k --analyze-out -
 wvt radar.sigmf-meta --analyze rangedoppler --analyze-opt pulses=128,remove-zero=1 --analyze-out points.csv
+wvt cap.sigmf-meta --chan 300k:25k --analyze identify --analyze-out -
 ```
 
 ##### The JSON result
@@ -4912,6 +4952,34 @@ amplitude changes by more than 25 % RMS, or the phase error is more than 1 rad.
 
 The FFTs of the matched filter and of the Doppler can use the GPU.
 
+#### The identification calculations
+
+The identification uses rules. It is not trained on recordings. It uses at most 4 M samples of the
+channel.
+
+1. **Band.** wvt calculates the spectrum and corrects it for the channel filter. The noise floor
+   comes from the 10th percentile of the bins. The bandwidth has 99 % of the power over the floor.
+   If a carrier has most of the power, the band is that of its sidebands.
+2. **Bursts.** wvt filters the signal to its band. If the power has an on and an off level, wvt
+   measures the bursts: number, width, and time from start to start. The next steps use the longest
+   burst.
+3. **Envelope.** The kurtosis is the mean of |x|^4 divided by the square of the mean of |x|^2,
+   without the noise. It is 1 for a constant envelope (FM, FSK, a chirp) and 2 for a signal like
+   noise (OFDM).
+4. **Carrier.** For a strong carrier, wvt compares the power of the sidebands with the changes of the
+   envelope. In AM, the sidebands change the envelope. In FM, they do not.
+5. **Chirp.** wvt measures the slope of the frequency over windows of different lengths. A chirp has
+   the same slope most of the time.
+6. **Symbols.** wvt looks for a symbol clock with four detectors. For each rate that it finds, it
+   examines the symbols. FSK has 2 or 4 frequency levels at equal distances. PSK has phase steps
+   that fit 2, 4 or 8 phases. QAM has more than one amplitude.
+7. **Cyclic prefix.** In OFDM, parts of the signal repeat after the useful symbol time. The
+   autocorrelation shows this time, and the subcarrier spacing is 1 divided by it.
+8. **Forms.** Each form gets a score from 0 to 1 from these values. From 0.75, the confidence is
+   `high`, and from 0.45 `medium`. It is at most `medium` if the next form has nearly the same score.
+9. **Known signals.** wvt compares the form, the frequency, the bandwidth, the symbol rate, the
+   subcarrier spacing and the pulse width with a table (`src/dsp/identify_known.cpp`).
+
 #### The analysis self-checks
 
 - `build/analysis_check` tests each tool on signals with known values. Most of the signals come
@@ -4920,6 +4988,8 @@ The FFTs of the matched filter and of the Doppler can use the GPU.
   tones, a short burst and a chirp that crosses the tone. It also tests each stage of detection
   apart, on spectrograms that it makes: the noise floor with tones and bursts, a carrier and a chirp
   that crosses it, a gap in a carrier, the measurements of a known signal, and the picture.
+- `build/identify_check` identifies made-up signals of 14 forms at four SNRs, noise, and some known
+  signals. `build/identify_check --table 50` shows how often each form is right.
 - For the range-Doppler map: a coherent pulse train with echoes at known delays, Doppler frequencies
   and levels, with each reference, with zero Doppler removed and with fewer pulses. It also checks
   the messages for a stagger, a missing pulse, a pulse that is not at its place, a gap in the

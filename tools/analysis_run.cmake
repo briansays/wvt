@@ -6,7 +6,7 @@
 #                each tab draws its result. In a window with an X server
 #                (Xvfb in CI) or a Windows desktop; else in memory (--headless).
 # -DWVT=<wvt> -DDIR=<scratch folder> -DMODE=cli|window
-set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect phasenoise rangedoppler)
+set(KINDS measure spectrum histogram constellation pulses correlation symbols cyclo demod detect phasenoise rangedoppler identify)
 set(_draw --software)
 # NATIVE=1: the Cocoa window on macOS, which needs no DISPLAY.
 if(NOT DEFINED ENV{DISPLAY} AND NOT CMAKE_HOST_WIN32 AND NOT NATIVE)
@@ -40,6 +40,10 @@ if(MODE STREQUAL "cli")
   file(READ ${DIR}/pulses.csv text)
   if(NOT text MATCHES "# pulses=99 ")
     message(FATAL_ERROR "--analyze pulses: not 99 pulses (the first starts at sample 0):\n${text}")
+  endif()
+  file(READ ${DIR}/identify.csv text)
+  if(NOT text MATCHES "\nform,(high|medium),[0-9.]+,\"Pulses, [^\n]*PRI 100 us")
+    message(FATAL_ERROR "--analyze identify: the pulse train is not pulses with a PRI of 100 us:\n${text}")
   endif()
   # JSON (issue #121): each kind parses (string(JSON) needs CMake 3.19)
   if(NOT CMAKE_VERSION VERSION_LESS 3.19)

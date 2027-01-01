@@ -18,7 +18,8 @@
 #include "dsp/engine.h"
 
 enum class AnaKind : int {
-    Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, PhaseNoise, RangeDoppler, Count
+    Measure = 0, Spectrum, Histogram, Constellation, Pulses, Correlation, Symbols, Cyclo, Demod, Detect, PhaseNoise, RangeDoppler, Identify,
+    Count
 };
 constexpr int kAnaKinds = (int)AnaKind::Count;
 // "measure", "spectrum", ... (the --analyze names), and the tab labels.
@@ -420,6 +421,64 @@ struct RangeDopplerRes {
     double rangeOf(double s) const;
 };
 
+// --- identification --------------------------------------------------------
+// A best guess of what one signal is, in two parts that are not equally sure:
+// the form of the signal (from its samples: "2-FSK, 9600 Bd"), and the known
+// kinds of signal that have this form at this frequency (from a table).
+// identify.h has the steps; docs/MANUAL.md, "The identification calculations".
+enum class IdentForm : int {
+    Carrier = 0, AM, FM, OOK, FSK2, FSK4, BPSK, QPSK, PSK8, QAM, OFDM, NoiseLike, SSB, Chirp, Pulsed, Count
+};
+const char* identFormName(IdentForm f);  // "2-FSK"
+const char* identFormKey(IdentForm f);   // "fsk2", for the reports
+// How sure: in words, not in percent, because nothing was calibrated.
+enum class IdentLevel : int { Low = 0, Medium, High };
+const char* identLevelName(IdentLevel l);  // "low", "medium", "high"
+
+// What was measured. NaN: not measured, or not found.
+struct IdentFeatures {
+    double centerHz = NAN, bwHz = NAN;     // the band of the signal (absolute Hz), 99 % of its power without the noise
+    double snrDb = NAN;                    // in that band
+    double seconds = 0;                    // the length that the form was measured on (one burst when there are bursts)
+    double carrierFrac = NAN;              // the power in the strongest line / the power of the signal
+    double amShare = NAN;                  // the part of the sidebands that is in the envelope: 1 = AM, 0 = FM
+    double envKurt = NAN;                  // mean |x|^4 / (mean |x|^2)^2 without the noise: 1 = constant, 2 = like noise
+    double allKurt = NAN;                  // the same over the region, with the time that the signal is off
+    bool gated = false;                    // it goes on and off in the region
+    int bursts = 0;                        // the times that it is on
+    double duty = NAN, widthS = NAN, priS = NAN;  // the medians over the bursts
+    double widthSpread = NAN, priSpread = NAN;    // the median difference from them, relative
+    double rate = NAN, rateLineDb = NAN;   // the symbol rate, and its line over the median
+    int fskLevels = 0;                     // 2 or 4 when the frequency has levels
+    double fskSpacingHz = NAN, fskError = NAN;    // between the levels; RMS distance to them over half the spacing
+    double pskR[4] = {NAN, NAN, NAN, NAN};  // how well the phase steps fit 1, 2, 4, 8 phases (0 to 1)
+    double symKurt = NAN;                  // envKurt at the symbol centers: 1 = one amplitude, 1.3 = 16-QAM
+    double chirpHzPerS = NAN, chirpFit = NAN;     // the size of the slope, and the fraction of the time that has it
+    int chirpDir = 0;                      // 1 up, -1 down, 0 both
+    double ofdmUsefulS = NAN, ofdmCorr = NAN, ofdmSigma = NAN;  // the repeat of the cyclic prefix: lag, size, size over the noise
+    int islands = 1;                       // separate bands that have power
+};
+struct IdentGuess {
+    IdentForm form = IdentForm::Carrier;
+    double score = 0;                      // 0 to 1, only to rank them
+    IdentLevel level = IdentLevel::Low;
+    std::string text;                      // "2-FSK, 9.6 kBd, 4.8 kHz between the levels"
+    std::vector<std::string> why;
+};
+struct IdentMatch {
+    std::string name, where;               // "AIS (ships)", "worldwide"
+    double score = 0;
+    IdentLevel level = IdentLevel::Low;
+    std::vector<std::string> why;
+};
+struct IdentRes {
+    IdentFeatures feat;
+    std::vector<IdentGuess> forms;     // the best first; empty = unknown
+    std::vector<IdentMatch> matches;   // the best first; empty = nothing in the table fits
+    std::vector<std::string> notes;    // what limits the result
+    std::vector<double> f, psdDb;      // the spectrum it used (absolute Hz, dBFS in a bin)
+};
+
 struct AnaReq {
     AnaKind kind = AnaKind::Measure;
     AnaRegion reg;
@@ -459,6 +518,7 @@ struct AnaRes {
     DetectRes detect;
     PhaseNoiseRes phase;
     RangeDopplerRes rdop;
+    IdentRes ident;
 };
 
 // r with only the settings of r.kind (the others at their defaults), so that
