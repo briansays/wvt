@@ -9,6 +9,7 @@
 #include "dsp/analysis.h"
 #include "dsp/engine.h"
 #include "dsp/extract.h"
+#include "dsp/identify_scan.h"
 #include "dsp/measure.h"
 #include "dsp/suppress.h"
 #include "imgui.h"
@@ -101,6 +102,9 @@ public:
         supOpen_ = true;
     }
     bool suppressionBusy() const;
+    // Labels each signal in the view with a best guess of what it is (--identify).
+    void identifyView();
+    bool identifyBusy() const;
 
 private:
     // UI sections
@@ -246,6 +250,14 @@ private:
     void drawSuppressPicture(const char* id, bool after, float w, float h);
     JsonValue suppressionToJson() const;
     void suppressionFromJson(const JsonValue& v);
+
+    // identification of the signals in the view (app_identify.cpp)
+    void drawIdentifyControls();
+    void drawIdentify();  // the labels on the waterfall
+    void drawIdentifyTooltip(const IdentScanSignal& s);
+    void drawIdentifyMenu();
+    void pollIdentify();
+    void clearIdentify();  // also for a new file or format
 
     // point measurements (app_measure.cpp, issue #80)
     void pointInput(MeasPlot frame);  // M or Alt+click on the hovered plot puts a marker there
@@ -637,6 +649,13 @@ private:
     char anBitsPath_[1024] = "~/wvt-recordings/bits.txt";
     std::string anBitsMsg_;
     bool anBitsMsgErr_ = false;
+
+    // --- the identification on the waterfall ---
+    std::unique_ptr<Worker<IdentScanReq, IdentScanRes>> idWorker_;
+    std::shared_ptr<IdentScanRes> idRes_;
+    bool showIdentify_ = true;       // View > Identification
+    bool idWant_ = false;            // the result of the last request is wanted (not cancelled)
+    int idHit_ = -1, idMenu_ = -1;   // the signals under the mouse, and under it when the menu opened
 
     // --- the Suppression window (issue #161) ---
     std::unique_ptr<Worker<SuppressScanReq, SuppressScanRes>> supScanWorker_;

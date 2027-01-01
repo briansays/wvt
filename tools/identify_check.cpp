@@ -7,6 +7,7 @@
 // Exit status is nonzero on failure.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -19,7 +20,9 @@
 #include <thread>
 #include <vector>
 
+#include "common/os.h"
 #include "dsp/identify.h"
+#include "dsp/identify_scan.h"
 
 namespace {
 using cd = std::complex<double>;
@@ -262,6 +265,102 @@ std::string values(const IdentRes& r) {
     }
     return s;
 }
+// The identification of all the signals in a file (identify_scan.h).
+void checkScan() {
+    printf("all the signals in a recording\n");
+    auto det = [](double t0, double t1, double fc, double bw, double power) {
+        Detection d;
+        d.t0 = t0, d.t1 = t1, d.fCenter = fc, d.fLo = fc - bw / 2, d.fHi = fc + bw / 2, d.powerDb = power;
+        return d;
+    };
+    const auto g = identGroup({det(0, 1, 1e6, 1e4, -20), det(0.5, 1.5, 1e6, 1e4, -20), det(2, 3, 1.001e6, 1.2e4, -22),
+                               det(2, 3, 1.1e6, 1e4, -20), det(4, 5, 1e6, 1e4, -35), det(4, 5, 1e6, 8e4, -20)}, 1000);
+    check(g.size() == 5, "bursts of one signal go together; not those at the same time, or with another band or power (" + std::to_string(g.size()) + " of 5)");
+
+    constexpr double fs = 1e6, fc = 50e6;  // nothing in the table at 50 MHz has these forms and rates
+    constexpr int64_t n = 600000;
+    rng.seed(7);
+    const auto qpsk = linear(n, 20, 0.35, [](int64_t) { return std::polar(1.0, M_PI / 2 * (double)(rng() % 4)); });
+    const auto data = fsk(n, 100, 2, 2, 0);
+    cvec x((size_t)n);
+    for (int64_t i = 0; i < n; ++i) {
+        const double t = (double)i / fs;
+        cd v = 0.2 * cd(qpsk[(size_t)i]) * std::polar(1.0, 2 * M_PI * 200e3 * t) + 0.05 * std::polar(1.0, 2 * M_PI * 20e3 * t);
+        if (std::fmod(t, 0.15) < 0.05) v += 0.2 * cd(data[(size_t)i]) * std::polar(1.0, -2 * M_PI * 200e3 * t);
+        x[(size_t)i] = cf(v + cd(0.004 * gauss(), 0.004 * gauss()));
+    }
+    const std::string dir = os::makeTempDir("wvt_identify_"), path = dir + "/all.cf32";
+    FILE* f = fopen(path.c_str(), "wb");
+    check(f && fwrite(x.data(), sizeof(cf), x.size(), f) == x.size(), "write the recording");
+    if (f) fclose(f);
+    {
+        IdentScanReq q;
+        std::string err;
+        q.src.file = IqFile::open(path, err);
+        q.src.fp.fmt = SampleFormat::CF32;
+        q.src.fs = fs;
+        q.src.fc = fc;
+        q.s1 = q.hi = n;
+        auto text = [](const IdentScanRes& r) {
+            std::string s;
+            for (const IdentScanSignal& u : r.sig) s += (s.empty() ? "" : " | ") + identLabel(u);
+            return s;
+        };
+        auto at = [&](const IdentScanRes& r, double off, IdentForm form, size_t times) {
+            return std::any_of(r.sig.begin(), r.sig.end(), [&](const IdentScanSignal& u) {
+                return std::abs(u.strongest().fCenter - fc - off) < 15e3 && !u.ident.forms.empty() && u.ident.forms[0].form == form &&
+                       u.ident.forms[0].level == IdentLevel::High && u.on.size() == times;
+            });
+        };
+        const auto r = identifyScan(q, [] { return false; });
+        check(r && r->err.empty() && r->sig.size() == 3 && at(*r, 200e3, IdentForm::QPSK, 1) && at(*r, -200e3, IdentForm::FSK2, 4) &&
+                  at(*r, 20e3, IdentForm::Carrier, 1),
+              "QPSK, 4 bursts of 2-FSK and a carrier: " + text(*r));
+        q.bandLo = fc + 100e3, q.bandHi = fc + 300e3;
+        const auto band = identifyScan(q, [] { return false; });
+        check(band && band->sig.size() == 1 && at(*band, 200e3, IdentForm::QPSK, 1), "only the band in view: " + text(*band));
+        q.bandLo = q.bandHi = 0;
+        q.maxSignals = 1;
+        const auto one = identifyScan(q, [] { return false; });
+        check(one && one->sig.size() == 1 && one->more, "at most maxSignals, and it says that there are more");
+        check(!identifyScan(q, [] { return true; }), "cancelled: no result");
+    }
+    if (!os::removeTree(dir)) printf("could not remove %s\n", dir.c_str());
+
+    {  // The Cancel button: the running job stops, gives no result, and the same request runs again.
+        std::atomic<int> started{0};
+        std::atomic<bool> quick{false};
+        Worker<int, int> w([&](const int& v, const CancelFn& cancelled, Progress*) -> std::shared_ptr<int> {
+            ++started;
+            while (!quick)
+                if (cancelled()) return nullptr;
+                else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return std::make_shared<int>(v);
+        }, nullptr);
+        auto wait = [](const std::function<bool()>& done) {
+            for (int k = 0; k < 5000; ++k) {
+                if (done()) return true;  // once: take() gives a result one time
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return false;
+        };
+        w.submit(1);
+        wait([&] { return started == 1; });
+        w.cancel();
+        const bool stopped = wait([&] { return !w.busy(); });
+        check(stopped && !w.take(), "a cancelled job stops without a result");
+        quick = true;
+        w.submit(1);
+        std::shared_ptr<int> r;
+        check(wait([&] { return (r = w.take()) != nullptr; }) && *r == 1, "and the same request can run again");
+    }
+
+    // A test tone: its frequency is at its two ends most of the time, as 2-FSK is.
+    std::vector<double> tone((size_t)kN);
+    for (size_t i = 0; i < tone.size(); ++i) tone[i] = 0.01 * std::sin(2 * M_PI * 0.005 * (double)i);
+    const IdentRes t = identify(withNoise({fmOf(tone), 0, 0.03}, 30, 0), 1e5, 50e6);
+    check(!t.forms.empty() && t.forms[0].form == IdentForm::FM, "FM with a test tone is not 2-FSK: " + (t.forms.empty() ? "unknown" : t.forms[0].text));
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -351,6 +450,7 @@ int main(int argc, char** argv) {
         const IdentRes r = identify(withNoise({x, 0, 0.125}, 25, 0), 48e3, 0, false);
         check(r.matches.empty(), "without a center frequency, AM has no match");
     }
+    checkScan();
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

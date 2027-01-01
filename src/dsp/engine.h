@@ -58,6 +58,13 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         last_.reset();
     }
+    // Stops the running job and the one that waits. A job that is almost done can still give its result.
+    void cancel() {
+        std::lock_guard<std::mutex> lk(m_);
+        last_.reset();
+        pending_.reset();
+        ++gen_;
+    }
     // Returns a freshly completed result (once), or nullptr.
     std::shared_ptr<Res> take() {
         std::lock_guard<std::mutex> lk(m_);

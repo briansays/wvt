@@ -1607,7 +1607,7 @@ You can put them next to the main window or on a different display.
 | Menu | Items |
 |---|---|
 | **File** | Open file, export region, save plot snapshots, save file session, quit |
-| **View** | Time markers, frequency markers, symbol cursors, point markers, relative frequency, peak hold, the overview strip, the time plots to show, show everything |
+| **View** | Time markers, frequency markers, symbol cursors, point markers, relative frequency, peak hold, the overview strip, the time plots to show, annotations, identification, show everything |
 | **Tools** | Signal generator, audio, analysis, use the GPU |
 | **Help** | Keyboard and mouse, about wvt |
 
@@ -1657,6 +1657,41 @@ the setting. wvt reads up to 1,000,000 annotations, and draws up to 2,000 in the
 annotation that has no whole `core:sample_start`. The gaps that wvt records, the pulses of the
 signal generator (`--gen-annotate`) and the signals that the Detection tab saves (**Save as
 annotations**) are annotations too.
+
+#### Identify the signals in the view
+
+**Identify**, above the spectrum (or `I`), finds the signals in the view and puts a box and a label
+on each one. The label is a best guess of what the signal is, for example `2-FSK, 5 kBd`.
+
+![The waterfall with a label on each signal](../assets/manual/identify-view.png)
+
+- The color and the text show the confidence: green is `high`, yellow is `medium`, and orange with a
+  `?` is `low`. Gray is `unknown`. The confidence is not a probability.
+- Hold the mouse over a label or a box to see the other guesses, the reasons, and the
+  [known signals](#signal-identification) that fit. The boxes of that signal become white.
+- Right-click a signal and select **Analyze this signal** to open it on the **Identify** tab of the
+  Analysis window. wvt puts the time markers and the channel filter on the signal.
+- The labels stay on the signals when you pan or zoom. They are for the view at the time of the
+  click. To identify the signals in a different view, click **Identify** again.
+- While wvt works, the button is **Cancel**, and the status bar shows the progress.
+- To remove the labels, right-click the waterfall and select **Clear the identification**.
+  **View → Identification** hides and shows them. A change to the sample rate,
+  the center frequency or the sample format removes them.
+- To start with the labels, use `wvt cap.sigmf-meta --identify`.
+
+Notes:
+
+- wvt finds the signals with the settings of the [Detection](#signal-detection) tab. If it does not
+  find a signal, decrease **Over the noise** there.
+- Bursts with the same band and about the same power are one signal, with one label. Two
+  transmitters that use one channel in turn can thus have one label.
+- wvt labels the 50 strongest signals. Zoom in to identify the others. The status bar shows how many
+  signals wvt left out. These are too weak, too short, or side lobes of a strong burst.
+- When a different signal is in the band of a signal for a part of its time, the confidence is
+  `low`. For example, this occurs with a wide chirp that crosses other signals.
+- In a long view, one row of the detection is long, and short signals run together. Zoom in for a
+  better result.
+- The limits in [Signal identification](#signal-identification) apply here too.
 
 #### Bookmarks and markers
 
@@ -1729,7 +1764,7 @@ Point markers are not available in live mode.
 | Tune the channel | Ctrl+click the spectrum or the waterfall. Or drag the cyan lines: the center line moves the channel, and the edge lines change the bandwidth |
 | Play audio from a point | Shift+click a time plot or the waterfall |
 | Put a point marker (P1, P2) | Alt+click a plot, or press `M`. Drag a marker to move it. Refer to [Point measurements](#point-measurements) |
-| Export a region | Right-click the waterfall |
+| Export a region, or identify the signals | Right-click the waterfall |
 | Save plot snapshots | Click **Snapshot...** in the status bar |
 | Plot options | Right-click a time plot (I/Q, AM, FM, PM), or click its ⚙ button |
 
@@ -1749,6 +1784,7 @@ Point markers are not available in live mode.
 | Zoom to the time markers | `Z` |
 | Enable or disable the channel filter | `C` |
 | Add a bookmark | `B` |
+| Identify the signals in the view | `I` |
 | Signal generator window | `Ctrl+G` |
 | Audio window | `Ctrl+D` |
 | Export window | `Ctrl+E` |
@@ -2509,6 +2545,8 @@ probability.
   can give a wrong form. wvt shows a note for a low SNR, for a short region, and when it finds more
   than one signal.
 - FM or AM without sound looks like a carrier.
+- To label all the signals in the view at the same time, refer to
+  [Identify the signals in the view](#identify-the-signals-in-the-view).
 - wvt does not tell QPSK from pi/4-DQPSK, or 16-QAM from 64-QAM. MSK and GMSK show as 2-FSK.
 
 To check a guess, use the **Symbols** and **Demodulation** tabs. For the steps of the calculation,
@@ -4977,8 +5015,22 @@ channel.
    autocorrelation shows this time, and the subcarrier spacing is 1 divided by it.
 8. **Forms.** Each form gets a score from 0 to 1 from these values. From 0.75, the confidence is
    `high`, and from 0.45 `medium`. It is at most `medium` if the next form has nearly the same score.
+   Data does not repeat. Thus, when the modulation repeats, FSK gets a lower score, because FM with a
+   test tone looks almost the same.
 9. **Known signals.** wvt compares the form, the frequency, the bandwidth, the symbol rate, the
    subcarrier spacing and the pulse width with a table (`src/dsp/identify_known.cpp`).
+
+**Identify** in the file viewer does this for each signal in the view:
+
+1. It finds the signals as the **Detection** tab does, and keeps those with their center in the
+   visible frequency range. It removes side lobes: signals near a burst, 20 dB or more below it, that
+   are on only during the burst.
+2. It puts bursts together when their centers differ by less than 20 % of the bandwidth, their
+   bandwidths by less than a factor of 2, and their powers by 6 dB or less.
+3. It identifies the strongest burst, to measure its occupied bandwidth. The edges of a strong burst
+   make the detected band much wider than the signal. Then it identifies all of the bursts in a
+   channel of 2 times the occupied bandwidth. It reads at most 32 M samples of the file for each
+   signal.
 
 #### The analysis self-checks
 
@@ -4989,7 +5041,8 @@ channel.
   apart, on spectrograms that it makes: the noise floor with tones and bursts, a carrier and a chirp
   that crosses it, a gap in a carrier, the measurements of a known signal, and the picture.
 - `build/identify_check` identifies made-up signals of 14 forms at four SNRs, noise, and some known
-  signals. `build/identify_check --table 50` shows how often each form is right.
+  signals. It also identifies all the signals in a recording with QPSK, bursts of 2-FSK and a carrier.
+  `build/identify_check --table 50` shows how often each form is right.
 - For the range-Doppler map: a coherent pulse train with echoes at known delays, Doppler frequencies
   and levels, with each reference, with zero Doppler removed and with fewer pulses. It also checks
   the messages for a stagger, a missing pulse, a pulse that is not at its place, a gap in the

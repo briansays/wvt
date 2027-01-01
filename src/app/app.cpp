@@ -45,6 +45,7 @@ App::App(PlatformWindow& win, const WvtConfig& cfg) : win_(win), cfg_(cfg) {
     dmWorker_ = std::make_unique<Worker<DemodReq, DemodRes>>(computeDemod, wake, "demod");
     ovWorker_ = std::make_unique<Worker<OverviewReq, OverviewRes>>(computeOverview, wake, "overview");
     anWorker_ = std::make_unique<Worker<AnaReq, AnaRes>>(computeAnalysis, wake, "analysis");
+    idWorker_ = std::make_unique<Worker<IdentScanReq, IdentScanRes>>(identifyScan, wake, "identify");
     supScanWorker_ = std::make_unique<Worker<SuppressScanReq, SuppressScanRes>>(suppressScan, wake, "suppress scan");
     supRenderWorker_ = std::make_unique<Worker<SuppressRenderReq, SuppressRenderRes>>(suppressRender, wake, "suppress render");
     cmap_ = ImPlotColormap_Viridis;
@@ -124,6 +125,7 @@ App::~App() {
     dmWorker_.reset();
     ovWorker_.reset();
     anWorker_.reset();
+    idWorker_.reset();
     supScanWorker_.reset();
     supRenderWorker_.reset();
     for (AnTex& t : anTex_) win_.destroyTexture(t.id);
@@ -153,7 +155,7 @@ std::string App::computingText() const {
 // While a device streams, the main loop keeps running at frame rate.
 bool App::busy() const {
     return workersBusy() || (live_ && live_->running()) || sigGenBusy() || exportBusy() || analysisBusy() ||
-           suppressionBusy() ||
+           suppressionBusy() || identifyBusy() ||
            snapCountdown_ > 0;
 }
 
@@ -239,6 +241,7 @@ bool App::openFileOnly(const std::string& path, const CliOverrides& o) {
 std::string App::onSourceChanged(bool resetView) {
     clearAnalysis();
     clearSuppression();
+    clearIdentify();
     nSamples_ = file_ ? file_->numSamples(fp_) : 0;
     dur_ = fs_ > 0 ? nSamples_ / fs_ : 0;
     // The rate, format or header moves the samples, so map the segment again.
@@ -510,6 +513,7 @@ void App::label(const char* text, float fw) {
 void App::frame() {
     pollResults();
     if (liveMode_) pollLive();
+    pollIdentify();
     pollSigGen();
     pollAudio();
     if (file_ && file_->truncated() && !truncWarned_) {
@@ -1091,6 +1095,7 @@ void App::drawLeft() {
         }
         ImGui::EndPopup();
     }
+    drawIdentifyControls();
     if (wf_ && wf_->coverage < 0.999) {
         char cov[32];
         snprintf(cov, sizeof cov, "FFT sees %.0f%%", 100 * wf_->coverage);
@@ -1185,6 +1190,7 @@ void App::drawLeft() {
                               ImVec2(0, 1), ImVec2(1, 0));
         drawAnnotations();
         drawSuppressHighlights();
+        drawIdentify();
         drawChannelOverlay(true);
         drawAudioOverlay();
         drawFreqMarkers();
@@ -1211,7 +1217,10 @@ void App::drawLeft() {
         snapNotePlot(SnapPlot::Waterfall);
         ImPlot::EndPlot();
     }
-    if (openWfMenu) ImGui::OpenPopup("##wfmenu");
+    if (openWfMenu) {
+        idMenu_ = idHit_;
+        ImGui::OpenPopup("##wfmenu");
+    }
     drawWaterfallMenu();
     ImGui::SameLine();
     colorbar("##cbar", dbMin_, dbMax_, wfH - 6, cmap_);
@@ -1601,5 +1610,6 @@ void App::handleShortcuts() {
     if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false)) keyPeakPoint_ = true;
     if (ImGui::IsKeyPressed(ImGuiKey_C, false)) demod_.chanEnable = !demod_.chanEnable;
     if (ImGui::IsKeyPressed(ImGuiKey_B, false)) addBookmark();
+    if (ImGui::IsKeyPressed(ImGuiKey_I, false)) identifyView();
     if (tMarkers_ && ImGui::IsKeyPressed(ImGuiKey_Z, false)) setView(std::min(tm1_, tm2_), std::max(tm1_, tm2_));
 }
