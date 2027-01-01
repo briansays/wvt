@@ -57,6 +57,7 @@ const Key kFileKeys[] = {
     {"Shift+P", "Put a point marker on the strongest spectrum peak in view (again: the next peak)"},
     {"C", "Channel filter on / off"},
     {"B", "Bookmark the view"},
+    {"I", "Identify the signals in the view"},
     {"Esc", "Cancel a region selection"},
 };
 const Key kGlobalKeys[] = {
@@ -78,7 +79,7 @@ const Key kMouse[] = {
     {"Ctrl+click", "Tune the channel (spectrum and waterfall)"},
     {"Shift+click", "Play audio from there (waterfall and time plots)"},
     {"Alt+click", "Put a point marker there (as M)"},
-    {"Right-click", "Waterfall: export menu. Time plot: its options."},
+    {"Right-click", "Waterfall: export and identification menu. Time plot: its options."},
     {"Overview strip", "Click to jump, drag the box to move, drag its edges to resize"},
     {"Snapshot...", "Status bar: save the plots as PNG files"},
 };
@@ -162,6 +163,9 @@ void App::drawMenuBar() {
             ImGui::MenuItem(annLabel, nullptr, &showAnnotations_, !annotations_.empty());
             ImGui::SetItemTooltip("The SigMF annotations of the recording on the waterfall: a box for a band,\n"
                                   "or a band across the plot for an annotation without one.");
+            snprintf(annLabel, sizeof annLabel, "Identification (%zu)###identshow", idRes_ ? idRes_->sig.size() : 0);
+            ImGui::MenuItem(annLabel, nullptr, &showIdentify_, idRes_ != nullptr);
+            ImGui::SetItemTooltip("The boxes and the labels of the Identify button on the waterfall");
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Show everything", "A")) showAll();

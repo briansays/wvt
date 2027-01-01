@@ -711,7 +711,7 @@ int main(int argc, char** argv) {
     std::string path, shotPath, sessionOut;
     std::string analyzeOut, analyzeOpts, analyzeFormat;
     bool haveAnalyze = false, analyzeAnnotate = false;
-    bool recordOnSignal = false, liveDetect = false, haveSignalOpt = false;
+    bool identifyOn = false, recordOnSignal = false, liveDetect = false, haveSignalOpt = false;
     LiveSignals liveSig;
     AnaKind analyzeKind = AnaKind::Measure;
     bool software = false, headless = false, showHelp = false;
@@ -1408,6 +1408,8 @@ int main(int argc, char** argv) {
             "suppress the signals that the rules in FILE.json match (issue #161):\nwith --extract-out, in the exported "
             "copy (full band); else\nopen the Suppression window (Ctrl+U) with these settings",
             text(suppressPath));
+    cli.add(nullptr, "--identify", nullptr, "label each signal in the view with a best guess of what it is\n(the Identify button)",
+            flag(identifyOn));
     cli.add(nullptr, "--export-window", nullptr, "open the export window (Ctrl+E): the --chan band, or the view",
             flag(openExportWin));
 
@@ -1857,6 +1859,10 @@ int main(int argc, char** argv) {
         LOG_ERROR("main", "--record-on-signal needs --record PREFIX");
         return 2;
     }
+    if (identifyOn && (haveDevice || path.empty())) {
+        LOG_ERROR("main", "--identify needs a recording");
+        return 2;
+    }
     if ((liveDetect && (!haveDevice || noGui)) || (haveSignalOpt && !liveDetect && !recordOnSignal)) {
         LOG_ERROR("main", liveDetect ? "--live-detect needs --device and a window"
                                      : "--signal-opt needs --live-detect or --record-on-signal");
@@ -1952,6 +1958,7 @@ int main(int argc, char** argv) {
                 if (!app.setAnalysisOptions(analyzeOpts, aerr)) LOG_ERROR("main", "--analyze-opt: %s", aerr.c_str());
                 app.openAnalysis((int)analyzeKind);
             }
+            if (identifyOn) app.identifyView();
         }
         if (haveAudio) {
             if (haveDevice && haveChan) app.setChannel(chanOff, chanBw);

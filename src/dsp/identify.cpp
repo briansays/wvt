@@ -642,7 +642,10 @@ void identifyForms(IdentRes& out) {
     // The bandwidth that the symbol rate (and the levels) must give, as a ratio.
     const double perBaud = f.bwHz / f.rate;
     const double carson = f.fskLevels ? f.bwHz / (f.rate + (f.fskLevels - 1) * f.fskSpacingHz) : NAN;
-    const double fsk = f.fskLevels ? g(carson, 0.35, 0.55) * g(carson, 4, 2) * g(f.fskError, 0.5, 0.3) * flat * (0.4 + 0.6 * clock) * (1 - chirp) : 0;
+    // Data does not repeat: a modulation that does is a test tone (whose frequency
+    // is at its two ends most of the time, as 2-FSK is) or a fixed pattern.
+    const double repeats = f.gated ? 0 : g(f.ofdmCorr, 0.9, 0.97);
+    const double fsk = f.fskLevels ? (1 - 0.7 * repeats) * g(carson, 0.35, 0.55) * g(carson, 4, 2) * g(f.fskError, 0.5, 0.3) * flat * (0.4 + 0.6 * clock) * (1 - chirp) : 0;
     const double am = std::isfinite(f.amShare) ? g(f.carrierFrac, 0.3, 0.5) * g(f.amShare, 0.35, 0.65) * g(f.amShare, 2.5, 1.6) : 0;
     const double line = g(f.carrierFrac, 0.88, 0.96);
 
@@ -721,8 +724,8 @@ void identifyForms(IdentRes& out) {
     add(IdentForm::NoiseLike, 0.7 * alone * noisy * (1 - prefix) * rest * (1 - phase) * (1 - 0.6 * clock) * snr,
         "Like noise, " + fmtSI(f.bwHz, "Hz", 3) + " wide (spread spectrum, OFDM or many signals)", {envWhy, "no clock, levels or repeats found"});
     // FM: what a constant envelope is when nothing else fits it.
-    add(IdentForm::FM, 0.85 * steady * rest * (1 - phase) * (1 - 0.5 * g(f.rateLineDb, 20, 35) * g(perBaud, 8, 4)) * snr * g(f.bwHz * f.seconds, 10, 60),
-        "FM (analog), " + fmtSI(f.bwHz, "Hz", 3) + " wide", {envWhy, "the frequency moves without levels"});
+    add(IdentForm::FM, 0.85 * steady * rest * (1 - phase) * (1 - 0.5 * (1 - repeats) * g(f.rateLineDb, 20, 35) * g(perBaud, 8, 4)) * snr * g(f.bwHz * f.seconds, 10, 60),
+        "FM (analog), " + fmtSI(f.bwHz, "Hz", 3) + " wide", {envWhy, repeats > 0.5 ? "the modulation repeats, as with a test tone" : "the frequency moves without levels"});
 
     std::stable_sort(out.forms.begin(), out.forms.end(), [](const IdentGuess& a, const IdentGuess& b) { return a.score > b.score; });
     if (out.forms.size() > 4) out.forms.resize(4);

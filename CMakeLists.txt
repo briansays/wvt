@@ -243,10 +243,12 @@ add_executable(wvt
   src/dsp/detect.cpp
   src/dsp/identify.cpp
   src/dsp/identify_known.cpp
+  src/dsp/identify_scan.cpp
   src/dsp/live_detect.cpp
   src/io/sigmf_annotate.cpp
   src/app/app_analysis.cpp
   src/app/app_suppress.cpp
+  src/app/app_identify.cpp
   src/app/file_dialog.cpp
   ${FONT_CPP}
   ${AVATAR_CPP} ${ICON_CPP})
@@ -1220,7 +1222,7 @@ target_link_libraries(analysis_check PRIVATE wvt_gpu imgui_implot Threads::Threa
 target_compile_options(analysis_check PRIVATE ${WVT_WARNINGS})
 
 # Identification self-test: the form of made-up signals at different SNRs, and the table of known signals
-add_executable(identify_check tools/identify_check.cpp src/dsp/identify.cpp src/dsp/identify_known.cpp src/dsp/analysis.cpp
+add_executable(identify_check tools/identify_check.cpp src/dsp/identify_scan.cpp src/dsp/identify.cpp src/dsp/identify_known.cpp src/dsp/analysis.cpp
   src/dsp/detect.cpp src/dsp/engine.cpp src/dsp/dsp.cpp src/io/iq_file.cpp src/io/bluefile.cpp src/common/json.cpp
   src/common/ui_util.cpp src/common/log.cpp)
 target_include_directories(identify_check PRIVATE src)

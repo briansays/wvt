@@ -229,6 +229,7 @@ def pictures(s):
     # The reference chapters
     s.shot("layout", OUT, "--chan", "300k:150k", "--view", "0.4:0.9",
            marks=[(170, 11), (1110, 37), (775, 87), (640, 130), (900, 166), (480, 230), (480, 390), (1070, 192), (1100, 421), (700, 787)])
+    s.shot("identify-view", OUT, "--identify")
     s.shot("points", OUT, "--chan", "650k:80k", "--view", "0.5:0.504",
            session={"points": {"shown": True, "p1": {"plot": "fm", "t_s": 0.5012}, "p2": {"plot": "fm", "t_s": 0.5017}}})
     s.shot("analysis-measure", "qpsk.sigmf-meta", "--analyze", "measure", crop=ANALYSIS)

@@ -421,6 +421,8 @@ void App::drawWaterfallMenu() {
     if (ImGui::MenuItem("Export the channel...", nullptr, false, demod_.chanEnable)) exportFrom(FillChannel);
     ImGui::EndDisabled();
     ImGui::Separator();
+    drawIdentifyMenu();
+    ImGui::Separator();
     if (ImGui::MenuItem("Show everything", "A")) showAll();
     if (ImGui::MenuItem("Clear point markers", "Shift+M", false, pts_[0].set() || pts_[1].set())) clearPoints();
     ImGui::EndPopup();
